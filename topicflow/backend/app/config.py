@@ -1,0 +1,76 @@
+"""Runtime settings, read from environment variables (and backend/.env if present)."""
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+ENV_FILE = Path(__file__).resolve().parent.parent / ".env"
+
+
+def load_env_file(path: Path = ENV_FILE) -> None:
+    """Minimal KEY=VALUE loader. Real environment variables take precedence."""
+    if not path.is_file():
+        return
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        os.environ.setdefault(key.strip(), value.strip().strip("'\""))
+
+
+def _int(name: str, default: int) -> int:
+    return int(os.environ.get(name, default))
+
+
+def _bool(name: str, default: bool) -> bool:
+    return os.environ.get(name, str(default)).strip().lower() in {"1", "true", "yes", "on"}
+
+
+@dataclass(frozen=True)
+class Settings:
+    host: str = "127.0.0.1"
+    port: int = 8000
+    cors_origins: tuple[str, ...] = ("http://127.0.0.1:5173", "http://localhost:5173")
+
+    ollama_base_url: str = "http://127.0.0.1:11434"
+    ollama_model: str = "qwen2.5:7b-instruct"
+    ollama_timeout_s: int = 60
+    ollama_max_retries: int = 1
+    ollama_max_concurrency: int = 2
+
+    max_sessions: int = 100
+    max_turns_per_session: int = 200
+    max_turn_chars: int = 500
+    session_ttl_s: int = 3600
+    context_window_turns: int = 12
+    max_request_bytes: int = 16 * 1024
+
+    debug: bool = True
+
+    @classmethod
+    def from_env(cls) -> "Settings":
+        load_env_file()
+        d = cls()
+        origins = os.environ.get("TOPICFLOW_CORS_ORIGINS")
+        return cls(
+            host=os.environ.get("TOPICFLOW_HOST", d.host),
+            port=_int("TOPICFLOW_PORT", d.port),
+            cors_origins=(
+                tuple(o.strip() for o in origins.split(",") if o.strip() and o.strip() != "*")
+                if origins is not None
+                else d.cors_origins
+            ),
+            ollama_base_url=os.environ.get("OLLAMA_BASE_URL", d.ollama_base_url),
+            ollama_model=os.environ.get("OLLAMA_MODEL", d.ollama_model),
+            ollama_timeout_s=_int("OLLAMA_TIMEOUT_S", d.ollama_timeout_s),
+            ollama_max_retries=_int("OLLAMA_MAX_RETRIES", d.ollama_max_retries),
+            ollama_max_concurrency=_int("OLLAMA_MAX_CONCURRENCY", d.ollama_max_concurrency),
+            max_sessions=_int("MAX_SESSIONS", d.max_sessions),
+            max_turns_per_session=_int("MAX_TURNS_PER_SESSION", d.max_turns_per_session),
+            max_turn_chars=_int("MAX_TURN_CHARS", d.max_turn_chars),
+            session_ttl_s=_int("SESSION_TTL_S", d.session_ttl_s),
+            context_window_turns=_int("CONTEXT_WINDOW_TURNS", d.context_window_turns),
+            max_request_bytes=_int("MAX_REQUEST_BYTES", d.max_request_bytes),
+            debug=_bool("TOPICFLOW_DEBUG", d.debug),
+        )

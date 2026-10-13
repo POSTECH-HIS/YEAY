@@ -1,0 +1,136 @@
+"""Utterance handling. Input-source agnostic: typed text today, ASR results later.
+
+Any input path (HTTP text form, future WebSocket/Qwen3-ASR) should call `add_turn`;
+topic recommendation is delegated to a separate recommender object.
+"""
+
+import re
+from dataclasses import dataclass, field
+from typing import Protocol
+
+from .config import Settings
+from .schemas import RecommendationInfo, Speaker, Suggestion, Turn, TurnSource
+from .session_store import Session, SessionStore, utcnow
+
+# C0/C1 control characters except tab/newline (which are folded to spaces below)
+_CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f​-‏ -‮⁠-⁯﻿]")
+_WHITESPACE = re.compile(r"\s+")
+
+
+class InvalidTurn(Exception):
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
+class TurnLimitReached(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class RecommendationContext:
+    """Snapshot of what the recommender may see. Never contains the session_id."""
+
+    trace_id: str
+    turns: list[Turn]
+    topic_history: list[str]
+    suggested_history: list[str]
+
+
+@dataclass
+class RecommendationOutcome:
+    status: str  # "ok" | "skipped" | "error"
+    current_topic: str | None = None
+    suggestions: list[Suggestion] = field(default_factory=list)
+    error_type: str | None = None
+    message: str | None = None
+    request_id: str | None = None
+    model: str | None = None
+    latency_ms: int | None = None
+    context_turn_count: int | None = None
+
+
+class Recommender(Protocol):
+    async def recommend(self, ctx: RecommendationContext) -> RecommendationOutcome: ...
+
+
+def normalize_text(text: str) -> str:
+    text = _CONTROL_CHARS.sub("", text)
+    return _WHITESPACE.sub(" ", text).strip()
+
+
+class ConversationService:
+    def __init__(self, store: SessionStore, settings: Settings, recommender: Recommender | None = None):
+        self.store = store
+        self.settings = settings
+        self.recommender = recommender
+
+    def create_session(self) -> Session:
+        return self.store.create()
+
+    def get_session(self, session_id: str) -> Session:
+        return self.store.get(session_id)
+
+    def delete_session(self, session_id: str) -> None:
+        self.store.delete(session_id)
+
+    def reset_session(self, session_id: str) -> Session:
+        session = self.store.get(session_id)
+        session.clear_conversation()
+        session.updated_at = utcnow()
+        return session
+
+    async def add_turn(self, session_id: str, speaker: Speaker, text: str, source: TurnSource = "text") -> Session:
+        session = self.store.get(session_id)
+        clean = normalize_text(text)
+        if not clean:
+            raise InvalidTurn("empty_text")
+        if len(clean) > self.settings.max_turn_chars:
+            raise InvalidTurn("text_too_long")
+        if len(session.turns) >= self.settings.max_turns_per_session:
+            raise TurnLimitReached()
+
+        session.turns.append(Turn(speaker=speaker, text=clean, timestamp=utcnow(), source=source))
+        session.updated_at = utcnow()
+        await self._refresh_recommendations(session)
+        return session
+
+    async def _refresh_recommendations(self, session: Session) -> None:
+        if self.recommender is None:
+            return
+        turn_count = len(session.turns)
+        ctx = RecommendationContext(
+            trace_id=session.trace_id,
+            turns=list(session.turns),
+            topic_history=list(session.topic_history),
+            suggested_history=list(session.suggested_history),
+        )
+        outcome = await self.recommender.recommend(ctx)
+
+        # The session may have been deleted/reset, or received newer turns, while the LLM ran.
+        if not self.store.contains(session) or len(session.turns) != turn_count:
+            return
+        self._apply(session, outcome, turn_count)
+
+    @staticmethod
+    def _apply(session: Session, outcome: RecommendationOutcome, turn_count: int) -> None:
+        session.recommendation = RecommendationInfo(
+            status=outcome.status,
+            based_on_turn_count=turn_count,
+            error_type=outcome.error_type,
+            message=outcome.message,
+            request_id=outcome.request_id,
+            model=outcome.model,
+            latency_ms=outcome.latency_ms,
+            context_turn_count=outcome.context_turn_count,
+        )
+        if outcome.status == "error":
+            return  # keep the previous topic/suggestions on failure
+        if outcome.current_topic:
+            session.current_topic = outcome.current_topic
+            if outcome.current_topic not in session.topic_history[-1:]:
+                session.topic_history.append(outcome.current_topic)
+                del session.topic_history[:-10]
+        session.suggestions = outcome.suggestions
+        session.suggested_history.extend(s.topic for s in outcome.suggestions)
+        del session.suggested_history[:-30]
