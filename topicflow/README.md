@@ -6,6 +6,8 @@
 - 발화가 추가될 때마다 로컬 Ollama LLM이 대화 맥락을 분석해 추천 갱신
 - 추천 유형: **심화(deepening) / 연결(bridging) / 전환(transition)**
 - 외부 API, DB, STT 없음. 대화는 서버 메모리에만 저장되며 재시작 시 사라짐
+- **(확장) YouTube 개인화:** Google Takeout의 시청·검색·구독 기록으로 관심사 프로필을 만들고, 현재 대화와 관련된 관심사만 추천에 활용 (`대화만` / `개인화` 모드 비교 가능)
+- **(확장) YouTube 검색:** 대화에 찾아볼 만한 궁금증이 생기면 공식 YouTube Data API로 실제 영상을 검색해 근거로 사용 (Feature flag, 기본 꺼짐)
 
 ```
 A: 요즘 주말에는 주로 뭐 하세요?
@@ -33,7 +35,14 @@ topicflow/
 │   │   ├── session_store.py   # SessionStore: 메모리 세션, 개수 상한, TTL 만료
 │   │   ├── conversation_service.py  # ConversationService: 발화 처리 (입력 경로 무관)
 │   │   ├── recommender.py     # TopicRecommendationService: 프롬프트, 검증, 필터링, 메트릭 로그
-│   │   └── ollama_client.py   # OllamaClient: /api/chat structured output, timeout, 동시성 제한
+│   │   ├── ollama_client.py   # OllamaClient: /api/chat structured output, timeout, 동시성 제한
+│   │   ├── profile_schemas.py # 추출 파일 / 관심사 프로필 스키마
+│   │   ├── profile_builder.py # 관심사 프로필 생성 (분할 라벨링 → 의미 그룹화 → 결정적 점수)
+│   │   ├── profile_service.py # 프로필 백그라운드 작업, 수정·삭제
+│   │   ├── profile_store.py   # 비공개 파일 저장 (디렉터리 0700, 파일 0600)
+│   │   ├── profile_routes.py  # /api/profile* 라우트
+│   │   ├── personalization.py # 현재 대화와 관련된 관심사만 선택
+│   │   └── youtube_search.py  # YouTube Data API 검색, 빈도 제한, 캐시
 │   ├── tests/                 # 단위 테스트(Ollama mock) + 통합 테스트(-m integration)
 │   ├── requirements.txt       # 직접 의존성 (버전 고정)
 │   ├── requirements.lock      # 전체 의존성 lock (pip freeze)
@@ -41,8 +50,11 @@ topicflow/
 ├── frontend/                  # React 19 + Vite + TypeScript
 │   └── src/
 │       ├── api/client.ts      # 백엔드 API 타입/클라이언트
-│       ├── hooks/useConversation.ts  # 세션/발화/추천 상태 로직 (UI와 분리)
-│       └── components/        # Header, ConversationView, TopicPanel, TurnInput, DebugPanel
+│       ├── hooks/useConversation.ts  # 세션/발화/추천/모드/검색 상태 로직 (UI와 분리)
+│       ├── hooks/useProfile.ts       # 프로필 가져오기·작업 폴링·수정·삭제
+│       └── components/        # Header, ConversationView, TopicPanel, TurnInput, DebugPanel,
+│                              # ModeControl, ComparePanel, SearchResults, ProfileView, TokenGate
+├── tools/takeout_extract.py   # 사용자 PC에서 실행하는 Takeout 추출기 (표준 라이브러리만 사용)
 └── scripts/ui_smoke.py        # (선택) Playwright 브라우저 스모크 테스트
 ```
 
@@ -148,6 +160,84 @@ tailscale serve --bg 5173
 4. **새 대화**: 현재 세션을 서버에서 삭제하고 새로 시작
 5. **디버그** (서버 `TOPICFLOW_DEBUG=true`일 때만 버튼 노출, 기본 닫힘): 현재 주제, 추천 유형·근거(reason), 모델 지연시간, 컨텍스트 턴 수, request_id
 
+## YouTube 개인화 (확장 기능)
+
+기본 상태에서는 꺼져 있으며, 꺼져 있어도 기존 대화 추천은 그대로 동작합니다.
+
+### 1) 서버 설정 (`backend/.env`)
+
+```bash
+cd ~/projects/termproj/topicflow
+cp -n .env.example backend/.env
+# 접근 토큰 생성 후 backend/.env 의 TOPICFLOW_ACCESS_TOKEN= 에 붙여 넣기
+python3 -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+- `TOPICFLOW_ACCESS_TOKEN`이 있어야 프로필 기능이 켜집니다. 토큰이 설정되면 `/api/health`를 제외한 **모든 API**(대화 포함)에 `Authorization: Bearer <토큰>`이 필요합니다. 웹앱은 처음 접속 시 토큰을 물어보고 해당 브라우저의 localStorage에만 저장합니다.
+- 프로필은 `PROFILE_DIR`(기본 `backend/data/`, Git 제외)에 저장됩니다. 디렉터리 권한 0700, 파일 0600.
+- 백엔드를 다시 시작하면 적용됩니다: `cd backend && .venv/bin/python -m app`
+
+### 2) 내 컴퓨터에서 Takeout 추출 (원본은 서버로 보내지 않음)
+
+1. https://takeout.google.com 에서 **YouTube 및 YouTube Music**만 선택 → "여러 형식"에서 기록(history) 형식을 **JSON**으로 변경 → 내보내기
+2. 이 저장소의 `tools/takeout_extract.py` 파일 하나만 내 컴퓨터로 복사 (Python 3.9+ 표준 라이브러리만 사용)
+3. 실행:
+
+```bash
+python3 takeout_extract.py ~/Downloads/takeout-*.zip -o youtube_extract.json
+# 압축을 푼 폴더도 가능: python3 takeout_extract.py ~/Downloads/Takeout -o youtube_extract.json
+# 옵션: --since-days 730(기본, 0=전체)  --max-watch 5000  --max-searches 2000
+```
+
+- 파일 이름(로케일마다 다름)이 아니라 **내용**으로 기록을 찾습니다: `titleUrl`이 `/watch?v=`면 시청, `/results?search_query=`면 검색, 채널 ID·URL 열이 있는 CSV면 구독.
+- HTML 형식 기록은 지원하지 않으며, JSON으로 다시 내보내라는 오류를 냅니다.
+- ZIP은 디스크에 풀지 않고 메모리에서 읽습니다(경로 순회 항목 무시, 파일당 200MB·총 1GB·압축률 200배·항목 20만 개 제한). 임시 파일이 생기지 않습니다.
+- 출력 파일(권한 0600)에는 **영상 제목·채널명·시각, 검색어·시각, 구독 채널명**만 들어갑니다. URL, 영상 ID, 광고 기록, 기타 활동은 제외됩니다. 화면에는 개수만 출력합니다.
+
+### 3) 프로필 만들기·확인·수정
+
+웹앱 상단 **프로필** → **추출 파일 선택** → 분석 진행률 표시(로컬 모델 기준 수십 초~수 분) → 관심사 목록.
+
+- 관심사마다 분야, 신뢰도(높음/보통/낮음), `최근`/`검색`/`반복` 표시, 시청·검색·구독 신호 수, 키워드, 근거(예시 제목·검색어, 채널)를 보여 줍니다.
+- **수정**(이름·키워드), **삭제**, **프로필 새로고침**(저장된 추출 파일로 재분석, 수정 내용은 초기화), **프로필 삭제**(프로필 + 추출 파일 삭제)를 지원합니다.
+- 생성 과정: ① 결정적 집계(채널별 시청 수, 기간) ② 최근 시청 220개 + 상위 30개 채널 대표 제목 + 고유 검색어 150개 + 구독 120개만 선별 ③ 60개씩 나눠 LLM이 짧은 주제 라벨을 항목 **번호**로 지정(존재하지 않는 번호는 무시) ④ 라벨 목록(원본이 아님)만으로 LLM이 의미적으로 묶음 ⑤ 신뢰도 = 0.5·빈도(log) + 0.3·소스 간 일치 + 0.2·최근 90일 비율. 시청·검색 기록은 **관심 신호**이지 선호의 확정적 증거가 아니라고 프로필에 명시합니다. 민감한 특성(건강, 정치, 종교 등)을 추정하는 라벨은 만들지 않도록 지시합니다.
+
+### 4) 추천 모드 비교
+
+대화 화면의 추천 패널 위에서 **대화만 / 개인화**를 고르고, 개인화 모드에서는 프로필 주인이 어느 화자인지(**내 화자** A/B)를 지정합니다. **모드 비교** 버튼은 같은 대화로 두 모드를 동시에 실행해 나란히 보여 줍니다(세션 상태는 바뀌지 않음).
+
+- 프로필 전체를 보내지 않습니다. **최근 6개 발화**에 관심사 이름·키워드가 등장하는 관심사만 최대 4개 골라 이름, 키워드, 예시 2개만 프롬프트에 넣습니다. 분야(category)만 겹치는 경우는 제외합니다.
+- 관련 관심사가 없으면 프롬프트에 개인 정보가 **전혀 들어가지 않고** 대화만으로 추천합니다(`personalization: no_relevant_interest`).
+- 모델은 개인화 추천에 사용한 `interest_id`를 표시하고, 서버는 실제로 보낸 ID인지 검증합니다. 개인화 근거(어떤 관심사인지, reason)는 **디버그 모드에서만** 보입니다.
+
+### 5) YouTube 검색 (선택, Feature flag)
+
+```bash
+# backend/.env
+YOUTUBE_SEARCH_ENABLED=true
+YOUTUBE_API_KEY=<Google Cloud 콘솔에서 발급한 YouTube Data API v3 키>
+```
+
+- 키는 백엔드 환경변수에만 있고 프론트엔드·로그·API 응답에 노출되지 않습니다(httpx 요청 로그도 끔). Google Cloud 콘솔에서 키를 **YouTube Data API v3로 API 제한**해 두는 것을 권장합니다.
+- 동작: 추천 LLM이 `search_needed`/`search_query`를 함께 판단 → 서버가 (a) 이전 검색어와 중복되지 않고 (b) 빈도 제한(기본 30초 간격, 하루 50회 — `search.list` 1회 = 할당량 100 단위) 안에 있으며 (c) 대화에 나오지 않은 개인 관심사 단어가 없을 때만 `planned`로 표시 → 웹앱이 `POST /search`를 호출해야 실제 검색 → 결과를 받은 뒤에만 `ok`.
+- 표시하는 영상은 모두 API가 반환한 실제 결과입니다(영상 ID 형식 검증, 링크는 ID로 생성, 썸네일은 `i.ytimg.com`만 허용, 최대 3개). 영상 제목은 신뢰할 수 없는 외부 텍스트로 취급해 프롬프트에서 분리합니다.
+- 검색 결과를 근거로 추천을 다시 생성하고, 각 추천의 `video_index`가 실제 결과 범위인지 검증합니다. 제목을 그대로 베낀 토픽은 버리며, 쓸 만한 근거 토픽이 없으면 기존 추천을 유지합니다.
+- 검색 실패(네트워크, 할당량, 키 오류)나 빈 결과일 때는 상태만 표시하고 기존 추천은 그대로 유지합니다. 같은 검색어(정규화 기준)는 1시간 동안 캐시합니다.
+
+### 데이터 흐름: 무엇이 어디로 가는가
+
+| 데이터 | 위치 / 전송 |
+|---|---|
+| Takeout 원본 ZIP·폴더 | **사용자 PC에만** 있음. 서버로 전송하지 않음 |
+| 추출 파일 (제목·채널·시각, 검색어·시각, 구독 채널명) | PC → (SSH 터널/HTTPS, 토큰 인증) → 서버 `PROFILE_DIR/youtube_extract.json` (0600). 재분석용으로 보관, **프로필 삭제** 시 함께 삭제 |
+| 프로필 분석 | 서버의 **로컬 Ollama**에만 전달 (선별된 항목을 60개 단위로). 외부 LLM API 없음 |
+| 관심사 프로필 (이름, 키워드, 신호 수, 예시 제목 최대 3개) | 서버 `PROFILE_DIR/profile.json` (0600) |
+| 추천 시 개인 정보 | 현재 대화와 관련된 관심사 ≤4개의 이름·키워드·예시 2개만 로컬 Ollama로 |
+| YouTube 검색 | 검색 기능을 켠 경우에만 **대화에서 만든 짧은 검색어**가 Google(YouTube Data API)로 전송. 프로필·대화 원문은 보내지 않음 |
+| 서버 로그 | 개수·지연시간·상태 등 메타데이터만. 제목·검색어·대화·토큰·키 미기록 (E2E 로그로 확인) |
+
+이 서버는 원격 GPU 서버이므로, 위 표의 "서버"에 저장되는 추출 파일과 프로필은 서버 관리자가 접근할 수 있습니다. 원치 않으면 `--since-days`를 줄이거나 사용 후 **프로필 삭제**를 실행하세요.
+
 ## API
 
 | Method | Path | 설명 |
@@ -158,6 +248,16 @@ tailscale serve --bg 5173
 | `POST` | `/api/sessions/{id}/turns` | 발화 추가 + 추천 실행. body: `{"speaker":"A","text":"...","source":"text"}` |
 | `POST` | `/api/sessions/{id}/reset` | 세션 유지, 대화 초기화 |
 | `DELETE` | `/api/sessions/{id}` | 세션 삭제 (204) |
+| `POST` | `/api/sessions/{id}/mode` | 추천 모드 변경 후 재추천. body: `{"mode":"personalized","profile_speaker":"A"}` |
+| `POST` | `/api/sessions/{id}/compare` | 같은 대화로 두 모드 추천 (세션 미변경) |
+| `POST` | `/api/sessions/{id}/search` | `planned` 상태의 YouTube 검색 실행 + 근거 기반 재추천 (없으면 409) |
+| `GET` | `/api/profile` | 프로필·작업 상태 |
+| `POST` | `/api/profile/import` | 추출 파일 JSON 업로드(최대 5MB) → 백그라운드 분석 (202) |
+| `POST` | `/api/profile/refresh` | 저장된 추출 파일로 재분석 (202) |
+| `PATCH` / `DELETE` | `/api/profile/interests/{id}` | 관심사 수정 / 삭제 |
+| `DELETE` | `/api/profile` | 프로필 + 추출 파일 삭제 |
+
+`TOPICFLOW_ACCESS_TOKEN`이 설정되어 있으면 `/api/health`를 제외한 모든 요청에 `Authorization: Bearer <토큰>`이 필요합니다(없으면 401). 토큰이 없으면 `/api/profile*` 쓰기 요청은 403 `profile_disabled`.
 
 디버그 모드에서는 `http://127.0.0.1:8000/api/docs`에서 OpenAPI 문서를 볼 수 있습니다.
 
@@ -179,7 +279,7 @@ cd ~/projects/termproj/topicflow/backend
 # 단위 테스트 (Ollama mock, 수 초 이내)
 .venv/bin/python -m pytest
 
-# 실제 Ollama 모델 통합 테스트 (약 1.5분, -s 로 추천 결과 출력)
+# 실제 Ollama 모델 통합 테스트 (약 5분, -s 로 추천·프로필·비교·검색 판단 결과 출력)
 .venv/bin/python -m pytest -m integration -s
 
 # 의존성 취약점 점검
@@ -187,7 +287,9 @@ cd ~/projects/termproj/topicflow/backend
 cd ../frontend && npm audit && npm run build
 ```
 
-통합 테스트 시나리오: (1) 러닝+여행 멀티턴, (2) 운동→여행 주제 전환, (3) 짧은 문맥/인사만, (4) 반복 주제, (5) Ollama 중단, (+) 프롬프트 인젝션.
+통합 테스트 시나리오: (1) 러닝+여행 멀티턴, (2) 운동→여행 주제 전환, (3) 짧은 문맥/인사만, (4) 반복 주제, (5) Ollama 중단, (+) 프롬프트 인젝션, (+) 합성 시청 기록으로 프로필 생성, (+) 관련/무관한 대화에서 두 모드 비교, (+) 검색 필요성 판단과 근거 기반 추천(YouTube API는 mock).
+
+단위 테스트 파일: `test_sessions.py`, `test_recommendation.py`, `test_takeout_extract.py`(합성 Takeout: 영어/한국어, ZIP 경로 순회·압축 폭탄·크기 초과·HTML·symlink), `test_profile.py`(분할·그룹화·점수, 토큰, 업로드 제한, 파일 권한, 로그), `test_personalization.py`(관련 관심사 선택, 프롬프트 내용, 근거 검증, 모드/비교 API), `test_search.py`(API 파싱·오류, 빈도 제한·캐시, planned→ok 흐름, 실패 시 유지, 개인 정보 유출 차단).
 LLM 출력은 비결정적이므로 통합 테스트는 구조와 느슨한 관련성만 검증하며, 품질은 `-s` 출력으로 직접 확인해야 합니다.
 
 브라우저 스모크 테스트(선택): `scripts/ui_smoke.py` 상단 주석 참고.
@@ -206,11 +308,17 @@ LLM 출력은 비결정적이므로 통합 테스트는 구조와 느슨한 관�
 | 출력 | React 텍스트 렌더링만 사용(`innerHTML`/`eval` 없음). 422/500 응답에 입력값·스택트레이스 미포함. `nosniff`, `no-store`, `no-referrer` 헤더 |
 | LLM | 요청 타임아웃 60초, 동시 요청 2개, 프롬프트/데이터 분리, 스키마 검증 + 제한적 재시도 |
 | 의존성 | 직접 의존성 버전 고정 + `requirements.lock`, `package-lock.json`. pip-audit / npm audit 결과 **알려진 취약점 0건** (2026-10-13 기준) |
-| 비밀값 | `.env`는 `.gitignore`에 포함, `.env.example`만 커밋. 현재 비밀값 자체가 없음 |
+| 비밀값 | `.env`는 `.gitignore`에 포함, `.env.example`만 커밋. 접근 토큰·YouTube 키는 `.env`에만. `Settings` repr 비활성화 |
+| 접근 제어 | `TOPICFLOW_ACCESS_TOKEN` 설정 시 health 외 모든 API Bearer 토큰 필수(상수 시간 비교). 토큰 없으면 개인 데이터 기능 자체가 꺼짐 |
+| 개인 데이터 | Takeout 원본은 PC에서만 처리. 서버에는 최소 추출 파일과 프로필만 0700/0600으로 저장, `backend/data/`·`*.zip`·`Takeout/`·`*youtube_extract*.json` Git 제외. 업로드 최대 5MB, 스키마 검증 실패 시 내용 미반환 |
+| 외부 데이터 | YouTube 결과는 신뢰하지 않는 입력: ID 정규식 검증, 링크는 ID로 생성, 썸네일 호스트 제한, 프롬프트에서 분리, `rel="noopener noreferrer"` |
 
 ### 남은 위험 / 제한
 
-- **인증 없음.** 반드시 loopback + SSH 터널 또는 사설 네트워크로만 접근. 외부 공개가 필요해지면 인증 게이트웨이를 먼저 둘 것
+- **토큰을 설정하지 않으면 인증 없음.** 개인화 기능을 쓰지 않을 때의 기본값이며, 이때도 반드시 loopback + SSH 터널 또는 사설 네트워크로만 접근할 것. 토큰은 단일 공유 비밀값일 뿐 사용자 계정 시스템이 아니므로, 외부 공개가 필요해지면 인증 게이트웨이를 먼저 둘 것
+- 토큰은 브라우저 localStorage에 저장됩니다(XSS가 생기면 탈취 가능). 공용 기기에서는 사용하지 마세요
+- 추출 파일과 프로필은 서버 디스크에 **평문**으로 저장됩니다(권한 0600). 서버 root/관리자는 읽을 수 있습니다
+- YouTube 검색을 켜면 대화에서 만든 검색어가 Google로 전송됩니다. 개인 관심사 단어 유출은 차단하지만 대화 내용 자체가 검색어에 반영될 수 있습니다
 - 개발용 Vite 서버를 그대로 사용 중 (프로덕션 정적 빌드 + CSP는 미적용)
 - LLM 프롬프트 인젝션은 완화했을 뿐 완전히 막을 수는 없음. 단, 모델 출력은 스키마 검증 후 짧은 텍스트로만 표시되며 실행되지 않음
 - 요청 속도 제한(rate limit)은 없음. 동시 LLM 요청 수 제한과 세션/발화 상한으로 대체
@@ -221,6 +329,10 @@ LLM 출력은 비결정적이므로 통합 테스트는 구조와 느슨한 관�
 - **추천 지연 6~9초:** 위 GPU 배치 문제 때문. 추천 생성 중에도 다음 발화를 입력할 수 있지만, 전송은 이전 요청이 끝날 때까지 막힘
 - 7B 모델 품질 한계: bridging이 억지스럽거나, 주제 전환 직후 `current_topic`이 한 턴 늦게 바뀌는 경우가 있음
 - 서버 재시작 시 모든 대화 삭제 (의도된 동작). 브라우저 탭을 새로고침하면 같은 세션을 이어서 불러옴(sessionStorage)
+- **실제 Google Takeout 데이터로는 검증하지 못했습니다.** 파서는 합성 데이터(알려진 Takeout 구조 기반, 영어/한국어)로만 테스트했습니다. 특히 한국어 시청 기록 제목 형식(`… 을(를) 시청했습니다.`)은 추정이며, 다른 형식이면 제목 앞뒤 문구가 남을 수 있습니다(분석은 계속 가능)
+- **실제 YouTube Data API는 호출하지 못했습니다**(키 없음). 공식 문서의 `search.list` 응답 구조를 기준으로 Mock 테스트만 수행했습니다
+- 개인화 효과는 7B 모델에서 크지 않습니다. 관련 관심사가 있을 때 키워드 쪽으로 약간 기울어지는 정도이며, 관련성 판단이 문자열 매칭이라 동의어가 키워드에 없으면 놓칠 수 있습니다
+- 프로필 생성은 로컬 모델 속도 때문에 수십 초~수 분 걸리며, 서버 재시작 시 진행 중인 작업은 사라집니다(완성된 프로필은 유지)
 - 한국어 IME Enter 처리는 `isComposing`/`keyCode 229` 기반이며 headless 브라우저로 시뮬레이션만 검증함. 실제 iOS/Android 키보드에서는 아직 미검증
 
 ## Qwen3-ASR 연결 시 수정 지점
