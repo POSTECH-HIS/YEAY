@@ -236,8 +236,18 @@ class ConversationService:
         outcome = await self.recommender.recommend(
             self._context(session, mode, decide_search=False, search_results=result.videos)
         )
-        if outcome.status == "ok" and self.store.contains(session) and len(session.turns) == turn_count and session.mode == mode:
-            self._apply(session, outcome, turn_count)
+        if (
+            outcome.status != "ok"
+            or not outcome.suggestions  # nothing usable grounded on the results: keep current topics
+            or not self.store.contains(session)
+            or len(session.turns) != turn_count
+            or session.mode != mode
+        ):
+            return session
+        # Grounded topics first, then fill up to 3 with the previous conversation-based ones.
+        grounded = {s.topic for s in outcome.suggestions}
+        outcome.suggestions = (outcome.suggestions + [s for s in session.suggestions if s.topic not in grounded])[:3]
+        self._apply(session, outcome, turn_count)
         return session
 
     @staticmethod

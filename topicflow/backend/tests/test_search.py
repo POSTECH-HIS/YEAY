@@ -241,3 +241,25 @@ def test_output_model_variants():
     assert "search_needed" not in json.dumps(plain.model_json_schema())
     assert {"search_needed", "search_query"} <= set(full["properties"])
     assert "video_index" in json.dumps(full) and "interest_id" in json.dumps(full)
+
+
+def test_grounded_regeneration_never_wipes_existing_topics():
+    yt = FakeYouTube(YT_OK)
+    all_filtered = {**TOPICS, "suggestions": [{"topic": "생성형 AI로 영상 만들기", "type": "deepening", "reason": "copy", "video_index": 2}]}
+    client, _ = flow_client([DECIDE, all_filtered], yt)
+    sid = client.post("/api/sessions").json()["session_id"]
+    before = talk(client, sid, DIALOGUE)
+    body = client.post(f"/api/sessions/{sid}/search").json()
+    assert body["search"]["status"] == "ok"
+    assert body["suggestions"] == before["suggestions"]  # nothing usable -> keep previous
+
+
+def test_grounded_topics_are_merged_with_previous_ones():
+    yt = FakeYouTube(YT_OK)
+    one = {**TOPICS, "suggestions": [{"topic": "AI 영상 제작 과정", "type": "deepening", "reason": "r", "video_index": 1}]}
+    client, _ = flow_client([DECIDE, one], yt)
+    sid = client.post("/api/sessions").json()["session_id"]
+    talk(client, sid, DIALOGUE)
+    body = client.post(f"/api/sessions/{sid}/search").json()
+    assert [s["topic"] for s in body["suggestions"]] == ["AI 영상 제작 과정", "AI 배우"]
+    assert body["suggestions"][0]["basis"] == "search"
