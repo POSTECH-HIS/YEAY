@@ -158,3 +158,62 @@ def test_5_ollama_down_keeps_server_and_state(settings):
         assert body["recommendation"]["error_type"] == "llm_unavailable"
         assert len(body["turns"]) == 2
         assert len(c.get(f"/api/sessions/{sid}").json()["turns"]) == 2
+
+
+# ---------------------------------------------------------------- profile (synthetic history, real model)
+
+SYNTHETIC_HISTORY = {
+    "running": ["초보 러닝 10km 훈련법", "마라톤 페이스 조절 꿀팁", "러닝화 추천 2026", "Marathon training plan for beginners",
+                "한강 야간 러닝 브이로그", "하프 마라톤 완주 후기", "러닝 자세 교정", "트레일 러닝 입문"],
+    "travel": ["제주 3박4일 여행 코스", "오사카 맛집 여행 브이로그", "Solo travel tips Japan", "강릉 당일치기 여행",
+               "유럽 배낭여행 준비물", "부산 여행 숙소 추천"],
+    "ai": ["AI로 드라마 만드는 법", "ChatGPT 활용법 10가지", "Stable Diffusion tutorial", "AI 영상 생성 툴 비교",
+           "LLM이란 무엇인가", "AI 작곡 해보기"],
+    "cooking": ["자취 요리 10분 레시피", "에어프라이어 요리 모음", "캠핑 요리 레시피", "Easy pasta recipe"],
+    "music": ["아이유 라이브 모음", "lofi hip hop radio", "기타 코드 기초", "재즈 피아노 입문"],
+}
+
+
+def synthetic_extract_for_integration() -> dict:
+    from datetime import datetime, timedelta, timezone
+
+    now = datetime(2026, 9, 30, tzinfo=timezone.utc)
+    watch, i = [], 0
+    for domain, titles in SYNTHETIC_HISTORY.items():
+        for rep in range(2 if domain in ("running", "ai") else 1):
+            for title in titles:
+                i += 1
+                when = now - timedelta(days=(i * 3 if domain != "music" else 300 + i))
+                watch.append({"title": title, "channel": f"{domain}-channel", "time": when.strftime("%Y-%m-%dT%H:%M:%SZ")})
+    searches = [{"query": q, "time": (now - timedelta(days=d)).strftime("%Y-%m-%dT%H:%M:%SZ")}
+                for q, d in [("마라톤 대회 일정", 2), ("러닝 크루", 5), ("제주 숙소", 9), ("AI 드라마 제작", 4)]]
+    return {"format": "topicflow-youtube-extract", "version": 1, "watch": watch, "searches": searches,
+            "subscriptions": [{"channel": "running-channel"}, {"channel": "ai-channel"}]}
+
+
+def test_profile_build_on_synthetic_history(settings):
+    import asyncio
+    from app.ollama_client import OllamaClient
+    from app.profile_builder import ProfileBuilder
+    from app.profile_schemas import ExtractIn
+
+    async def run():
+        client = OllamaClient(settings.ollama_base_url, settings.ollama_model, 180, 1)
+        try:
+            return await ProfileBuilder(client).build(ExtractIn.model_validate(synthetic_extract_for_integration()))
+        finally:
+            await client.aclose()
+
+    profile = asyncio.run(run())
+    print("\n=== Profile (synthetic history) ===")
+    for it in profile.interests:
+        print(f"{it.name} [{it.category}] conf={it.confidence}({it.confidence_label}) recent={it.recent_ratio} "
+              f"signals={it.signals.model_dump()} kw={it.keywords[:6]} ev={it.evidence[:2]}")
+    print("summary:", profile.summary.model_dump())
+    names = " ".join(i.name + " " + " ".join(i.keywords) for i in profile.interests)
+    assert re.search(r"러닝|마라톤|달리기", names)
+    assert re.search(r"AI|인공지능", names)
+    assert re.search(r"여행", names)
+    assert 3 <= len(profile.interests) <= 25
+    top = profile.interests[0]
+    assert top.confidence_label in ("높음", "보통")

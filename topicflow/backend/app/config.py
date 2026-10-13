@@ -4,7 +4,8 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-ENV_FILE = Path(__file__).resolve().parent.parent / ".env"
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+ENV_FILE = BACKEND_DIR / ".env"
 
 
 def load_env_file(path: Path = ENV_FILE) -> None:
@@ -21,6 +22,14 @@ def load_env_file(path: Path = ENV_FILE) -> None:
 
 def _int(name: str, default: int) -> int:
     return int(os.environ.get(name, default))
+
+
+def _path(name: str, default: Path) -> Path:
+    value = os.environ.get(name)
+    if not value:
+        return default
+    path = Path(value).expanduser()
+    return path if path.is_absolute() else (BACKEND_DIR / path).resolve()
 
 
 def _bool(name: str, default: bool) -> bool:
@@ -48,6 +57,11 @@ class Settings:
 
     debug: bool = True
 
+    # Personal profile: enabled only when an access token is configured
+    access_token: str | None = None
+    profile_dir: Path = BACKEND_DIR / "data"
+    profile_max_upload_bytes: int = 5 * 1024 * 1024
+
     @classmethod
     def from_env(cls) -> "Settings":
         load_env_file()
@@ -73,4 +87,7 @@ class Settings:
             context_window_turns=_int("CONTEXT_WINDOW_TURNS", d.context_window_turns),
             max_request_bytes=_int("MAX_REQUEST_BYTES", d.max_request_bytes),
             debug=_bool("TOPICFLOW_DEBUG", d.debug),
+            access_token=os.environ.get("TOPICFLOW_ACCESS_TOKEN", "").strip() or None,
+            profile_dir=_path("PROFILE_DIR", d.profile_dir),
+            profile_max_upload_bytes=_int("PROFILE_MAX_UPLOAD_BYTES", d.profile_max_upload_bytes),
         )

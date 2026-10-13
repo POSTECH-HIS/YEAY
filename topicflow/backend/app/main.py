@@ -1,5 +1,6 @@
 """FastAPI application: HTTP routes, limits, and error mapping."""
 
+import hmac
 import logging
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -13,6 +14,10 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from .config import Settings
 from .conversation_service import ConversationService, InvalidTurn, TurnLimitReached
 from .ollama_client import OllamaClient
+from .profile_builder import ProfileBuilder
+from .profile_routes import add_profile_routes
+from .profile_service import ProfileService
+from .profile_store import ProfileStore
 from .recommender import TopicRecommendationService
 from .schemas import ErrorOut, HealthOut, Limits, SessionOut, TurnCreate
 from .session_store import Session, SessionLimitReached, SessionNotFound, SessionStore
@@ -26,18 +31,21 @@ LlmHealthCheck = Callable[[], Awaitable[str]]
 
 
 class BodySizeLimitMiddleware:
-    """Rejects request bodies larger than max_bytes (by header and by actual bytes read)."""
+    """Rejects request bodies larger than the limit (by header and by actual bytes read).
+    `overrides` maps exact paths to a different limit (e.g. the profile upload)."""
 
-    def __init__(self, app: ASGIApp, max_bytes: int):
+    def __init__(self, app: ASGIApp, max_bytes: int, overrides: dict[str, int] | None = None):
         self.app = app
-        self.max_bytes = max_bytes
+        self.default_max = max_bytes
+        self.overrides = overrides or {}
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
+        max_bytes = self.overrides.get(scope["path"], self.default_max)
         length = dict(scope["headers"]).get(b"content-length")
-        if length is not None and (not length.isdigit() or int(length) > self.max_bytes):
+        if length is not None and (not length.isdigit() or int(length) > max_bytes):
             response = JSONResponse({"detail": "request_too_large"}, status_code=413)
             await response(scope, receive, send)
             return
@@ -49,11 +57,37 @@ class BodySizeLimitMiddleware:
             message = await receive()
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
-                if received > self.max_bytes:
+                if received > max_bytes:
                     raise HTTPException(status_code=413, detail="request_too_large")
             return message
 
         await self.app(scope, limited_receive, send)
+
+
+class AccessTokenMiddleware:
+    """When a token is configured, every /api route except /api/health requires `Authorization: Bearer <token>`."""
+
+    def __init__(self, app: ASGIApp, token: str | None):
+        self.app = app
+        self.token = token.encode() if token else None
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if (
+            self.token is None
+            or scope["type"] != "http"
+            or scope["method"] == "OPTIONS"
+            or not scope["path"].startswith("/api/")
+            or scope["path"] == "/api/health"
+        ):
+            await self.app(scope, receive, send)
+            return
+        header = dict(scope["headers"]).get(b"authorization", b"")
+        scheme, _, supplied = header.partition(b" ")
+        if scheme.lower() != b"bearer" or not hmac.compare_digest(supplied.strip(), self.token):
+            response = JSONResponse({"detail": "unauthorized"}, status_code=401, headers={"WWW-Authenticate": "Bearer"})
+            await response(scope, receive, send)
+            return
+        await self.app(scope, receive, send)
 
 
 def to_session_out(session: Session, debug: bool) -> SessionOut:
@@ -79,16 +113,22 @@ def create_app(
     settings: Settings | None = None,
     service: ConversationService | None = None,
     llm_health: LlmHealthCheck | None = None,
+    profiles: ProfileService | None = None,
 ) -> FastAPI:
     settings = settings or Settings.from_env()
     ollama: OllamaClient | None = None
-    if service is None:
+    if service is None or profiles is None:
         ollama = OllamaClient(
             settings.ollama_base_url,
             settings.ollama_model,
             settings.ollama_timeout_s,
             settings.ollama_max_concurrency,
         )
+    if profiles is None:
+        # Personal data features are only available behind an access token.
+        builder = ProfileBuilder(ollama, settings.ollama_max_retries) if settings.access_token else None
+        profiles = ProfileService(ProfileStore(settings.profile_dir), builder)
+    if service is None:
         recommender = TopicRecommendationService(ollama, settings.context_window_turns, settings.ollama_max_retries)
         store = SessionStore(settings.max_sessions, settings.session_ttl_s)
         service = ConversationService(store, settings, recommender)
@@ -109,14 +149,20 @@ def create_app(
     )
     app.state.settings = settings
     app.state.service = service
+    app.state.profiles = profiles
 
-    app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.max_request_bytes)
+    app.add_middleware(
+        BodySizeLimitMiddleware,
+        max_bytes=settings.max_request_bytes,
+        overrides={"/api/profile/import": settings.profile_max_upload_bytes},
+    )
+    app.add_middleware(AccessTokenMiddleware, token=settings.access_token)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=list(settings.cors_origins),
         allow_credentials=False,
-        allow_methods=["GET", "POST", "DELETE"],
-        allow_headers=["Content-Type"],
+        allow_methods=["GET", "POST", "PATCH", "DELETE"],
+        allow_headers=["Content-Type", "Authorization"],
     )
 
     @app.middleware("http")
@@ -163,6 +209,8 @@ def create_app(
             llm=llm,
             model=settings.ollama_model,
             debug=settings.debug,
+            auth_required=settings.access_token is not None,
+            profile_enabled=profiles.enabled,
             limits=Limits(
                 max_turn_chars=settings.max_turn_chars,
                 max_turns_per_session=settings.max_turns_per_session,
@@ -197,4 +245,5 @@ def create_app(
         session = await service.add_turn(session_id, body.speaker, body.text, body.source)
         return to_session_out(session, settings.debug)
 
+    add_profile_routes(app, profiles)
     return app

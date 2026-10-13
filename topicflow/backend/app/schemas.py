@@ -65,6 +65,8 @@ class HealthOut(BaseModel):
     llm: Literal["ok", "unreachable", "model_missing", "not_configured"]
     model: str
     debug: bool
+    auth_required: bool = False
+    profile_enabled: bool = False
     limits: Limits
 
 
