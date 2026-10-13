@@ -217,3 +217,44 @@ def test_profile_build_on_synthetic_history(settings):
     assert 3 <= len(profile.interests) <= 25
     top = profile.interests[0]
     assert top.confidence_label in ("높음", "보통")
+
+
+# ---------------------------------------------------------------- personalized vs conversation-only
+
+
+def test_compare_modes_with_profile(settings):
+    from app.conversation_service import ConversationService
+    from app.ollama_client import OllamaClient
+    from app.recommender import TopicRecommendationService
+    from app.session_store import SessionStore
+    from tests.test_personalization import PROFILE
+
+    def run(texts, label):
+        ollama = OllamaClient(settings.ollama_base_url, settings.ollama_model, 120, 2)
+        service = ConversationService(
+            SessionStore(5, 600), settings, TopicRecommendationService(ollama, 12, 1), lambda: PROFILE
+        )
+        with TestClient(create_app(settings, service, ollama.health)) as c:
+            sid = c.post("/api/sessions").json()["session_id"]
+            c.post(f"/api/sessions/{sid}/mode", json={"mode": "conversation"})
+            for i, t in enumerate(texts):
+                c.post(f"/api/sessions/{sid}/turns", json={"speaker": "AB"[i % 2], "text": t})
+            body = c.post(f"/api/sessions/{sid}/compare").json()
+        print(f"\n=== Compare: {label} ===")
+        for mode in ("conversation", "personalized"):
+            item = body[mode]
+            rec = item["recommendation"]
+            tops = ", ".join(f"{s['topic']}({s['type']}{'/' + s['interest'] if s['interest'] else ''})" for s in item["suggestions"])
+            print(f"[{mode}] {rec['personalization'] or ''} hints={rec['used_interests']} | {tops} | {rec['latency_ms']}ms")
+        return body
+
+    related = run(["주말에 뭐 하세요?", "요즘 러닝에 빠졌어요.", "오 어디서 뛰세요?", "한강에서 뛰는데 마라톤도 나가보고 싶어요."], "러닝 대화")
+    p = related["personalized"]
+    assert p["recommendation"]["personalization"] == "used"
+    assert "러닝" in p["recommendation"]["used_interests"]
+    assert len(p["suggestions"]) <= 3 and related["conversation"]["recommendation"]["personalization"] is None
+
+    unrelated = run(["오늘 날씨 정말 좋네요.", "그러게요, 산책하기 딱 좋아요.", "점심은 드셨어요?", "네, 근처 김밥집에서 먹었어요."], "무관한 대화")
+    u = unrelated["personalized"]
+    assert u["recommendation"]["personalization"] == "no_relevant_interest"
+    assert all(s["basis"] == "conversation" for s in u["suggestions"])

@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
-from .schemas import RecommendationInfo, Suggestion, Turn
+from .schemas import RecommendationInfo, RecommendationMode, Speaker, Suggestion, Turn
 
 
 class SessionNotFound(Exception):
@@ -37,6 +37,8 @@ class Session:
     interest_memory: list[str] = field(default_factory=list)
     # Every topic suggested so far, used to reduce repeated suggestions
     suggested_history: list[str] = field(default_factory=list)
+    mode: RecommendationMode = "conversation"
+    profile_speaker: Speaker = "A"  # which speaker the YouTube profile belongs to
 
     def clear_conversation(self) -> None:
         self.turns.clear()

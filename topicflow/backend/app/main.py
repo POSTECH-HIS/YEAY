@@ -12,14 +12,25 @@ from fastapi.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from .config import Settings
-from .conversation_service import ConversationService, InvalidTurn, TurnLimitReached
+from .conversation_service import ConversationService, InvalidTurn, TurnLimitReached, outcome_info
 from .ollama_client import OllamaClient
 from .profile_builder import ProfileBuilder
 from .profile_routes import add_profile_routes
 from .profile_service import ProfileService
 from .profile_store import ProfileStore
 from .recommender import TopicRecommendationService
-from .schemas import ErrorOut, HealthOut, Limits, SessionOut, TurnCreate
+from .schemas import (
+    CompareItem,
+    CompareOut,
+    ErrorOut,
+    HealthOut,
+    Limits,
+    ModeUpdate,
+    RecommendationInfo,
+    SessionOut,
+    Suggestion,
+    TurnCreate,
+)
 from .session_store import Session, SessionLimitReached, SessionNotFound, SessionStore
 
 logger = logging.getLogger("topicflow")
@@ -90,23 +101,31 @@ class AccessTokenMiddleware:
         await self.app(scope, receive, send)
 
 
+def _public_suggestions(suggestions: list[Suggestion], debug: bool) -> list[Suggestion]:
+    if debug:
+        return list(suggestions)
+    return [s.model_copy(update={"reason": None, "interest": None}) for s in suggestions]
+
+
+def _public_info(info: RecommendationInfo | None, debug: bool) -> RecommendationInfo | None:
+    if info is None or debug:
+        return info
+    hidden = {"request_id": None, "model": None, "latency_ms": None, "context_turn_count": None, "used_interests": None}
+    return info.model_copy(update=hidden)
+
+
 def to_session_out(session: Session, debug: bool) -> SessionOut:
-    out = SessionOut(
+    return SessionOut(
         session_id=session.id,
         created_at=session.created_at,
         updated_at=session.updated_at,
         turns=list(session.turns),
         current_topic=session.current_topic,
-        suggestions=list(session.suggestions),
-        recommendation=session.recommendation,
+        suggestions=_public_suggestions(session.suggestions, debug),
+        recommendation=_public_info(session.recommendation, debug),
+        mode=session.mode,
+        profile_speaker=session.profile_speaker,
     )
-    if not debug:
-        out.suggestions = [s.model_copy(update={"reason": None}) for s in out.suggestions]
-        if out.recommendation is not None:
-            out.recommendation = out.recommendation.model_copy(
-                update={"request_id": None, "model": None, "latency_ms": None, "context_turn_count": None}
-            )
-    return out
 
 
 def create_app(
@@ -131,7 +150,7 @@ def create_app(
     if service is None:
         recommender = TopicRecommendationService(ollama, settings.context_window_turns, settings.ollama_max_retries)
         store = SessionStore(settings.max_sessions, settings.session_ttl_s)
-        service = ConversationService(store, settings, recommender)
+        service = ConversationService(store, settings, recommender, profiles.profile)
         llm_health = llm_health or ollama.health
 
     @asynccontextmanager
@@ -244,6 +263,26 @@ def create_app(
     async def add_turn(body: TurnCreate, session_id: str = SESSION_ID) -> SessionOut:
         session = await service.add_turn(session_id, body.speaker, body.text, body.source)
         return to_session_out(session, settings.debug)
+
+    @app.post("/api/sessions/{session_id}/mode", response_model=SessionOut, responses=errors)
+    async def set_mode(body: ModeUpdate, session_id: str = SESSION_ID) -> SessionOut:
+        session = await service.set_mode(session_id, body.mode, body.profile_speaker)
+        return to_session_out(session, settings.debug)
+
+    @app.post("/api/sessions/{session_id}/compare", response_model=CompareOut, responses=errors)
+    async def compare(session_id: str = SESSION_ID) -> CompareOut:
+        """Both modes on the same conversation; the session itself is not changed."""
+        outcomes = await service.compare(session_id)
+        turn_count = len(service.get_session(session_id).turns)
+        items = {
+            mode: CompareItem(
+                current_topic=o.current_topic,
+                suggestions=_public_suggestions(o.suggestions, settings.debug),
+                recommendation=_public_info(outcome_info(o, turn_count), settings.debug),
+            )
+            for mode, o in outcomes.items()
+        }
+        return CompareOut(conversation=items.get("conversation"), personalized=items.get("personalized"))
 
     add_profile_routes(app, profiles)
     return app
