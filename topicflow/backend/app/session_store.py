@@ -33,8 +33,8 @@ class Session:
     current_topic: str | None = None
     suggestions: list[Suggestion] = field(default_factory=list)
     recommendation: RecommendationInfo | None = None
-    # Lightweight long-term memory: past current_topic values (interests seen so far)
-    topic_history: list[str] = field(default_factory=list)
+    # Lightweight long-term memory: interests the model found earlier in the conversation
+    interest_memory: list[str] = field(default_factory=list)
     # Every topic suggested so far, used to reduce repeated suggestions
     suggested_history: list[str] = field(default_factory=list)
 
@@ -43,7 +43,7 @@ class Session:
         self.current_topic = None
         self.suggestions = []
         self.recommendation = None
-        self.topic_history.clear()
+        self.interest_memory.clear()
         self.suggested_history.clear()
 
 

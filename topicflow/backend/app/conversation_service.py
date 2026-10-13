@@ -33,7 +33,7 @@ class RecommendationContext:
 
     trace_id: str
     turns: list[Turn]
-    topic_history: list[str]
+    interest_memory: list[str]
     suggested_history: list[str]
 
 
@@ -41,6 +41,7 @@ class RecommendationContext:
 class RecommendationOutcome:
     status: str  # "ok" | "skipped" | "error"
     current_topic: str | None = None
+    interests: list[str] = field(default_factory=list)
     suggestions: list[Suggestion] = field(default_factory=list)
     error_type: str | None = None
     message: str | None = None
@@ -102,7 +103,7 @@ class ConversationService:
         ctx = RecommendationContext(
             trace_id=session.trace_id,
             turns=list(session.turns),
-            topic_history=list(session.topic_history),
+            interest_memory=list(session.interest_memory),
             suggested_history=list(session.suggested_history),
         )
         outcome = await self.recommender.recommend(ctx)
@@ -128,9 +129,12 @@ class ConversationService:
             return  # keep the previous topic/suggestions on failure
         if outcome.current_topic:
             session.current_topic = outcome.current_topic
-            if outcome.current_topic not in session.topic_history[-1:]:
-                session.topic_history.append(outcome.current_topic)
-                del session.topic_history[:-10]
+        # Interest memory: most recently mentioned last, deduplicated, bounded
+        for interest in outcome.interests:
+            if interest in session.interest_memory:
+                session.interest_memory.remove(interest)
+            session.interest_memory.append(interest)
+        del session.interest_memory[:-12]
         session.suggestions = outcome.suggestions
         session.suggested_history.extend(s.topic for s in outcome.suggestions)
         del session.suggested_history[:-30]

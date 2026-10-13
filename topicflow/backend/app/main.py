@@ -2,6 +2,7 @@
 
 import logging
 from collections.abc import Awaitable, Callable
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Path, Request, Response, status
 from fastapi.exceptions import RequestValidationError
@@ -11,6 +12,8 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from .config import Settings
 from .conversation_service import ConversationService, InvalidTurn, TurnLimitReached
+from .ollama_client import OllamaClient
+from .recommender import TopicRecommendationService
 from .schemas import ErrorOut, HealthOut, Limits, SessionOut, TurnCreate
 from .session_store import Session, SessionLimitReached, SessionNotFound, SessionStore
 
@@ -78,11 +81,28 @@ def create_app(
     llm_health: LlmHealthCheck | None = None,
 ) -> FastAPI:
     settings = settings or Settings.from_env()
+    ollama: OllamaClient | None = None
     if service is None:
-        service = ConversationService(SessionStore(settings.max_sessions, settings.session_ttl_s), settings)
+        ollama = OllamaClient(
+            settings.ollama_base_url,
+            settings.ollama_model,
+            settings.ollama_timeout_s,
+            settings.ollama_max_concurrency,
+        )
+        recommender = TopicRecommendationService(ollama, settings.context_window_turns, settings.ollama_max_retries)
+        store = SessionStore(settings.max_sessions, settings.session_ttl_s)
+        service = ConversationService(store, settings, recommender)
+        llm_health = llm_health or ollama.health
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        yield
+        if ollama is not None:
+            await ollama.aclose()
 
     app = FastAPI(
         title="TopicFlow API",
+        lifespan=lifespan,
         docs_url="/api/docs" if settings.debug else None,
         redoc_url=None,
         openapi_url="/api/openapi.json" if settings.debug else None,
