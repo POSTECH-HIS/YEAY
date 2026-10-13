@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
-from .schemas import RecommendationInfo, RecommendationMode, Speaker, Suggestion, Turn
+from .schemas import RecommendationInfo, RecommendationMode, SearchState, Speaker, Suggestion, Turn
 
 
 class SessionNotFound(Exception):
@@ -39,6 +39,8 @@ class Session:
     suggested_history: list[str] = field(default_factory=list)
     mode: RecommendationMode = "conversation"
     profile_speaker: Speaker = "A"  # which speaker the YouTube profile belongs to
+    search: SearchState | None = None
+    search_history: list[str] = field(default_factory=list)  # queries already planned/executed
 
     def clear_conversation(self) -> None:
         self.turns.clear()
@@ -47,6 +49,8 @@ class Session:
         self.recommendation = None
         self.interest_memory.clear()
         self.suggested_history.clear()
+        self.search = None
+        self.search_history.clear()
 
 
 class SessionStore:

@@ -35,6 +35,31 @@ class Suggestion(BaseModel):
     reason: str | None = None  # research/debug only; stripped from responses when debug is off
     basis: SuggestionBasis = "conversation"
     interest: str | None = None  # profile interest used (debug only)
+    video_id: str | None = None  # search result this topic is grounded on (debug only)
+
+
+class Video(BaseModel):
+    """A real YouTube Data API search result. url is built from video_id, never from model output."""
+
+    video_id: str
+    title: str
+    channel: str
+    url: str
+    thumbnail_url: str | None = None
+    published_at: str | None = None
+
+
+SearchStatus = Literal["planned", "ok", "empty", "error"]
+
+
+class SearchState(BaseModel):
+    status: SearchStatus  # "planned" = decided but NOT executed yet; only "ok" means real results
+    query: str
+    videos: list[Video] = []
+    error_type: str | None = None
+    message: str | None = None
+    cached: bool = False
+    based_on_turn_count: int = 0
 
 
 class RecommendationInfo(BaseModel):
@@ -69,6 +94,7 @@ class SessionOut(BaseModel):
     recommendation: RecommendationInfo | None
     mode: RecommendationMode = "conversation"
     profile_speaker: Speaker = "A"
+    search: SearchState | None = None
 
 
 class CompareItem(BaseModel):
@@ -94,6 +120,7 @@ class HealthOut(BaseModel):
     debug: bool
     auth_required: bool = False
     profile_enabled: bool = False
+    search_enabled: bool = False
     limits: Limits
 
 

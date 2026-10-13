@@ -258,3 +258,41 @@ def test_compare_modes_with_profile(settings):
     u = unrelated["personalized"]
     assert u["recommendation"]["personalization"] == "no_relevant_interest"
     assert all(s["basis"] == "conversation" for s in u["suggestions"])
+
+
+# ---------------------------------------------------------------- search decision (real model, mocked YouTube API)
+
+
+def test_search_decision_and_grounding_with_real_model(settings):
+    from dataclasses import replace as dc_replace
+
+    from app.conversation_service import ConversationService
+    from app.ollama_client import OllamaClient
+    from app.recommender import TopicRecommendationService
+    from app.session_store import SessionStore
+    from tests.test_search import API_KEY, YT_OK, FakeYouTube, make_search
+
+    def run(turns, label):
+        s = dc_replace(settings, youtube_search_enabled=True, youtube_api_key=API_KEY)
+        ollama = OllamaClient(s.ollama_base_url, s.ollama_model, 120, 2)
+        yt = FakeYouTube(YT_OK)
+        service = ConversationService(SessionStore(5, 600), s, TopicRecommendationService(ollama, 12, 1), None, make_search(yt))
+        with TestClient(create_app(s, service, ollama.health)) as c:
+            sid = c.post("/api/sessions").json()["session_id"]
+            for speaker, text in turns:
+                body = c.post(f"/api/sessions/{sid}/turns", json={"speaker": speaker, "text": text}).json()
+            print(f"\n=== Search: {label} ===")
+            print("planned:", body["search"])
+            if body["search"] and body["search"]["status"] == "planned":
+                body = c.post(f"/api/sessions/{sid}/search").json()
+                print("executed:", body["search"]["status"], [v["title"] for v in body["search"]["videos"]])
+            print("topics:", [(x["topic"], x["basis"], x["video_id"]) for x in body["suggestions"]])
+        return body, yt
+
+    body, yt = run([("A", "요즘 AI 드라마가 인기라던데."), ("B", "실제로 어떻게 만드는 건지 궁금하네요.")], "AI 드라마")
+    assert body["search"] is not None and body["search"]["status"] == "ok" and len(yt.requests) == 1
+    assert all(s["video_id"] in {None, "AAAAAAAAAA1", "AAAAAAAAAA2", "AAAAAAAAAA3"} for s in body["suggestions"])
+
+    body, yt = run([("A", "안녕하세요, 오늘 날씨 좋네요."), ("B", "그러게요, 기분이 좋아요.")], "잡담")
+    print("no search expected; requests:", len(yt.requests))
+    assert yt.requests == []

@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from .config import Settings
-from .conversation_service import ConversationService, InvalidTurn, TurnLimitReached, outcome_info
+from .conversation_service import ConversationService, InvalidTurn, NoPlannedSearch, TurnLimitReached, outcome_info
 from .ollama_client import OllamaClient
 from .profile_builder import ProfileBuilder
 from .profile_routes import add_profile_routes
@@ -32,6 +32,7 @@ from .schemas import (
     TurnCreate,
 )
 from .session_store import Session, SessionLimitReached, SessionNotFound, SessionStore
+from .youtube_search import SearchGate, YouTubeClient, YouTubeSearchService
 
 logger = logging.getLogger("topicflow")
 
@@ -104,7 +105,7 @@ class AccessTokenMiddleware:
 def _public_suggestions(suggestions: list[Suggestion], debug: bool) -> list[Suggestion]:
     if debug:
         return list(suggestions)
-    return [s.model_copy(update={"reason": None, "interest": None}) for s in suggestions]
+    return [s.model_copy(update={"reason": None, "interest": None, "video_id": None}) for s in suggestions]
 
 
 def _public_info(info: RecommendationInfo | None, debug: bool) -> RecommendationInfo | None:
@@ -125,6 +126,7 @@ def to_session_out(session: Session, debug: bool) -> SessionOut:
         recommendation=_public_info(session.recommendation, debug),
         mode=session.mode,
         profile_speaker=session.profile_speaker,
+        search=session.search,
     )
 
 
@@ -150,7 +152,11 @@ def create_app(
     if service is None:
         recommender = TopicRecommendationService(ollama, settings.context_window_turns, settings.ollama_max_retries)
         store = SessionStore(settings.max_sessions, settings.session_ttl_s)
-        service = ConversationService(store, settings, recommender, profiles.profile)
+        search = YouTubeSearchService(
+            YouTubeClient(settings.youtube_api_key) if settings.search_enabled and settings.youtube_api_key else None,
+            SearchGate(settings.youtube_min_interval_s, settings.youtube_max_per_day, settings.youtube_cache_ttl_s),
+        )
+        service = ConversationService(store, settings, recommender, profiles.profile, search)
         llm_health = llm_health or ollama.health
 
     @asynccontextmanager
@@ -158,6 +164,8 @@ def create_app(
         yield
         if ollama is not None:
             await ollama.aclose()
+        if service.search is not None:
+            await service.search.aclose()
 
     app = FastAPI(
         title="TopicFlow API",
@@ -205,6 +213,10 @@ def create_app(
     async def _too_many_turns(_: Request, __: TurnLimitReached):
         return JSONResponse({"detail": "turn_limit_reached"}, status_code=409)
 
+    @app.exception_handler(NoPlannedSearch)
+    async def _no_search(_: Request, __: NoPlannedSearch):
+        return JSONResponse({"detail": "no_planned_search"}, status_code=409)
+
     @app.exception_handler(InvalidTurn)
     async def _invalid_turn(_: Request, exc: InvalidTurn):
         return JSONResponse({"detail": exc.reason}, status_code=422)
@@ -230,6 +242,7 @@ def create_app(
             debug=settings.debug,
             auth_required=settings.access_token is not None,
             profile_enabled=profiles.enabled,
+            search_enabled=service.search_enabled,
             limits=Limits(
                 max_turn_chars=settings.max_turn_chars,
                 max_turns_per_session=settings.max_turns_per_session,
@@ -268,6 +281,11 @@ def create_app(
     async def set_mode(body: ModeUpdate, session_id: str = SESSION_ID) -> SessionOut:
         session = await service.set_mode(session_id, body.mode, body.profile_speaker)
         return to_session_out(session, settings.debug)
+
+    @app.post("/api/sessions/{session_id}/search", response_model=SessionOut, responses={**errors, 409: {"model": ErrorOut}})
+    async def run_search(session_id: str = SESSION_ID) -> SessionOut:
+        """Executes the search the recommender planned for this session (never runs on its own)."""
+        return to_session_out(await service.execute_search(session_id), settings.debug)
 
     @app.post("/api/sessions/{session_id}/compare", response_model=CompareOut, responses=errors)
     async def compare(session_id: str = SESSION_ID) -> CompareOut:
