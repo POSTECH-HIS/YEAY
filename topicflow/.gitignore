@@ -19,3 +19,11 @@ dist/
 .idea/
 .DS_Store
 *.log
+
+# Personal data (YouTube Takeout raw exports, extracts, generated profiles) — never commit
+backend/data/
+Takeout/
+takeout*/
+*.zip
+*takeout*.json
+*youtube_extract*.json
