@@ -1,4 +1,4 @@
-// YouTube interest profile state: import, background job polling, edit, delete.
+// YouTube interest profiles: several stored (one per person), one active. Import, job polling, edit, delete, switch.
 
 import { useCallback, useEffect, useState } from 'react'
 import { api, errorMessage, type InterestUpdate, type ProfileState } from '../api/client'
@@ -22,8 +22,8 @@ export function useProfile(active: boolean) {
     if (active) void load()
   }, [active, load])
 
-  // Poll while the server builds the profile.
-  const running = state?.job.status === 'running'
+  // Poll while the server builds a profile (possibly one that is not active).
+  const running = state?.job.status === 'running' || (state?.profiles.some((p) => p.building) ?? false)
   useEffect(() => {
     if (!active || !running) return
     const timer = window.setInterval(() => void load(), 2000)
@@ -63,6 +63,9 @@ export function useProfile(active: boolean) {
     updateInterest: (id: string, update: InterestUpdate) => act(() => api.updateInterest(id, update)),
     deleteInterest: (id: string) => act(() => api.deleteInterest(id)),
     deleteProfile: () => act(api.deleteProfile),
+    createSlot: (name: string) => act(() => api.createProfileSlot(name)),
+    activateSlot: (id: string) => act(() => api.activateProfileSlot(id)),
+    renameSlot: (id: string, name: string) => act(() => api.renameProfileSlot(id, name)),
     dismissError: () => setError(null),
   }
 }

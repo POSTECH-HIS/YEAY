@@ -16,8 +16,8 @@ from app.main import create_app
 from app.ollama_client import OllamaClient
 from app.profile_builder import CHUNK_SIZE, ProfileBuilder, select_items
 from app.profile_schemas import ExtractIn
-from app.profile_service import ProfileService
-from app.profile_store import ProfileStore
+from app.profile_service import ProfileBusy, ProfileService
+from app.profile_store import ProfileLibrary
 from app.session_store import SessionStore
 from tests.conftest import make_settings
 
@@ -179,7 +179,7 @@ def test_invalid_label_output_fails_cleanly():
 def make_app(tmp_path, fake: FakeLLM | None, token: str | None = TOKEN):
     settings = make_settings(access_token=token, profile_dir=tmp_path / "data", profile_max_upload_bytes=200_000)
     service = ConversationService(SessionStore(5, 60), settings)
-    profiles = ProfileService(ProfileStore(settings.profile_dir), make_builder(fake) if fake else None)
+    profiles = ProfileService(ProfileLibrary(settings.profile_dir), make_builder(fake) if fake else None)
     return TestClient(create_app(settings, service, None, profiles), raise_server_exceptions=False), profiles
 
 
@@ -225,9 +225,12 @@ def test_import_build_edit_delete_flow(tmp_path, caplog):
 
             # files are private
             data = tmp_path / "data"
-            assert oct(data.stat().st_mode & 0o777) == "0o700"
-            assert oct((data / "profile.json").stat().st_mode & 0o777) == "0o600"
-            assert oct((data / "youtube_extract.json").stat().st_mode & 0o777) == "0o600"
+            slot = data / "profiles" / body["active_id"]
+            assert [p["name"] for p in body["profiles"]] == ["프로필 1"]  # created on first import
+            for d in (data, data / "profiles", slot):
+                assert oct(d.stat().st_mode & 0o777) == "0o700"
+            for f in (data / "profiles.json", slot / "profile.json", slot / "youtube_extract.json"):
+                assert oct(f.stat().st_mode & 0o777) == "0o600"
 
             # edit
             r = client.patch(f"/api/profile/interests/{run['id']}", json={"name": "달리기", "keywords": ["러닝", " 러닝 ", "트랙"]}, headers=AUTH)
@@ -247,7 +250,8 @@ def test_import_build_edit_delete_flow(tmp_path, caplog):
             # delete everything
             r = client.delete("/api/profile", headers=AUTH)
             assert r.json()["profile"] is None and not r.json()["has_extract"]
-            assert list(data.iterdir()) == []
+            assert r.json()["profiles"] == [] and r.json()["active_id"] is None
+            assert list((data / "profiles").iterdir()) == []
             assert client.post("/api/profile/refresh", headers=AUTH).status_code == 409
     logged = "\n".join(r.getMessage() for r in caplog.records if r.name.startswith("topicflow"))
     assert "러닝 10km" not in logged and "마라톤 대회" not in logged
@@ -270,10 +274,87 @@ def test_llm_down_marks_job_error_and_server_survives(tmp_path):
 
     settings = make_settings(access_token=TOKEN, profile_dir=tmp_path / "data")
     builder = ProfileBuilder(OllamaClient("http://x", "m", 5, 1, transport=httpx.MockTransport(refuse)))
-    profiles = ProfileService(ProfileStore(settings.profile_dir), builder)
+    profiles = ProfileService(ProfileLibrary(settings.profile_dir), builder)
     with TestClient(create_app(settings, ConversationService(SessionStore(5, 60), settings), None, profiles)) as client:
         client.post("/api/profile/import", content=json.dumps(synthetic_extract()), headers=AUTH)
         body = wait_done(client)
         assert body["job"]["status"] == "error" and "연결할 수 없어" in body["job"]["error"]
         assert body["profile"] is None
         assert client.get("/api/health").status_code == 200
+
+
+def test_two_profiles_stored_separately_and_switchable(tmp_path):
+    fake = FakeLLM()
+    client, profiles = make_app(tmp_path, fake)
+    other = synthetic_extract()
+    other["watch"][0] = {"title": "홈베이킹 식빵 만들기", "channel": "빵집", "time": t(1)}
+    with client:
+        a = client.post("/api/profiles", json={"name": "사람 A"}, headers=AUTH)
+        assert a.status_code == 201
+        a_id = a.json()["active_id"]
+        client.post("/api/profile/import", content=json.dumps(synthetic_extract()), headers=AUTH)
+        assert wait_done(client)["profile"] is not None
+
+        b = client.post("/api/profiles", json={"name": "사람 B"}, headers=AUTH).json()
+        b_id = b["active_id"]
+        assert b_id != a_id and b["profile"] is None and not b["has_extract"]  # new profile starts empty
+        client.post("/api/profile/import", content=json.dumps(other), headers=AUTH)
+        b = wait_done(client)
+        a_extract = profiles.library.store(a_id).load_extract()
+        assert a_extract is not None and len(a_extract.watch) == len(synthetic_extract()["watch"])  # A untouched
+        assert profiles.library.store(b_id).load_extract().watch[0].title == "홈베이킹 식빵 만들기"
+
+        # switching changes which profile is used for recommendations
+        r = client.post(f"/api/profiles/{a_id}/activate", headers=AUTH).json()
+        assert r["active_id"] == a_id and profiles.profile() == profiles.library.store(a_id).load_profile()
+        assert {p["name"]: p["has_profile"] for p in r["profiles"]} == {"사람 A": True, "사람 B": True}
+
+        assert client.patch(f"/api/profiles/{b_id}", json={"name": "  친구\n B "}, headers=AUTH).json()["profiles"][1]["name"] == "친구 B"
+        assert client.post("/api/profiles/deadbeef/activate", headers=AUTH).status_code == 404
+        assert client.post("/api/profiles/../x/activate", headers=AUTH).status_code == 404
+        assert client.post("/api/profiles", json={"name": ""}, headers=AUTH).status_code == 422
+
+        # deleting a non-active profile keeps the active one
+        r = client.delete(f"/api/profiles/{b_id}", headers=AUTH).json()
+        assert r["active_id"] == a_id and [p["id"] for p in r["profiles"]] == [a_id]
+        assert not (tmp_path / "data" / "profiles" / b_id).exists()
+
+
+def test_job_belongs_to_the_profile_it_was_started_for(tmp_path):
+    started, release = asyncio.Event(), asyncio.Event()
+
+    class SlowBuilder:
+        async def build(self, extract, progress):
+            started.set()
+            await release.wait()
+            return await make_builder(FakeLLM()).build(extract, progress)
+
+    settings = make_settings(access_token=TOKEN, profile_dir=tmp_path / "data")
+    profiles = ProfileService(ProfileLibrary(settings.profile_dir), SlowBuilder())
+
+    async def scenario():
+        a = profiles.library.create("A")["id"]
+        profiles.import_extract(ExtractIn.model_validate(synthetic_extract()))
+        await started.wait()
+        b = profiles.library.create("B")["id"]  # switch while A is building
+        assert profiles.state().job.status == "idle"
+        assert [s.building for s in profiles.state().profiles] == [True, False]
+        with pytest.raises(ProfileBusy):
+            profiles.import_extract(ExtractIn.model_validate(synthetic_extract()))
+        release.set()
+        await profiles.wait()
+        assert profiles.library.store(a).load_profile() is not None
+        assert profiles.library.store(b).load_profile() is None
+
+    asyncio.run(scenario())
+
+
+def test_single_profile_layout_is_migrated(tmp_path):
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "youtube_extract.json").write_text(json.dumps(synthetic_extract()))
+    library = ProfileLibrary(data)
+    [slot] = library.slots()
+    assert slot["name"] == "기본 프로필" and library.active_id() == slot["id"]
+    assert library.active_store().load_extract() is not None
+    assert not (data / "youtube_extract.json").exists()

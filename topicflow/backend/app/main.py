@@ -17,7 +17,7 @@ from .ollama_client import OllamaClient
 from .profile_builder import ProfileBuilder
 from .profile_routes import add_profile_routes
 from .profile_service import ProfileService
-from .profile_store import ProfileStore
+from .profile_store import ProfileLibrary
 from .recommender import TopicRecommendationService
 from .schemas import (
     CompareItem,
@@ -148,7 +148,7 @@ def create_app(
     if profiles is None:
         # Personal data features are only available behind an access token.
         builder = ProfileBuilder(ollama, settings.ollama_max_retries) if settings.access_token else None
-        profiles = ProfileService(ProfileStore(settings.profile_dir), builder)
+        profiles = ProfileService(ProfileLibrary(settings.profile_dir), builder)
     if service is None:
         recommender = TopicRecommendationService(ollama, settings.context_window_turns, settings.ollama_max_retries)
         store = SessionStore(settings.max_sessions, settings.session_ttl_s)

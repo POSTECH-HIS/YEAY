@@ -102,11 +102,28 @@ class ProfileJob(BaseModel):
     error: str | None = None  # user-facing message
 
 
+class ProfileSlotOut(BaseModel):
+    id: str
+    name: str
+    created_at: datetime
+    has_profile: bool
+    interest_count: int
+    building: bool
+
+
 class ProfileOut(BaseModel):
     enabled: bool
     has_extract: bool
-    job: ProfileJob
-    profile: Profile | None
+    job: ProfileJob  # build job of the active profile
+    profile: Profile | None  # the active profile, used for personalized recommendations
+    active_id: str | None = None
+    profiles: list[ProfileSlotOut] = Field(default_factory=list)
+
+
+class ProfileSlotIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=20)
 
 
 class InterestUpdate(BaseModel):

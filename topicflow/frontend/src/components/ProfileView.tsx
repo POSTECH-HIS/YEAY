@@ -1,5 +1,5 @@
 import { useState, type ChangeEvent } from 'react'
-import type { Interest, InterestUpdate } from '../api/client'
+import type { Interest, InterestUpdate, ProfileSlot } from '../api/client'
 import { useProfile } from '../hooks/useProfile'
 
 type Filter = 'all' | 'recent' | 'search'
@@ -103,8 +103,100 @@ function InterestCard({
   )
 }
 
+function askName(message: string, initial: string) {
+  const name = window.prompt(message, initial)?.trim()
+  return name ? name.slice(0, 20) : null
+}
+
+function ProfileSwitcher({
+  profiles,
+  activeId,
+  busy,
+  onActivate,
+  onCreate,
+  onRename,
+}: {
+  profiles: ProfileSlot[]
+  activeId: string | null
+  busy: boolean
+  onActivate: (id: string) => void
+  onCreate: (name: string) => void
+  onRename: (id: string, name: string) => void
+}) {
+  const active = profiles.find((p) => p.id === activeId)
+  return (
+    <section className="panel">
+      <div className="panel__bar">
+        <h2>프로필</h2>
+        <div className="interest__actions">
+          {active && (
+            <button
+              type="button"
+              className="link"
+              disabled={busy}
+              onClick={() => {
+                const name = askName('프로필 이름', active.name)
+                if (name) onRename(active.id, name)
+              }}
+            >
+              이름 변경
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn--small"
+            disabled={busy || profiles.length >= 10}
+            onClick={() => {
+              const name = askName('새 프로필 이름 (예: 사람 B)', `프로필 ${profiles.length + 1}`)
+              if (name) onCreate(name)
+            }}
+          >
+            + 새 프로필
+          </button>
+        </div>
+      </div>
+      {profiles.length === 0 ? (
+        <p className="hint">아직 프로필이 없어요. 추출 파일을 가져오면 첫 프로필이 만들어져요.</p>
+      ) : (
+        <>
+          <div className="segmented segmented--wrap" role="radiogroup" aria-label="사용할 프로필">
+            {profiles.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                role="radio"
+                aria-checked={p.id === activeId}
+                className={p.id === activeId ? 'is-active' : ''}
+                disabled={busy}
+                onClick={() => p.id !== activeId && onActivate(p.id)}
+              >
+                {p.name}
+                <span className="muted"> · {p.building ? '분석 중' : p.has_profile ? `관심사 ${p.interest_count}` : '비어 있음'}</span>
+              </button>
+            ))}
+          </div>
+          <p className="hint">선택한 프로필이 개인화 추천에 쓰여요. 사람마다 프로필을 따로 만들고 추출 파일을 각각 가져오세요.</p>
+        </>
+      )}
+    </section>
+  )
+}
+
 export function ProfileView() {
-  const { state, busy, error, importFile, refresh, updateInterest, deleteInterest, deleteProfile, dismissError } = useProfile(true)
+  const {
+    state,
+    busy,
+    error,
+    importFile,
+    refresh,
+    updateInterest,
+    deleteInterest,
+    deleteProfile,
+    createSlot,
+    activateSlot,
+    renameSlot,
+    dismissError,
+  } = useProfile(true)
   const [filter, setFilter] = useState<Filter>('all')
 
   const onFile = (e: ChangeEvent<HTMLInputElement>) => {
@@ -132,6 +224,8 @@ export function ProfileView() {
 
   const { job, profile } = state
   const running = job.status === 'running'
+  const anyBuilding = running || state.profiles.some((p) => p.building)
+  const activeName = state.profiles.find((p) => p.id === state.active_id)?.name
   const interests = (profile?.interests ?? []).filter((i) =>
     filter === 'recent' ? i.recent_ratio >= 0.5 : filter === 'search' ? i.signals.search > 0 : true,
   )
@@ -147,11 +241,20 @@ export function ProfileView() {
         </div>
       )}
 
+      <ProfileSwitcher
+        profiles={state.profiles}
+        activeId={state.active_id}
+        busy={busy}
+        onActivate={(id) => void activateSlot(id)}
+        onCreate={(name) => void createSlot(name)}
+        onRename={(id, name) => void renameSlot(id, name)}
+      />
+
       <section className="panel">
-        <h2>YouTube 데이터 가져오기</h2>
+        <h2>YouTube 데이터 가져오기{activeName && <span className="muted"> → {activeName}</span>}</h2>
         <ol className="steps">
           <li>
-            Google Takeout에서 <b>YouTube 및 YouTube Music</b>을 <b>JSON 형식</b>으로 내보내기
+            Google Takeout에서 <b>YouTube 및 YouTube Music</b> 내보내기 (기록 형식은 HTML·JSON 모두 가능)
           </li>
           <li>
             <b>내 컴퓨터에서</b> 실행: <code>python3 takeout_extract.py takeout.zip -o youtube_extract.json</code>
@@ -162,10 +265,11 @@ export function ProfileView() {
           원본 Takeout은 업로드되지 않아요. 영상 제목·채널·시각, 검색어, 구독 채널명만 담긴 추출 파일이 서버에 비공개로 저장되고, 서버의 로컬 모델로만
           분석됩니다.
         </p>
-        <label className={`btn btn--primary file ${busy || running ? 'is-disabled' : ''}`}>
+        <label className={`btn btn--primary file ${busy || anyBuilding ? 'is-disabled' : ''}`}>
           추출 파일 선택
-          <input type="file" accept="application/json,.json" onChange={onFile} disabled={busy || running} hidden />
+          <input type="file" accept="application/json,.json" onChange={onFile} disabled={busy || anyBuilding} hidden />
         </label>
+        {anyBuilding && !running && <p className="hint">다른 프로필을 분석하는 중이에요. 끝난 뒤에 가져올 수 있어요.</p>}
         {running && (
           <div className="job" role="status">
             <span>{job.stage ?? '분석 중'}… (수 분 걸릴 수 있어요)</span>
@@ -234,7 +338,7 @@ export function ProfileView() {
           <button
             type="button"
             className="btn"
-            disabled={busy || running || !state.has_extract}
+            disabled={busy || anyBuilding || !state.has_extract}
             onClick={() => window.confirm('저장된 추출 파일로 프로필을 다시 분석할까요? 직접 수정한 내용은 사라져요.') && void refresh()}
           >
             프로필 새로고침
@@ -243,9 +347,9 @@ export function ProfileView() {
             type="button"
             className="btn btn--danger"
             disabled={busy}
-            onClick={() => window.confirm('프로필과 업로드한 추출 파일을 서버에서 삭제할까요?') && void deleteProfile()}
+            onClick={() => window.confirm(`'${activeName ?? '프로필'}' 프로필과 업로드한 추출 파일을 서버에서 삭제할까요?`) && void deleteProfile()}
           >
-            프로필 삭제
+            이 프로필 삭제
           </button>
         </section>
       )}

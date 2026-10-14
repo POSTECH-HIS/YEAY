@@ -113,11 +113,22 @@ export interface Profile {
   note: string
 }
 
+export interface ProfileSlot {
+  id: string
+  name: string
+  created_at: string
+  has_profile: boolean
+  interest_count: number
+  building: boolean
+}
+
 export interface ProfileState {
   enabled: boolean
   has_extract: boolean
   job: { status: 'idle' | 'running' | 'done' | 'error'; stage: string | null; progress: number; error: string | null }
-  profile: Profile | null
+  profile: Profile | null // the active profile (used for personalized recommendations)
+  active_id: string | null
+  profiles: ProfileSlot[]
 }
 
 export interface InterestUpdate {
@@ -218,6 +229,9 @@ export const api = {
     request<ProfileState>('PATCH', `/profile/interests/${encodeURIComponent(id)}`, update),
   deleteInterest: (id: string) => request<ProfileState>('DELETE', `/profile/interests/${encodeURIComponent(id)}`),
   deleteProfile: () => request<ProfileState>('DELETE', '/profile'),
+  createProfileSlot: (name: string) => request<ProfileState>('POST', '/profiles', { name }),
+  activateProfileSlot: (id: string) => request<ProfileState>('POST', `/profiles/${encodeURIComponent(id)}/activate`),
+  renameProfileSlot: (id: string, name: string) => request<ProfileState>('PATCH', `/profiles/${encodeURIComponent(id)}`, { name }),
 }
 
 const ERROR_MESSAGES: Record<string, string> = {
@@ -234,6 +248,8 @@ const ERROR_MESSAGES: Record<string, string> = {
   profile_job_running: '프로필을 분석하는 중이에요. 잠시 후 다시 시도해 주세요.',
   no_extract: '먼저 YouTube 데이터를 가져와 주세요.',
   no_profile: '프로필이 없어요.',
+  profile_not_found: '프로필을 찾을 수 없어요. 새로고침해 주세요.',
+  too_many_profiles: '프로필은 최대 10개까지 만들 수 있어요.',
   interest_not_found: '관심사를 찾을 수 없어요. 새로고침해 주세요.',
   invalid_extract: 'TopicFlow 추출 파일 형식이 아니에요. takeout_extract.py로 만든 JSON을 선택해 주세요.',
   no_planned_search: '실행할 검색이 없어요.',

@@ -5,10 +5,11 @@ interface Props {
   profileSpeaker: Speaker
   disabled: boolean
   profileAvailable: boolean
+  profileName?: string // active stored profile, shown in personalized mode
   onChange: (mode: RecommendationMode, profileSpeaker: Speaker) => void
 }
 
-export function ModeControl({ mode, profileSpeaker, disabled, profileAvailable, onChange }: Props) {
+export function ModeControl({ mode, profileSpeaker, disabled, profileAvailable, profileName, onChange }: Props) {
   return (
     <div className="mode">
       <div className="segmented" role="radiogroup" aria-label="추천 모드">
@@ -45,6 +46,7 @@ export function ModeControl({ mode, profileSpeaker, disabled, profileAvailable, 
           </select>
         </label>
       )}
+      {mode === 'personalized' && <span className="muted">프로필: {profileName ?? '없음'}</span>}
     </div>
   )
 }

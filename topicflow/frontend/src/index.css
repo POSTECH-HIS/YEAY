@@ -177,6 +177,8 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 .segmented button { border: 0; background: transparent; color: var(--muted); padding: 5px 12px; border-radius: 999px; font-size: 0.8rem; font-weight: 600; }
 .segmented button.is-active { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgb(0 0 0 / 0.12); }
 .segmented--small button { padding: 3px 10px; font-size: 0.75rem; }
+.segmented--wrap { display: flex; flex-wrap: wrap; border-radius: 12px; gap: 2px; margin: 6px 0; }
+.segmented button .muted { font-weight: 400; }
 .btn--small { padding: 4px 10px; font-size: 0.78rem; }
 .btn--danger { color: var(--danger); border-color: var(--danger); }
 .link { border: 0; background: none; padding: 0; color: var(--primary); font-size: 0.8rem; }

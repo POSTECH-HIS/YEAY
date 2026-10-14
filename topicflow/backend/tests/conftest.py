@@ -5,7 +5,7 @@ from app.config import Settings
 from app.conversation_service import ConversationService
 from app.main import create_app
 from app.profile_service import ProfileService
-from app.profile_store import ProfileStore
+from app.profile_store import ProfileLibrary
 from app.session_store import SessionStore
 
 
@@ -19,7 +19,7 @@ def make_client(settings: Settings | None = None, recommender=None, llm_health=N
         store = SessionStore(settings.max_sessions, settings.session_ttl_s)
         service = ConversationService(store, settings, recommender)
     if profiles is None:
-        profiles = ProfileService(ProfileStore(settings.profile_dir), None)  # profile features off
+        profiles = ProfileService(ProfileLibrary(settings.profile_dir), None)  # profile features off
     return TestClient(create_app(settings, service, llm_health, profiles), raise_server_exceptions=False)
 
 

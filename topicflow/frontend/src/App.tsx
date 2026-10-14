@@ -5,6 +5,7 @@ import { DebugPanel } from './components/DebugPanel'
 import { Header } from './components/Header'
 import { ModeControl } from './components/ModeControl'
 import { ProfileView } from './components/ProfileView'
+import { useProfile } from './hooks/useProfile'
 import { SearchResults } from './components/SearchResults'
 import { TokenGate } from './components/TokenGate'
 import { TopicPanel } from './components/TopicPanel'
@@ -16,6 +17,9 @@ export default function App() {
   const { session, health, pendingTurn, busy, error } = c
   const [debugOpen, setDebugOpen] = useState(false)
   const [view, setView] = useState<'chat' | 'profile'>('chat')
+  // Reloaded whenever the chat view is shown, so a profile switched on the profile screen is reflected here.
+  const { state: profileState } = useProfile(view === 'chat' && health?.profile_enabled === true)
+  const activeProfileName = profileState?.profiles.find((p) => p.id === profileState.active_id)?.name
   const generating = busy && pendingTurn !== null
   const debugAvailable = health?.debug === true
 
@@ -66,6 +70,7 @@ export default function App() {
                     profileSpeaker={session.profile_speaker}
                     disabled={busy}
                     profileAvailable={health?.profile_enabled === true}
+                    profileName={activeProfileName}
                     onChange={(m, s) => void c.setMode(m, s)}
                   />
                   {health?.profile_enabled && (
