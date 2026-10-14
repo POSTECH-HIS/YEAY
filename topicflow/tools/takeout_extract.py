@@ -13,8 +13,9 @@ time for searches; channel names for subscriptions. URLs, video IDs, ads and eve
 Files are recognised by their content, not by their (localised) names:
   * activity JSON (watch/search history): a list of entries with "time" and "titleUrl";
     titleUrl ".../watch?v=" -> watch, ".../results?search_query=" -> search
+  * activity HTML (Takeout's default "HTML" history format): each activity card is converted to the
+    same entry shape as the JSON export (English and Korean date formats; other locales are reported)
   * subscriptions CSV: a column of channel IDs (UC...) and a column of channel URLs
-  * history HTML is detected and rejected with instructions (export as JSON instead)
 ZIP archives are read in memory (never extracted to disk) with size, ratio and entry-count limits.
 """
 
@@ -22,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import html
 import io
 import json
 import os
@@ -53,6 +55,21 @@ _WATCH_TITLE_PATTERNS = [
 ]
 _CHANNEL_ID = re.compile(r"^UC[\w-]{20,24}$")
 _CHANNEL_URL = re.compile(r"^https?://(www\.)?youtube\.com/(channel|@|c/|user/)", re.I)
+_HTML_CELL = re.compile(r'<div class="outer-cell\b')
+_HTML_HEADER = re.compile(r'mdl-typography--title">(.*?)<br', re.S)
+_HTML_BODY = re.compile(r'<div class="content-cell [^"]*mdl-typography--body-1">(.*?)</div>', re.S)
+_HTML_CAPTION = re.compile(r'<div class="content-cell [^"]*mdl-typography--caption">(.*?)</div>', re.S)
+_HTML_LINK = re.compile(r'<a href="([^"]*)">(.*?)</a>', re.S)
+_HTML_DETAILS = re.compile(r'<b>(?:세부정보|Details):</b><br>(.*?)(?:<b>|$)', re.S)
+_HTML_TAG = re.compile(r"<[^>]+>")
+# "2026. 10. 13. 오후 2:38:27 KST" / "Oct 13, 2026, 2:38:27 PM KST"
+_KO_TIME = re.compile(r"^(\d{4})\. (\d{1,2})\. (\d{1,2})\. (오전|오후) (\d{1,2}):(\d{2}):(\d{2}) (\S+)$")
+_EN_TIME = re.compile(r"^([A-Z][a-z]{2}) (\d{1,2}), (\d{4}), (\d{1,2}):(\d{2}):(\d{2}) (AM|PM) (\S+)$")
+_MONTHS = {m: i for i, m in enumerate("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(), 1)}
+_TZ_HOURS = {
+    "UTC": 0, "GMT": 0, "KST": 9, "JST": 9, "CET": 1, "CEST": 2, "BST": 1, "IST": 5.5,
+    "EST": -5, "EDT": -4, "CST": -6, "CDT": -5, "MST": -7, "MDT": -6, "PST": -8, "PDT": -7,
+}
 _ISO_TIME = re.compile(r"^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})?$")
 
 
@@ -86,6 +103,78 @@ def parse_time(value: object) -> datetime | None:
         return datetime.fromisoformat(f"{date}T{clock}.{micro}{offset}").astimezone(timezone.utc)
     except ValueError:
         return None
+
+
+def _tz_offset(name: str) -> timezone | None:
+    if name in _TZ_HOURS:
+        return timezone(timedelta(hours=_TZ_HOURS[name]))
+    m = re.match(r"^(?:GMT|UTC)([+-])(\d{1,2})(?::?(\d{2}))?$", name)
+    if m:
+        sign = 1 if m.group(1) == "+" else -1
+        return timezone(sign * timedelta(hours=int(m.group(2)), minutes=int(m.group(3) or 0)))
+    return None
+
+
+def parse_html_time(value: str) -> str | None:
+    """Localised Takeout HTML timestamp -> ISO 8601 string accepted by parse_time, or None."""
+    value = re.sub(r"\s+", " ", value.replace("\u202f", " ")).strip()
+    m = _KO_TIME.match(value)
+    if m:
+        y, mo, d, ampm, h, mi, sec, tz = m.groups()
+        pm = ampm == "오후"
+    else:
+        m = _EN_TIME.match(value)
+        if not m or m.group(1) not in _MONTHS:
+            return None
+        mon, d, y, h, mi, sec, ampm, tz = m.groups()
+        mo, pm = _MONTHS[mon], ampm == "PM"
+    offset = _tz_offset(tz)
+    if offset is None:
+        return None
+    hour = int(h) % 12 + (12 if pm else 0)
+    try:
+        dt = datetime(int(y), int(mo), int(d), hour, int(mi), int(sec), tzinfo=offset)
+    except ValueError:
+        return None
+    return dt.isoformat()
+
+
+def _html_text(fragment: str) -> str:
+    return html.unescape(_HTML_TAG.sub("", fragment)).strip()
+
+
+def html_activity_entries(text: str) -> list[dict]:
+    """Converts Takeout's HTML activity cards into JSON-export-shaped entries."""
+    entries = []
+    for cell in _HTML_CELL.split(text)[1:]:
+        body = _HTML_BODY.search(cell)
+        if not body:
+            continue
+        lines = [ln for ln in body.group(1).split("<br>") if ln.strip()]
+        if not lines:
+            continue
+        entry: dict = {"time": parse_html_time(_html_text(lines[-1])) or _html_text(lines[-1])}
+        header = _HTML_HEADER.search(cell)
+        if header:
+            entry["header"] = _html_text(header.group(1))
+        link = _HTML_LINK.search(lines[0])
+        if link:
+            entry["titleUrl"] = html.unescape(link.group(1))
+            entry["title"] = _html_text(link.group(2))
+        else:
+            entry["title"] = _html_text(lines[0])
+        for line in lines[1:-1]:
+            sub = _HTML_LINK.fullmatch(line.strip())
+            if sub and "/channel/" in sub.group(1):
+                entry["subtitles"] = [{"name": _html_text(sub.group(2)), "url": html.unescape(sub.group(1))}]
+                break
+        caption = _HTML_CAPTION.search(cell)
+        details = _HTML_DETAILS.search(caption.group(1)) if caption else None
+        if details:
+            names = [_html_text(d) for d in details.group(1).split("<br>")]
+            entry["details"] = [{"name": n} for n in names if n]
+        entries.append(entry)
+    return entries
 
 
 def _iso(dt: datetime) -> str:
@@ -217,7 +306,10 @@ def parse_candidate(name: str, raw: bytes, out: Extract) -> None:
     elif suffix == ".csv":
         parse_subscriptions_csv(text, out, name)
     elif suffix in (".html", ".htm") and _looks_like_activity_html(text):
-        out.html_files.append(name)
+        entries = html_activity_entries(text)
+        before = len(out.watch) + len(out.searches)
+        if not parse_activity_json(entries, out, name) or len(out.watch) + len(out.searches) == before:
+            out.html_files.append(name)  # layout or date locale not recognised
 
 
 # ---------------------------------------------------------------- input walkers
@@ -317,7 +409,7 @@ def build_extract(
     if not (ex.watch or ex.searches or ex.subscriptions):
         if ex.html_files:
             raise TakeoutError(
-                "시청/검색 기록이 HTML 형식입니다. Google Takeout에서 'YouTube 및 YouTube Music' → "
+                "시청/검색 기록이 해석할 수 없는 HTML 형식입니다(영어·한국어만 지원). Google Takeout에서 'YouTube 및 YouTube Music' → "
                 "'여러 형식' → 기록 형식을 JSON으로 바꿔 다시 내보내 주세요."
             )
         raise TakeoutError(
@@ -369,7 +461,7 @@ def main(argv: list[str] | None = None) -> int:
     for s in ex.sources:
         print(f"  - {s}")
     if ex.html_files:
-        print(f"  (HTML 기록 파일 {len(ex.html_files)}개는 지원하지 않아 건너뜀 — JSON으로 내보내 주세요)")
+        print(f"  (해석하지 못한 HTML 기록 파일 {len(ex.html_files)}개는 건너뜀 — JSON으로 내보내 주세요)")
     print(f"제외: 광고 {ex.skipped['ads']}, 삭제/비공개 영상 {ex.skipped['removed_or_private']}, 기타 활동 {ex.skipped['other_activity']}")
     print(
         f"저장: {args.output} (시청 {len(result['watch'])}, 검색 {len(result['searches'])}, "

@@ -134,6 +134,65 @@ def test_html_only_export_gives_clear_error(tmp_path):
         tx.build_extract([tmp_path / "Takeout"], now=NOW)
 
 
+def html_cell(body, header="YouTube", details=None):
+    caption = "<b>제품:</b><br>&emsp;YouTube<br>"
+    if details:
+        caption += f"<b>세부정보:</b><br>&emsp;{details}<br>"
+    return (
+        '<div class="outer-cell mdl-cell mdl-cell--12-col mdl-shadow--2dp"><div class="mdl-grid">'
+        f'<div class="header-cell mdl-cell mdl-cell--12-col"><p class="mdl-typography--title">{header}<br></p></div>'
+        f'<div class="content-cell mdl-cell mdl-cell--6-col mdl-typography--body-1">{body}</div>'
+        '<div class="content-cell mdl-cell mdl-cell--6-col mdl-typography--body-1 mdl-typography--text-right"></div>'
+        f'<div class="content-cell mdl-cell mdl-cell--12-col mdl-typography--caption">{caption}</div></div></div>'
+    )
+
+
+CH = '<a href="https://www.youtube.com/channel/UCxxxxxxxxxxxxxxxxxxxxxx">{}</a>'
+HTML_KO = "<html><body>" + "".join([
+    html_cell('<a href="https://www.youtube.com/watch?v=abcdefghijk">러닝 &amp; 여행</a> 을(를) 시청했습니다.<br>'
+              + CH.format("달리는 여행자") + "<br>2026. 9. 25. 오후 9:05:00 KST<br>"),
+    html_cell('<a href="https://music.youtube.com/watch?v=abcdefghijk">Morning Song</a> 을(를) 시청했습니다.<br>'
+              + CH.format("노래채널") + "<br>2026. 9. 24. 오전 12:30:00 KST<br>", header="YouTube Music"),
+    html_cell('<a href="https://www.youtube.com/watch?v=adadadadada">Buy now</a> 을(를) 시청했습니다.<br>'
+              "시청한 시간: 오전 5:37<br>2026. 9. 23. 오후 2:37:59 KST<br>", details="출처: Google 광고"),
+    html_cell('<a href="https://www.youtube.com/watch?v=removed0001">https://www.youtube.com/watch?v=removed0001</a>'
+              " 을(를) 시청했습니다.<br>2026. 9. 22. 오후 1:00:00 KST<br>"),
+    html_cell('<a href="https://www.youtube.com/results?search_query=%EB%9F%AC%EB%8B%9D+%EC%97%AC%ED%96%89">러닝 여행</a>'
+              " 을(를) 검색했습니다.<br>2026. 9. 26. 오전 9:00:00 KST<br>"),
+    html_cell("YouTube 홈페이지에서 본 광고<br>2026. 9. 21. 오후 2:51:29 KST<br>"),
+]) + "</body></html>"
+HTML_EN = html_cell(
+    'Watched <a href="https://www.youtube.com/watch?v=abcdefghijk">10K training</a><br>'
+    + CH.format("Run Coach") + "<br>Sep 20, 2026, 7:00:00\u202fAM PDT<br>"
+)
+
+
+def test_html_history_korean(tmp_path):
+    d = tmp_path / "Takeout" / "YouTube 및 YouTube Music" / "시청 기록"
+    d.mkdir(parents=True)
+    (d / "시청 기록.html").write_text(HTML_KO, encoding="utf-8")
+    result, ex = tx.build_extract([tmp_path / "Takeout"], now=NOW)
+    assert result["watch"] == [
+        {"title": "러닝 & 여행", "channel": "달리는 여행자", "time": "2026-09-25T12:05:00Z"},
+        {"title": "Morning Song", "channel": "노래채널", "time": "2026-09-23T15:30:00Z"},  # 오전 12시 = 0시
+    ]
+    assert result["searches"] == [{"query": "러닝 여행", "time": "2026-09-26T00:00:00Z"}]
+    assert ex.skipped == {"ads": 1, "removed_or_private": 1, "other_activity": 1}
+    assert not ex.html_files
+
+
+def test_html_history_english(tmp_path):
+    (tmp_path / "watch-history.html").write_text(HTML_EN, encoding="utf-8")
+    result, _ = tx.build_extract([tmp_path / "watch-history.html"], now=NOW)
+    assert result["watch"] == [{"title": "10K training", "channel": "Run Coach", "time": "2026-09-20T14:00:00Z"}]
+
+
+def test_html_unknown_date_locale_gives_clear_error(tmp_path):
+    (tmp_path / "h.html").write_text(HTML_KO.replace("KST", "XYZ"), encoding="utf-8")
+    with pytest.raises(tx.TakeoutError, match="HTML 형식"):
+        tx.build_extract([tmp_path], now=NOW)
+
+
 def test_no_youtube_data_gives_clear_error(tmp_path):
     (tmp_path / "other.json").write_text(json.dumps({"not": "takeout"}))
     with pytest.raises(tx.TakeoutError, match="찾지 못했습니다"):

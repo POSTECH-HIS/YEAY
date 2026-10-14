@@ -22,8 +22,9 @@ dist/
 
 # Personal data (YouTube Takeout raw exports, extracts, generated profiles) — never commit
 backend/data/
-Takeout/
+Takeout*/
 takeout*/
+scripts/youtube_sample/
 *.zip
 *takeout*.json
 *youtube_extract*.json
