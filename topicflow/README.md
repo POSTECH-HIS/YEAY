@@ -40,7 +40,7 @@ topicflow/
 │   │   ├── profile_builder.py # 관심사 프로필 생성 (분할 라벨링 → 의미 그룹화 → 결정적 점수)
 │   │   ├── profile_service.py # 프로필 백그라운드 작업, 수정·삭제
 │   │   ├── profile_store.py   # 비공개 파일 저장 (디렉터리 0700, 파일 0600)
-│   │   ├── profile_routes.py  # /api/profile* 라우트
+│   │   ├── profile_routes.py  # /api/profile*, /api/profiles* 라우트
 │   │   ├── personalization.py # 현재 대화와 관련된 관심사만 선택
 │   │   └── youtube_search.py  # YouTube Data API 검색, 빈도 제한, 캐시
 │   ├── tests/                 # 단위 테스트(Ollama mock) + 통합 테스트(-m integration)
@@ -179,7 +179,7 @@ python3 -c "import secrets; print(secrets.token_urlsafe(32))"
 
 ### 2) 내 컴퓨터에서 Takeout 추출 (원본은 서버로 보내지 않음)
 
-1. https://takeout.google.com 에서 **YouTube 및 YouTube Music**만 선택 → "여러 형식"에서 기록(history) 형식을 **JSON**으로 변경 → 내보내기
+1. https://takeout.google.com 에서 **YouTube 및 YouTube Music**만 선택 → 내보내기 (기록 형식은 기본값 HTML 그대로 두어도 되고, "여러 형식"에서 JSON으로 바꿔도 됨). 관심사 신호를 늘리려면 "구독정보"도 포함
 2. 이 저장소의 `tools/takeout_extract.py` 파일 하나만 내 컴퓨터로 복사 (Python 3.9+ 표준 라이브러리만 사용)
 3. 실행:
 
@@ -190,7 +190,8 @@ python3 takeout_extract.py ~/Downloads/takeout-*.zip -o youtube_extract.json
 ```
 
 - 파일 이름(로케일마다 다름)이 아니라 **내용**으로 기록을 찾습니다: `titleUrl`이 `/watch?v=`면 시청, `/results?search_query=`면 검색, 채널 ID·URL 열이 있는 CSV면 구독.
-- HTML 형식 기록은 지원하지 않으며, JSON으로 다시 내보내라는 오류를 냅니다.
+- HTML 형식 기록(Takeout 기본값)도 읽습니다. 날짜는 영어·한국어 표기를 지원하며, 해석하지 못한 HTML만 있으면 JSON으로 다시 내보내라는 오류를 냅니다.
+- 시청 기록은 최근 5000개까지만 넣습니다(`--max-watch`). YouTube Music 재생이 많으면 몇 주치로 채워질 수 있으니 필요하면 값을 늘리세요.
 - ZIP은 디스크에 풀지 않고 메모리에서 읽습니다(경로 순회 항목 무시, 파일당 200MB·총 1GB·압축률 200배·항목 20만 개 제한). 임시 파일이 생기지 않습니다.
 - 출력 파일(권한 0600)에는 **영상 제목·채널명·시각, 검색어·시각, 구독 채널명**만 들어갑니다. URL, 영상 ID, 광고 기록, 기타 활동은 제외됩니다. 화면에는 개수만 출력합니다.
 
@@ -199,7 +200,9 @@ python3 takeout_extract.py ~/Downloads/takeout-*.zip -o youtube_extract.json
 웹앱 상단 **프로필** → **추출 파일 선택** → 분석 진행률 표시(로컬 모델 기준 수십 초~수 분) → 관심사 목록.
 
 - 관심사마다 분야, 신뢰도(높음/보통/낮음), `최근`/`검색`/`반복` 표시, 시청·검색·구독 신호 수, 키워드, 근거(예시 제목·검색어, 채널)를 보여 줍니다.
-- **수정**(이름·키워드), **삭제**, **프로필 새로고침**(저장된 추출 파일로 재분석, 수정 내용은 초기화), **프로필 삭제**(프로필 + 추출 파일 삭제)를 지원합니다.
+- **수정**(이름·키워드), **삭제**, **프로필 새로고침**(저장된 추출 파일로 재분석, 수정 내용은 초기화), **이 프로필 삭제**(프로필 + 추출 파일 삭제)를 지원합니다.
+- **여러 프로필**: 프로필 화면 맨 위에서 **+ 새 프로필**로 사람마다 프로필을 만들고 각각 추출 파일을 가져옵니다(최대 10개). 선택한(활성) 프로필 하나만 개인화 추천에 쓰이며, 대화 화면의 개인화 모드에 `프로필: <이름>`으로 표시됩니다. 분석은 한 번에 하나만 실행되고, 분석 중에 다른 프로필로 바꿔도 결과는 시작한 프로필에 저장됩니다.
+- 예전 단일 프로필 파일(`PROFILE_DIR/profile.json`, `youtube_extract.json`)은 처음 실행 시 `기본 프로필`로 옮겨집니다.
 - 생성 과정: ① 결정적 집계(채널별 시청 수, 기간) ② 최근 시청 220개 + 상위 30개 채널 대표 제목 + 고유 검색어 150개 + 구독 120개만 선별 ③ 60개씩 나눠 LLM이 짧은 주제 라벨을 항목 **번호**로 지정(존재하지 않는 번호는 무시) ④ 라벨 목록(원본이 아님)만으로 LLM이 의미적으로 묶음 ⑤ 신뢰도 = 0.5·빈도(log) + 0.3·소스 간 일치 + 0.2·최근 90일 비율. 시청·검색 기록은 **관심 신호**이지 선호의 확정적 증거가 아니라고 프로필에 명시합니다. 민감한 특성(건강, 정치, 종교 등)을 추정하는 라벨은 만들지 않도록 지시합니다.
 
 ### 4) 추천 모드 비교
@@ -229,9 +232,9 @@ YOUTUBE_API_KEY=<Google Cloud 콘솔에서 발급한 YouTube Data API v3 키>
 | 데이터 | 위치 / 전송 |
 |---|---|
 | Takeout 원본 ZIP·폴더 | **사용자 PC에만** 있음. 서버로 전송하지 않음 |
-| 추출 파일 (제목·채널·시각, 검색어·시각, 구독 채널명) | PC → (SSH 터널/HTTPS, 토큰 인증) → 서버 `PROFILE_DIR/youtube_extract.json` (0600). 재분석용으로 보관, **프로필 삭제** 시 함께 삭제 |
+| 추출 파일 (제목·채널·시각, 검색어·시각, 구독 채널명) | PC → (SSH 터널/HTTPS, 토큰 인증) → 서버 `PROFILE_DIR/profiles/<id>/youtube_extract.json` (0600). 재분석용으로 보관, **프로필 삭제** 시 함께 삭제 |
 | 프로필 분석 | 서버의 **로컬 Ollama**에만 전달 (선별된 항목을 60개 단위로). 외부 LLM API 없음 |
-| 관심사 프로필 (이름, 키워드, 신호 수, 예시 제목 최대 3개) | 서버 `PROFILE_DIR/profile.json` (0600) |
+| 관심사 프로필 (이름, 키워드, 신호 수, 예시 제목 최대 3개) | 서버 `PROFILE_DIR/profiles/<id>/profile.json` (0600). 프로필 목록·활성 프로필은 `PROFILE_DIR/profiles.json` |
 | 추천 시 개인 정보 | 현재 대화와 관련된 관심사 ≤4개의 이름·키워드·예시 2개만 로컬 Ollama로 |
 | YouTube 검색 | 검색 기능을 켠 경우에만 **대화에서 만든 짧은 검색어**가 Google(YouTube Data API)로 전송. 프로필·대화 원문은 보내지 않음 |
 | 서버 로그 | 개수·지연시간·상태 등 메타데이터만. 제목·검색어·대화·토큰·키 미기록 (E2E 로그로 확인) |
@@ -251,11 +254,14 @@ YOUTUBE_API_KEY=<Google Cloud 콘솔에서 발급한 YouTube Data API v3 키>
 | `POST` | `/api/sessions/{id}/mode` | 추천 모드 변경 후 재추천. body: `{"mode":"personalized","profile_speaker":"A"}` |
 | `POST` | `/api/sessions/{id}/compare` | 같은 대화로 두 모드 추천 (세션 미변경) |
 | `POST` | `/api/sessions/{id}/search` | `planned` 상태의 YouTube 검색 실행 + 근거 기반 재추천 (없으면 409) |
-| `GET` | `/api/profile` | 프로필·작업 상태 |
+| `GET` | `/api/profile` | 활성 프로필·작업 상태 + 저장된 프로필 목록(`profiles`, `active_id`) |
 | `POST` | `/api/profile/import` | 추출 파일 JSON 업로드(최대 5MB) → 백그라운드 분석 (202) |
 | `POST` | `/api/profile/refresh` | 저장된 추출 파일로 재분석 (202) |
 | `PATCH` / `DELETE` | `/api/profile/interests/{id}` | 관심사 수정 / 삭제 |
-| `DELETE` | `/api/profile` | 프로필 + 추출 파일 삭제 |
+| `DELETE` | `/api/profile` | 활성 프로필 + 추출 파일 삭제 |
+| `POST` | `/api/profiles` | 새 프로필 만들기 `{name}` → 활성으로 전환 (201) |
+| `POST` | `/api/profiles/{id}/activate` | 활성 프로필 전환 |
+| `PATCH` / `DELETE` | `/api/profiles/{id}` | 프로필 이름 변경 `{name}` / 삭제 |
 
 `TOPICFLOW_ACCESS_TOKEN`이 설정되어 있으면 `/api/health`를 제외한 모든 요청에 `Authorization: Bearer <토큰>`이 필요합니다(없으면 401). 토큰이 없으면 `/api/profile*` 쓰기 요청은 403 `profile_disabled`.
 
@@ -289,7 +295,7 @@ cd ../frontend && npm audit && npm run build
 
 통합 테스트 시나리오: (1) 러닝+여행 멀티턴, (2) 운동→여행 주제 전환, (3) 짧은 문맥/인사만, (4) 반복 주제, (5) Ollama 중단, (+) 프롬프트 인젝션, (+) 합성 시청 기록으로 프로필 생성, (+) 관련/무관한 대화에서 두 모드 비교, (+) 검색 필요성 판단과 근거 기반 추천(YouTube API는 mock).
 
-단위 테스트 파일: `test_sessions.py`, `test_recommendation.py`, `test_takeout_extract.py`(합성 Takeout: 영어/한국어, ZIP 경로 순회·압축 폭탄·크기 초과·HTML·symlink), `test_profile.py`(분할·그룹화·점수, 토큰, 업로드 제한, 파일 권한, 로그), `test_personalization.py`(관련 관심사 선택, 프롬프트 내용, 근거 검증, 모드/비교 API), `test_search.py`(API 파싱·오류, 빈도 제한·캐시, planned→ok 흐름, 실패 시 유지, 개인 정보 유출 차단).
+단위 테스트 파일: `test_sessions.py`, `test_recommendation.py`, `test_takeout_extract.py`(합성 Takeout: 영어/한국어 JSON·HTML, ZIP 경로 순회·압축 폭탄·크기 초과·HTML·symlink), `test_profile.py`(분할·그룹화·점수, 토큰, 업로드 제한, 파일 권한, 로그, 여러 프로필 전환·이전), `test_personalization.py`(관련 관심사 선택, 프롬프트 내용, 근거 검증, 모드/비교 API), `test_search.py`(API 파싱·오류, 빈도 제한·캐시, planned→ok 흐름, 실패 시 유지, 개인 정보 유출 차단).
 LLM 출력은 비결정적이므로 통합 테스트는 구조와 느슨한 관련성만 검증하며, 품질은 `-s` 출력으로 직접 확인해야 합니다.
 
 브라우저 스모크 테스트(선택): `scripts/ui_smoke.py` 상단 주석 참고.
