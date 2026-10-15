@@ -16,6 +16,8 @@ from .config import Settings
 from .cue.engine import CueEngine, CueTiming
 from .cue.llm import CUE_NUM_CTX, CueLLM
 from .cue.routes import add_cue_routes
+from .explore.routes import add_explore_routes
+from .explore.service import ExploreService
 from .conversation_service import ConversationService, InvalidTurn, TurnLimitReached
 from .ollama_client import OllamaClient
 from .recommender import TopicRecommendationService
@@ -88,6 +90,7 @@ def create_app(
     llm_health: LlmHealthCheck | None = None,
     voice: LiveVoiceService | None = None,
     cue: CueEngine | None = None,
+    explore: ExploreService | None = None,
 ) -> FastAPI:
     settings = settings or Settings.from_env()
     ollama: OllamaClient | None = None
@@ -142,6 +145,19 @@ def create_app(
             info["state"], info["error"] = "failed", getattr(exc, "error_type", type(exc).__name__)
             logger.warning("cue llm warm-up failed: %s", info["error"])
 
+    # Social Cue Representation Explorer: separate client object (own semaphore) on the cue endpoint/model, so its
+    # requests use the same model residency and num_ctx (no Ollama reload) but never touch Cue Engine state.
+    explore_client: OllamaClient | None = None
+    explore_info: dict = {}
+    if explore is None and settings.explore_enabled and settings.cue_enabled:
+        base = settings.cue_ollama_base_url or settings.ollama_base_url
+        model = settings.cue_model or settings.ollama_model
+        explore_client = OllamaClient(base, model, settings.explore_timeout_s, max_concurrency=1, keep_alive=settings.cue_keep_alive)
+        explore = ExploreService(explore_client)
+        explore_info = {"model": model, "endpoint": base}
+    elif explore is not None:
+        explore_info = {"model": explore.client.model}
+
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         await voice.start()
@@ -154,6 +170,8 @@ def create_app(
         await voice.stop()
         if cue_client is not None:
             await cue_client.aclose()
+        if explore_client is not None:
+            await explore_client.aclose()
         if ollama is not None:
             await ollama.aclose()
 
@@ -258,6 +276,7 @@ def create_app(
 
     add_voice_routes(app, voice, settings)
     add_cue_routes(app, cue, settings, cue_info)
+    add_explore_routes(app, explore, settings, explore_info)
 
     # Built web app (npm run build) on the same origin, so a single SSH tunnel to this port is enough.
     # Mounted last: /api routes always take precedence.

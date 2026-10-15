@@ -110,6 +110,11 @@ class Settings:
     cue_cooldown_s: float = 20.0
     cue_display_s: float = 20.0
     cue_duplicate_window_s: float = 600.0
+    # ---- Social Cue Representation Explorer (researcher tool; uses the cue LLM endpoint, isolated from the engine) ----
+    explore_enabled: bool = True
+    explore_script_dir: Path = BACKEND_DIR / "data"  # conversation scripts (*.txt); git-ignored
+    explore_timeout_s: float = 60.0
+
     cue_categories: tuple[str, ...] = ("concept_connection", "analogy", "interest_alignment", "question_direction", "topic_transition")
 
     @classmethod
@@ -172,6 +177,9 @@ class Settings:
             cue_model=os.environ.get("CUE_MODEL") or None,
             cue_timeout_s=_float("CUE_TIMEOUT_S", d.cue_timeout_s),
             cue_keep_alive=os.environ.get("CUE_KEEP_ALIVE", d.cue_keep_alive),
+            explore_enabled=_bool("EXPLORE_ENABLED", d.explore_enabled),
+            explore_script_dir=_path("EXPLORE_SCRIPT_DIR", d.explore_script_dir),
+            explore_timeout_s=_float("EXPLORE_TIMEOUT_S", d.explore_timeout_s),
             cue_warmup=_bool("CUE_WARMUP", d.cue_warmup),
             cue_context_utterances=_int("CUE_CONTEXT_UTTERANCES", d.cue_context_utterances),
             cue_min_utterances=_int("CUE_MIN_UTTERANCES", d.cue_min_utterances),
