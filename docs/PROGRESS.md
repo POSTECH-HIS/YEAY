@@ -15,7 +15,7 @@ Last updated: 2026-10-15. Status labels: **implemented** (code exists), **auto-t
     cues). No quantitative evaluation with real participants yet.
   - 2026-10-15 **Social Cue Representation Explorer** (`#explore`): research tool comparing one social suggestion
     across 7 representation formats. Auto-tested; real model checked through the API on a scripted first date;
-    not yet manually verified in a browser. Committed locally after the push (see below).
+    not yet manually verified in a browser. Pushed (`8f2bc67`).
   - 2026-10-15 maintenance pass: behaviour-preserving refactoring and measured optimizations (below).
 
 ## Recently Completed
