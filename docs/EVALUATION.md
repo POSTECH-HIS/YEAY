@@ -142,3 +142,58 @@ The validators flagged every rule violation we found by reading.
   statement) but depend on a small icon vocabulary.
 - Candidate quality is the bigger risk: at t36 all candidates were duplicates (none left), at t17 one proposed a
   trip together (pushy). Earlier prompt versions copied the example (v1) or the format template (v2).
+
+## 7. Scenario Library: six scenarios with the real model (2026-10-15)
+
+Six built-in synthetic scripts, real `qwen2.5:7b-instruct` on the private GPU 2 instance, test backend on :8001
+(voice disabled). Exploration batch = suggestions at every turn right after the partner spoke (91 turns per
+run), representations for the first candidate at every 4th of those turns (20–23 sets). Driver scripts call the
+same endpoints as the UI batch. One run per prompt version: treat small differences as noise.
+
+**v4 → v5 (explore prompt, D20)**
+
+| | v4 | v5 | v5 + 2 rules (not kept) |
+|---|---|---|---|
+| turns with ≥ 1 candidate / none | 82 / 9 | 84 / 7 | 83 / 8 |
+| candidates / dropped as ungrounded | 120 / 17 | 110 / 10 | 110 / 14 |
+| suggestion latency median (range) | 1.12 s (0.65–2.5) | 1.04 s (0.64–2.1) | 1.04 s (0.52–2.0) |
+| representation latency median | 2.49 s | 2.61 s | 2.56 s |
+| valid keyword / short text / full sentence | 18 / 9 / 20 of 20 | 21 / 16 / 23 of 23 | 20 / 11 / 20 of 20 |
+| `shared_interest` candidates per academic scenario | 4–9 (catch-all) | 1–4 | 0–6 |
+
+**Do suggestions differ across contexts? (v5)** Yes, by category and content:
+- Blind date (A): follow-up questions and interest in what the partner said (running, travel, pasta, cake).
+- Professor–student interview (A = student): clarification, sharing one's own research, interest in the lab's
+  experiments; at t20 "확인하면서도 설명의 정확도를 유지하는 방법을 제안" grounded in the professor's remark.
+- Conference poster (A = presenter): interest in the visitor's robot path-planning work, connecting
+  "개입 시점의 불확실성"; academic icons (research, collaborate) appear.
+- Conference Q&A (B = presenter): with the user/partner line, the presenter gets presenter actions (explain,
+  acknowledge the concern, share the current state); in v4 it was told to ask about "the system the partner
+  described" (its own system).
+- Interdisciplinary collaboration (A): collaboration opportunities (de-identified scenarios, discussing cue
+  formats with clinicians).
+
+**Failures seen (not fixed; 7B limits)**
+- Categories are used loosely: `collaboration_opportunity` in the blind date ("다음에 여행 가서 같이 뛸 수 있으면
+  좋겠다고 제안" — pushy), `clarification` for "explain more" in academic talk.
+- Meta-level confusion: in the advisor meeting, the example phrase "부산 러닝" and "상대방의 경험을 더 구체적으로
+  물어보기" (quoted as examples by the speakers) were proposed as the actual topic/action.
+- Invented resources: "실험 결과를 공유한다" when the dialogue says no experiment has been run.
+- Representation loss as before (§6): action type survives mainly in full sentences; short texts often become
+  questions to the partner (flagged); diagrams are mostly user–partner–concept; icons-only rarely convey the action;
+  pictorial icons can be topically wrong (pasta/spicy icons for cake).
+
+**Natural vs Exploration (same scripts, fresh cue sessions, 2 s turn gap, unchanged Cue Engine)**
+
+| Scenario | turns | SUPPORT_NOW | held (cue visible / user awaiting answer) | cues shown |
+|---|---|---|---|---|
+| Blind date (A) | 39 | 3 | 18 / 4 | t8 "운동 계기", t18 "여행지 러닝" |
+| Professor–student (A) | 33 | 2 | 17 / 0 | t4 "대화 중 실시간 지원" (analogy "챗봇처럼" — contradicts the student, who said the opposite), t25 "사용자 연구" |
+| Conference poster (A) | 31 | 6 | 21 / 1 | t7 "AI-assisted HCI for robotics", t17 "불확실성 관리", t28 "인공지능 대화 시점" |
+
+Natural Mode intervenes 2–3 times per script; Exploration produces candidates at nearly every eligible turn. At a
+2 s gap the 20 s display window holds most turns (`cue_visible`), so Natural batch results depend on the gap.
+
+**Import pipeline on the real server:** JSON with HTML-like title (sanitized), CSV with quoted commas, a txt line
+without a label (reported as `line 2`), cross-origin parse (403), library listing (6 scenarios, turn counts match
+the supplied manifest).

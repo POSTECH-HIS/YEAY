@@ -16,6 +16,10 @@ Last updated: 2026-10-15. Status labels: **implemented** (code exists), **auto-t
   - 2026-10-15 **Social Cue Representation Explorer** (`#explore`): research tool comparing one social suggestion
     across 7 representation formats. Auto-tested; real model checked through the API on a scripted first date;
     not yet manually verified in a browser. Pushed (`8f2bc67`).
+  - 2026-10-15 **Scenario Library + universal script import** for the Explorer: six built-in synthetic scenarios,
+    upload/paste of txt/json/csv through one parser with preview, playback controls, batch "Analyze Scenario"
+    (Exploration or Natural, cancellable, JSON/CSV export), explore-v5 prompt. Auto-tested; real model run on all
+    six scenarios through the API (EVALUATION §7); browser UI not yet manually verified.
   - 2026-10-15 maintenance pass: behaviour-preserving refactoring and measured optimizations (below).
 
 ## Recently Completed
@@ -34,6 +38,7 @@ Last updated: 2026-10-15. Status labels: **implemented** (code exists), **auto-t
 | 2026-10-15 | chore: pre-flight checks in `run_cue_llm.sh` | `a307d0b` |
 | 2026-10-15 | refactor: SpeakerPanel and shared lab helpers extracted (markup byte-identical) | `401eec3` |
 | 2026-10-15 | Cue Explorer backend + tests; icon-less prompt example (explore-v4); UI | `a893ee7`, `03ff0a3`, `8b9ffef`, `f134755` |
+| 2026-10-15 | Explorer: scenario library + txt/json/csv import; chooser, preview, playback, batch analysis; six scenarios; explore-v5 | `0e4d9f8`, `134ffcf`, `d351961`, `70775ba` |
 | 2026-10-15 | docs: README restructured; `docs/EVALUATION.md`, `docs/LIVE_VOICE.md` | see `git log` |
 
 ## Work in Progress
@@ -59,6 +64,10 @@ Last updated: 2026-10-15. Status labels: **implemented** (code exists), **auto-t
 - Earlier commits contain the SSH host alias of the server in docs (not a credential; history not rewritten).
 - One backend unit-test failure was seen once while the machine was under benchmark load and could not be
   reproduced (6 + 12 clean runs afterwards); watch for further intermittent failures.
+- Cue Explorer (v5, real model on six scenarios): categories are used loosely (collaboration in a blind date,
+  clarification for "explain"); examples quoted inside a conversation can be taken as its topic (advisor
+  meeting); a presenter can be told to share results that do not exist yet. Natural batch timing is wall-clock
+  (cooldown/display holds most turns at a 2 s gap).
 - Cue Explorer: representations are judged only by deterministic heuristics (keyword match), not by people;
   diagrams are mostly trivial (user, partner, concept); icons rarely convey the action type; some candidates are
   tone-deaf or pushy (EVALUATION §6). Browser behaviour not yet checked by a person.

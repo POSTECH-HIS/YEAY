@@ -174,3 +174,21 @@ decision was made; code is the source of truth if this log and the code disagree
 - **Consequences:** fidelity flags are keyword heuristics and are labelled as such; there is no automatic scoring
   or ranking of formats (that needs people). The view is lazy-loaded (separate 43 kB chunk) so the main bundle is
   unaffected. Exports are local JSON downloads; nothing is persisted on the server.
+
+### D20 · 2026-10-15 · Scenario Library and one import pipeline; batch analysis in the browser
+- **Decision:** built-in scenarios live with the backend code (`app/explore/scenarios/*.txt`, dialogue only, plus a
+  separate `catalog.json`), not in `frontend/public`, so the server owns turn slicing for every source. Library,
+  server folder, upload and paste all go through one parser (txt/json/csv); the script id is the hash of the parsed
+  turns, so the same dialogue behaves identically whatever its source or format. Scripts with parse errors are
+  shown with line numbers but never loaded (a dropped line would shift every later turn). Uploads are read by the
+  browser (type, size, strict UTF-8) and sent as text; nothing is written to disk. "Analyze Scenario" runs in the
+  browser as sequential calls to the existing endpoints (cancellable, one call at a time; the explore client also
+  serializes), instead of a server job queue. explore-v5 adds `show_interest` and `collaboration_opportunity`, names
+  the assisted user in the context and replaces the café scene and date-specific example.
+- **Rationale:** the user asked for arbitrary future scripts without code changes and for identical behaviour after
+  loading. A client-driven batch needs no new server state, reuses the per-turn cache (a batch row opens instantly
+  in the main view) and stops when the tab closes. The v5 changes were measured on all six scenarios (EVALUATION §7);
+  two more rules showed no effect and were left out (D16).
+- **Consequences:** `/api/explore/parse` alone accepts 160 KB bodies (64 KB of script text); other routes keep 16 KB.
+  Scenario metadata is navigation-only and never reaches the model (tested). A cancelled batch can leave one
+  in-flight LLM call finishing on the server. Natural batches depend on the wall-clock turn gap.
