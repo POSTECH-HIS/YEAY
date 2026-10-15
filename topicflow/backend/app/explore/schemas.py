@@ -182,7 +182,11 @@ class RepresentRequest(SuggestRequest):
 
 
 class ParseRequest(BaseModel):
+    """Uploaded file contents or pasted text (the browser reads the file; nothing is stored)."""
+
     model_config = ConfigDict(extra="forbid")
 
-    text: str = Field(min_length=1, max_length=12000)
-    name: str = Field(default="pasted", max_length=60)
+    text: str = Field(min_length=1, max_length=64 * 1024)  # byte limit checked by the parser
+    name: str = Field(default="pasted", max_length=120)  # display only, sanitized
+    format: Literal["auto", "txt", "json", "csv"] = "auto"
+    source: Literal["upload", "paste"] = "paste"

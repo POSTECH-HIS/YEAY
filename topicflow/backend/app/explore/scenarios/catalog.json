@@ -1,0 +1,15 @@
+{
+  "about": "Built-in synthetic two-person Korean conversation scripts for the Social Cue Representation Explorer. Dialogue only (one 'A: ...' / 'B: ...' line per turn); this metadata is for navigation and is never sent to the model. Turn counts and checksums are computed from the files.",
+  "scenarios": [
+    {
+      "id": "blind_date",
+      "title": "소개팅",
+      "description": "카페에서 처음 만난 두 사람의 대화",
+      "category": "일상·사교",
+      "language": "ko",
+      "roles": {},
+      "file": "blind_date.txt",
+      "source": "Synthetic script prepared by the research team (2026-10-15)"
+    }
+  ]
+}

@@ -35,18 +35,21 @@ LlmHealthCheck = Callable[[], Awaitable[str]]
 
 
 class BodySizeLimitMiddleware:
-    """Rejects request bodies larger than max_bytes (by header and by actual bytes read)."""
+    """Rejects request bodies larger than max_bytes (by header and by actual bytes read). `overrides` gives
+    individual paths their own limit (the explorer's script import accepts whole conversation scripts)."""
 
-    def __init__(self, app: ASGIApp, max_bytes: int):
+    def __init__(self, app: ASGIApp, max_bytes: int, overrides: dict[str, int] | None = None):
         self.app = app
         self.max_bytes = max_bytes
+        self.overrides = overrides or {}
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
+        max_bytes = self.overrides.get(scope.get("path", ""), self.max_bytes)
         length = dict(scope["headers"]).get(b"content-length")
-        if length is not None and (not length.isdigit() or int(length) > self.max_bytes):
+        if length is not None and (not length.isdigit() or int(length) > max_bytes):
             response = JSONResponse({"detail": "request_too_large"}, status_code=413)
             await response(scope, receive, send)
             return
@@ -58,7 +61,7 @@ class BodySizeLimitMiddleware:
             message = await receive()
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
-                if received > self.max_bytes:
+                if received > max_bytes:
                     raise HTTPException(status_code=413, detail="request_too_large")
             return message
 
@@ -186,7 +189,8 @@ def create_app(
     app.state.service = service
     app.state.voice = voice
 
-    app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.max_request_bytes)
+    # 64 KB of script text as JSON (escaped quotes/newlines) stays well under 160 KB
+    app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.max_request_bytes, overrides={"/api/explore/parse": 160 * 1024})
     app.add_middleware(
         CORSMiddleware,
         allow_origins=list(settings.cors_origins),

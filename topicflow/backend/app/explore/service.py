@@ -25,7 +25,7 @@ from .schemas import (
     ACTION_ICON_CLASS, ACTION_WORDS, ICONS, PROMPT_VERSION, REPRESENTATIONS_SCHEMA, SUGGESTIONS_SCHEMA,
     LLMRepresentations, LLMSuggestions, SuggestionIn,
 )
-from .script import Script, Turn
+from .script import Script, Turn, context_hash
 
 log = logging.getLogger("topicflow.explore")
 
@@ -103,7 +103,7 @@ def _context(turns: list[Turn], assisted: str) -> str:
     data = "\n".join(
         json.dumps({"id": t.id, "speaker": t.speaker, "role": "user" if t.speaker == assisted else "partner",
                     "text": _sanitize_for_prompt(t.text)}, ensure_ascii=False)
-        for t in turns[-16:]  # recent window; ids stay the script's own
+        for t in turns[-CONTEXT_WINDOW:]  # recent window; ids stay the script's own
     )
     return (
         "<conversation_data>\n" + data + "\n</conversation_data>\n"
@@ -166,11 +166,23 @@ def _text_check(kind: str, text: str) -> str | None:
     return None
 
 
+# Generation settings (recorded with every result for reproducibility).
+SUGGEST_OPTIONS = {"temperature": 0.5, "num_predict": 420}
+REPRESENT_OPTIONS = {"temperature": 0.2, "num_predict": 520}
+RETRY_TEMPERATURE_STEP = 0.2  # one retry after invalid output, slightly warmer
+CONTEXT_WINDOW = 16  # most recent visible turns sent to the model
+
+
 class ExploreService:
     def __init__(self, client: OllamaClient):
         self.client = client
         self._cache: OrderedDict[str, dict] = OrderedDict()
         self.calls = 0  # LLM calls made (cache hits excluded)
+
+    def generation_config(self) -> dict:
+        return {"model": self.client.model, "prompt_version": PROMPT_VERSION, "num_ctx": CUE_NUM_CTX,
+                "context_window_turns": CONTEXT_WINDOW, "suggest": SUGGEST_OPTIONS, "represent": REPRESENT_OPTIONS,
+                "retries": 1, "retry_temperature_step": RETRY_TEMPERATURE_STEP}
 
     # ---- cache ----
 
@@ -194,7 +206,7 @@ class ExploreService:
         start = time.perf_counter()
         stats: dict = {}
         for attempt in range(2):
-            options = {"temperature": temperature + 0.2 * attempt, "num_ctx": CUE_NUM_CTX, "num_predict": num_predict}
+            options = {"temperature": temperature + RETRY_TEMPERATURE_STEP * attempt, "num_ctx": CUE_NUM_CTX, "num_predict": num_predict}
             content, stats = await self.client.chat_json_stats(messages, schema, options)
             self.calls += 1
             try:
@@ -213,11 +225,12 @@ class ExploreService:
         valid = {t.id for t in visible}
         context_text = normalize_topic(" ".join(t.text for t in visible))
         system = SUGGEST_PROMPT.replace("{categories}", ", ".join(CATEGORY_KO))
-        out: dict[str, Any] = {"key": key, "turn": turn, "assisted_speaker": assisted, "context_ids": [t.id for t in visible][-16:],
-                               "prompt_version": PROMPT_VERSION, "model": self.client.model, "cached": False}
+        out: dict[str, Any] = {"key": key, "turn": turn, "assisted_speaker": assisted, "context_ids": [t.id for t in visible][-CONTEXT_WINDOW:],
+                               "context_hash": context_hash(visible), "script_id": script.id, "prompt_version": PROMPT_VERSION,
+                               "model": self.client.model, "config": self.generation_config(), "cached": False}
         try:
             parsed, ms, stats = await self._call([{"role": "system", "content": system}, {"role": "user", "content": _context(visible, assisted)}],
-                                                 SUGGESTIONS_SCHEMA, LLMSuggestions, 420, 0.5)
+                                                 SUGGESTIONS_SCHEMA, LLMSuggestions, **SUGGEST_OPTIONS)
         except LLMError as exc:
             return out | {"status": "error", "error": exc.error_type, "candidates": []}
         candidates, dropped = [], []
@@ -264,10 +277,11 @@ class ExploreService:
                               "key_terms": [_sanitize_for_prompt(k) for k in suggestion.key_terms]}, ensure_ascii=False)
                 + "\n</suggestion>\n위 제안 하나를 바꾸지 말고 모든 형식으로 옮기세요.")
         base = {"key": key, "turn": turn, "assisted_speaker": assisted, "suggestion": sug, "prompt_version": PROMPT_VERSION,
-                "model": self.client.model, "cached": False}
+                "context_hash": context_hash(visible), "script_id": script.id, "model": self.client.model,
+                "config": self.generation_config(), "cached": False}
         try:
             r, ms, stats = await self._call([{"role": "system", "content": system}, {"role": "user", "content": user}],
-                                            REPRESENTATIONS_SCHEMA, LLMRepresentations, 520, 0.2)
+                                            REPRESENTATIONS_SCHEMA, LLMRepresentations, **REPRESENT_OPTIONS)
         except LLMError as exc:
             return base | {"status": "error", "error": exc.error_type, "representations": {}}
         result = base | {"status": "ok", "latency_ms": ms, "prompt_tokens": stats.get("prompt_tokens"),

@@ -1,7 +1,9 @@
 """Explorer HTTP API (/api/explore). Researcher-driven exploration only: nothing here touches the Cue Engine,
 its sessions or its statistics. Same access policy as the rest of the API (loopback + SSH tunnel; POSTs need an
-allowed Origin). Scripts are read from one configured directory (EXPLORE_SCRIPT_DIR, git-ignored backend/data
-by default) by validated file name only, or parsed from pasted text; nothing is written to disk."""
+allowed Origin). Scripts come from the built-in Scenario Library (synthetic, shipped with the code), from one
+configured directory (EXPLORE_SCRIPT_DIR, git-ignored backend/data by default) by validated file name only, or from
+an uploaded file / pasted text that the browser sends as text. All go through the same parser; nothing is written
+to disk, and uploaded or pasted scripts live only in this process's memory (bounded)."""
 
 import re
 from collections import OrderedDict
@@ -12,15 +14,17 @@ from fastapi import FastAPI, HTTPException, Request
 from ..config import Settings
 from ..voice.routes import origin_allowed
 from .schemas import ICONS, PROMPT_VERSION, ParseRequest, RepresentRequest, SuggestRequest
-from .script import Script, ScriptError, parse_script
+from .library import ScenarioLibrary
+from .script import MAX_SCRIPT_BYTES, Script, ScriptError, detect_format, parse_script
 from .service import CATEGORY_KO, ExploreService
 
 _NAME = re.compile(r"^[A-Za-z0-9_.-]{1,80}\.txt$")
-MAX_SCRIPT_BYTES = 64 * 1024
 MAX_SCRIPTS = 32
 
 
-def add_explore_routes(app: FastAPI, service: ExploreService | None, settings: Settings, info: dict) -> None:
+def add_explore_routes(app: FastAPI, service: ExploreService | None, settings: Settings, info: dict,
+                       library: ScenarioLibrary | None = None) -> None:
+    library = library or ScenarioLibrary()
     scripts: OrderedDict[str, Script] = OrderedDict()  # parsed scripts by id (bounded)
 
     def remember(script: Script) -> Script:
@@ -40,7 +44,7 @@ def add_explore_routes(app: FastAPI, service: ExploreService | None, settings: S
             raise HTTPException(status_code=403, detail="origin not allowed")
 
     def script_or_404(script_id: str, turn: int) -> Script:
-        script = scripts.get(script_id)
+        script = scripts.get(script_id) or next((x for x in library.scripts.values() if x.id == script_id), None)
         if script is None:
             raise HTTPException(status_code=404, detail="script not loaded (load or paste it again)")
         if turn > len(script.turns):
@@ -54,7 +58,20 @@ def add_explore_routes(app: FastAPI, service: ExploreService | None, settings: S
         return {"available": service is not None, "model": info.get("model"), "endpoint": info.get("endpoint"),
                 "prompt_version": PROMPT_VERSION, "script_dir_available": script_dir.is_dir(),
                 "categories": CATEGORY_KO, "icons": {k: v[0] for k, v in ICONS.items()},
-                "llm_calls": None if service is None else service.calls}
+                "llm_calls": None if service is None else service.calls, "library_problems": len(library.problems),
+                "generation": None if service is None else service.generation_config()}
+
+    @app.get("/api/explore/library")
+    async def list_library() -> list[dict]:
+        """Scenario metadata for the dashboard only (never sent to the model)."""
+        return library.listing()
+
+    @app.get("/api/explore/library/{scenario_id}")
+    async def load_scenario(scenario_id: str) -> dict:
+        script = library.get(scenario_id)
+        if script is None:
+            raise HTTPException(status_code=404, detail="scenario not found")
+        return remember(script).view()
 
     @app.get("/api/explore/scripts")
     async def list_scripts() -> list[dict]:
@@ -76,7 +93,7 @@ def add_explore_routes(app: FastAPI, service: ExploreService | None, settings: S
         if path.stat().st_size > MAX_SCRIPT_BYTES:
             raise HTTPException(status_code=413, detail="script too large")
         try:
-            script = parse_script(path.read_text(encoding="utf-8"), name)
+            script = parse_script(path.read_text(encoding="utf-8"), name, "txt", "server")
         except (ScriptError, UnicodeDecodeError) as exc:
             raise HTTPException(status_code=422, detail=str(exc) if isinstance(exc, ScriptError) else "not UTF-8 text") from None
         return remember(script).view()
@@ -84,8 +101,9 @@ def add_explore_routes(app: FastAPI, service: ExploreService | None, settings: S
     @app.post("/api/explore/parse")
     async def parse_text(request: Request, body: ParseRequest) -> dict:
         check_origin(request)
+        fmt = detect_format(body.text, body.name) if body.format == "auto" else body.format
         try:
-            return remember(parse_script(body.text, body.name)).view()
+            return remember(parse_script(body.text, body.name.rsplit("/", 1)[-1].rsplit("\\", 1)[-1], fmt, body.source)).view()
         except ScriptError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from None
 
