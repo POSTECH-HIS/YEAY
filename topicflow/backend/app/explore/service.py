@@ -46,7 +46,7 @@ SUGGEST_PROMPT = """\
 
 [제안 규칙]
 - action: 사용자가 할 수 있는 '행동'을 한 문장으로 설명하세요(대신 읽을 대사가 아님). 주제 이름만 쓰지 마세요.
-  형식 예(다른 대화의 예): "상대가 키우는 강아지 이름에 담긴 이야기에 관심을 보이며 더 물어본다."
+  형식 예(다른 대화의 예): "상대가 키우는 화분을 처음 들인 계기에 관심을 보이며 더 물어본다."
 - category: {categories} 중 하나. 맞는 것이 없으면 other.
 - key_terms: action이 다루는 개념 0~3개. 반드시 대화 데이터에 글자 그대로 나온 짧은 표현이어야 합니다.
 - evidence_utterance_ids: 근거 발화 id (반드시 데이터에 있는 id).
@@ -66,7 +66,7 @@ REPRESENT_PROMPT = """\
 - keyword: 1~3어절. 흘끗 보고 알 수 있는 의미 있는 명사구.
 - short_text: 3~7어절의 짧은 구. keyword보다 구체적이지만 완전한 대사는 아님.
 - full_sentence: 사용자에게 주는 완전한 한 문장의 안내.
-- 형식 예(다른 대화의 예, 내용은 따라 하지 말 것): keyword "강아지 이름" / short_text "강아지 이름의 유래 묻기" / full_sentence "상대가 키우는 강아지 이름에 담긴 이야기를 물어보세요."
+- 형식 예(다른 대화의 예, 내용은 따라 하지 말 것): keyword "화분 키우기" / short_text "화분을 들인 계기 묻기" / full_sentence "상대가 화분을 처음 키우게 된 계기를 물어보세요."
 - keyword, short_text, full_sentence는 모두 '사용자를 위한 힌트'입니다. 상대에게 그대로 말할 대사나 질문으로 쓰지 말고, 대화 속 발화를 그대로 베끼지 마세요.
 - short_text는 문장으로 끝내지 마세요(어미 "~요", "~다", "?" 없이 명사구나 "~하기" 형태).
 - icon: 아래 아이콘 목록에서 1~3개(id). label은 아이콘 옆에 붙일 2~8자 짧은 말(반드시 작성). 아이콘으로 전달되지 않는 의미는 limitation에 쓰기(없으면 "").
@@ -85,7 +85,9 @@ REPRESENT_PROMPT = """\
 
 _SENTENCE_END = re.compile(r"(\?|？|(세요|니다|니까|어요|아요|해요|까요|나요|네요|래요|죠|어라|하라)[.!~]*)$")
 CACHE_SIZE = 256
-EXAMPLE_TERMS = ("강아지",)  # vocabulary of the format examples in the prompts (a different conversation)
+# Vocabulary of the format examples in the prompts (a different conversation). Chosen to have NO icon in the
+# vocabulary: with a dog example the model kept picking the "pet" icon for unrelated suggestions (measured).
+EXAMPLE_TERMS = ("화분",)
 # Icons that name no conversation topic (generic social or structural meaning): exempt from the grounding check.
 GENERIC_ICONS = {"speech", "smile", "laugh", "thumbs_up", "people", "person", "idea", "sparkle", "plan", "calendar"}
 

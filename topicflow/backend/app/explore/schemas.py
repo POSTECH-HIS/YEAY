@@ -11,7 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-PROMPT_VERSION = "explore-v3"
+PROMPT_VERSION = "explore-v4"
 
 # Provisional categories (not an exhaustive taxonomy); "other" keeps the model from forcing a fit.
 SocialCategory = Literal[
