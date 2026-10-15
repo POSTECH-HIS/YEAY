@@ -43,8 +43,10 @@ Last updated: 2026-10-15. Status labels: **implemented** (code exists), **auto-t
 
 ## Work in Progress
 
-1. Nothing in progress. `feat/live-voice` is pushed; a PR to `main` is waiting for the user's go-ahead. (Pushing
-   needs a connected VS Code session: HTTPS credentials come from its askpass helper.)
+1. Scenario Library / universal import is committed locally (`0e4d9f8`…) but **not pushed yet**: on 2026-10-15
+   the VS Code askpass helper did not answer (push timed out). Push when the VS Code remote session is connected.
+   `origin/feat/live-voice` is at `405cf0e`. A PR to `main` is waiting for the user's go-ahead.
+2. Browser check of the new Explorer workflow (chooser, upload preview, batch cancel) by a person.
 
 ## Known Issues
 
