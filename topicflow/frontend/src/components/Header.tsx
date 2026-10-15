@@ -8,8 +8,8 @@ interface Props {
   debugOpen: boolean
   onToggleDebug: () => void
   onNewSession: () => void
-  view: 'chat' | 'voice'
-  onViewChange: (view: 'chat' | 'voice') => void
+  view: 'chat' | 'voice' | 'cue'
+  onViewChange: (view: 'chat' | 'voice' | 'cue') => void
   voiceAvailable: boolean
 }
 
@@ -46,6 +46,15 @@ export function Header({ session, health, busy, debugAvailable, debugOpen, onTog
             {view === 'voice' ? '대화' : 'Live Voice Lab'}
           </button>
         )}
+        <button
+          type="button"
+          className={`btn btn--ghost ${view === 'cue' ? 'is-active' : ''}`}
+          onClick={() => onViewChange(view === 'cue' ? 'chat' : 'cue')}
+          aria-pressed={view === 'cue'}
+          title="마이크 없이 A/B 텍스트 대화로 대화 단서 엔진을 시험해요"
+        >
+          {view === 'cue' ? '대화' : 'Cue Simulator'}
+        </button>
         {debugAvailable && (
           <button type="button" className={`btn btn--ghost ${debugOpen ? 'is-active' : ''}`} onClick={onToggleDebug} aria-pressed={debugOpen}>
             디버그

@@ -274,3 +274,55 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
   .spk--A.spk--provisional { color: var(--a); }
   .spk--B.spk--provisional { color: var(--b); }
 }
+
+/* ---- Conversational Cue Engine (Live Voice Lab + Cue Simulator) ---- */
+.lab-grid3 { display: grid; gap: 12px; }
+@media (min-width: 1100px) { .lab-grid3 { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 0.9fr); align-items: start; } }
+.lab-cols .lab-side { display: grid; gap: 12px; }
+@media (min-width: 900px) { .lab-cols .lab-side { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); align-items: start; } }
+.cue-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; font-size: 0.8rem; color: var(--muted); }
+.seg { display: inline-flex; align-items: center; gap: 4px; }
+.seg__btn { border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 6px; font-size: 0.75rem; padding: 3px 8px; cursor: pointer; }
+.seg__btn.is-active { background: var(--primary); border-color: var(--primary); color: var(--primary-text); }
+.cue-card {
+  min-height: 150px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  border: 1px dashed var(--border); border-radius: var(--radius); padding: 16px; background: var(--surface-2);
+}
+.cue-card--on { border-style: solid; border-color: var(--primary); background: var(--surface); }
+.cue-keyword { margin: 0; font-size: 1.9rem; font-weight: 700; text-align: center; overflow-wrap: anywhere; color: var(--text); }
+.cue-brief { margin: 0; font-size: 1.05rem; line-height: 1.5; text-align: center; overflow-wrap: anywhere; }
+.cue-visual { width: 100%; max-width: 420px; height: auto; }
+.cue-visual__edge { stroke: var(--muted); stroke-width: 1.5; }
+.cue-visual__arrow { fill: var(--muted); }
+.cue-visual__edge-label { fill: var(--muted); font-size: 11px; }
+.cue-visual__node rect { fill: var(--surface-2); stroke: var(--border); stroke-width: 1.5; }
+.cue-visual__node text { fill: var(--text); }
+.cue-visual__node--spk-A rect { fill: var(--a-bg); stroke: var(--a); }
+.cue-visual__node--spk-B rect { fill: var(--b-bg); stroke: var(--b); }
+.cue-visual__node--cue rect { fill: var(--primary); stroke: var(--primary); }
+.cue-visual__node--cue text { fill: var(--primary-text); font-weight: 700; }
+.cue-card__meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: center; font-size: 0.75rem; color: var(--muted); width: 100%; }
+.cue-timer { flex-basis: 100%; height: 4px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
+.cue-timer__bar { height: 100%; background: var(--primary); transition: width 250ms linear; }
+.cue-chip { display: inline-block; font-size: 0.7rem; padding: 1px 6px; margin: 1px 2px; border-radius: 6px; background: var(--surface-2); color: var(--muted); }
+.cue-chip--cat { background: var(--a-bg); color: var(--a); }
+.cue-chip--warn { color: var(--warn); }
+.cue-chip--spk-A { background: var(--a-bg); color: var(--a); }
+.cue-chip--spk-B { background: var(--b-bg); color: var(--b); }
+.cue-evidence { margin-top: 8px; font-size: 0.8rem; display: grid; gap: 2px; }
+.cue-evidence__row { overflow-wrap: anywhere; }
+.cue-last { display: flex; gap: 8px; align-items: baseline; margin-bottom: 8px; font-size: 0.85rem; }
+.cue-badge { flex-shrink: 0; font-size: 0.7rem; font-weight: 700; padding: 2px 7px; border-radius: 999px; background: var(--surface-2); color: var(--muted); }
+.cue-badge--SUPPORT_NOW { background: var(--primary); color: var(--primary-text); }
+.cue-badge--HOLD_FOR_NEXT_TURN { color: var(--warn); }
+.cue-badge--SUPPRESS_AS_REDUNDANT { color: var(--danger); }
+.cue-subhead { font-size: 0.8rem; margin: 12px 0 4px; color: var(--muted); }
+.cue-log { list-style: none; margin: 0; padding: 0; max-height: 320px; overflow-y: auto; display: grid; gap: 6px; font-size: 0.75rem; }
+.cue-log__row { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: baseline; border-bottom: 1px solid var(--border); padding-bottom: 4px; }
+.cue-log__row--displayed { border-left: 3px solid var(--primary); padding-left: 4px; }
+.cue-log__row--error { border-left: 3px solid var(--danger); padding-left: 4px; }
+.cue-log__time, .cue-log__meta { color: var(--muted); font-variant-numeric: tabular-nums; }
+.cue-log__reason { flex-basis: 100%; overflow-wrap: anywhere; }
+.utt--evidence { background: var(--a-bg); border-radius: 6px; }
+.sim-composer { display: flex; gap: 6px; margin-top: 8px; }
+.sim-composer input { flex: 1; min-width: 0; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); }

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { Speaker } from '../api/client'
 import { CHUNK_MS, useLiveVoice, type CorrectionLabel, type Utterance } from '../hooks/useLiveVoice'
 import { ChatForwarder, type ChatSpeaker, type ForwardRecord } from '../voice/chatForwarder'
+import { CuePanel } from './CuePanel'
 import type { Language, VadParams } from '../voice/liveVoiceClient'
 
 function audioTime(ms: number): string {
@@ -150,6 +151,10 @@ export function LiveVoiceLab({ onSendToChat, canSendToChat }: Props) {
   const unknownCount = v.utterances.filter((u) => u.final && u.text && (u.correctedSpeaker ?? u.speakerId) === 'unknown').length
 
   const correct = (u: Utterance, label: CorrectionLabel) => void v.correctSpeaker(u, label)
+  // voice utterance ids cited as evidence by the visible cue (highlighted in the transcript)
+  const evidenceIds = new Set(
+    (v.cue.current?.evidence_utterance_ids ?? []).map((id) => v.cue.utterances.find((x) => x.id === id)?.source_id).filter((x): x is string => !!x),
+  )
 
   return (
     <div className="lab">
@@ -252,7 +257,7 @@ export function LiveVoiceLab({ onSendToChat, canSendToChat }: Props) {
         )}
       </section>
 
-      <div className="lab-grid">
+      <div className="lab-grid3">
         {/* B. Live transcript */}
         <section className="lab-panel lab-panel--transcript" aria-label="실시간 전사">
           <div className="lab-panel__bar">
@@ -270,7 +275,7 @@ export function LiveVoiceLab({ onSendToChat, canSendToChat }: Props) {
               const rec = forwarder.records.get(u.key)
               const label = u.correctedSpeaker ?? u.speakerId
               return (
-                <div key={u.key} className={`utt ${u.final ? (u.text ? 'utt--final' : 'utt--empty') : 'utt--partial'} utt--spk-${spkClass(label)}`}>
+                <div key={u.key} className={`utt ${u.final ? (u.text ? 'utt--final' : 'utt--empty') : 'utt--partial'} utt--spk-${spkClass(label)}${u.sessionId === v.sessionId && evidenceIds.has(u.id) ? ' utt--evidence' : ''}`}>
                   <span className="utt__time">[{audioTime(u.startMs)}]</span>
                   <span className="utt__body">
                     <SpeakerChip u={u} />
@@ -335,6 +340,22 @@ export function LiveVoiceLab({ onSendToChat, canSendToChat }: Props) {
           </div>
         </section>
 
+        {/* F. Conversational cues (center: cue, right: decision / state / evidence / latency) */}
+        <CuePanel
+          model={v.cue}
+          unavailable={connected && !v.cue.available ? '서버에서 꺼짐' : null}
+          onConfig={v.cueConfig}
+          onTrigger={() => v.cueAction('cue.trigger')}
+          onForce={v.cue.timing?.allow_force ? () => v.cueAction('cue.force') : undefined}
+          onDismiss={() => v.cueAction('cue.dismiss')}
+          onReset={() => v.cueAction('cue.reset')}
+          busy={v.cue.metrics.busy === true}
+          clientDisplayMs={v.cueClientMs}
+          note={connected ? undefined : '설정은 다음 Connect에 함께 보내요. 단서는 확정 발화가 들어올 때 판단해요.'}
+        />
+      </div>
+
+      <div className="lab-cols">
         <div className="lab-side">
           {/* C. Audio status */}
           <section className="lab-panel" aria-label="오디오 상태">

@@ -15,6 +15,7 @@ import {
   type SpeakerStatus,
   type VadParams,
 } from '../voice/liveVoiceClient'
+import { applyCueEvent, emptyCueModel, fromSnapshot, type CueConfig, type CueEvent, type CueModel, type CueSnapshot } from '../voice/cueModel'
 
 export const CHUNK_MS = 40
 const MAX_LOG = 400
@@ -165,6 +166,11 @@ export function useLiveVoice(onFinal?: (u: Utterance) => void, onSpeakerUpdate?:
   const [diar, setDiar] = useState<DiarizationInfo | null>(null) // what the current session got
   const [diarFailed, setDiarFailed] = useState<string | null>(null)
   const [speakers, setSpeakers] = useState<SpeakerInfo[]>([])
+  const [cue, setCue] = useState<CueModel>(emptyCueModel)
+  const [cueClientMs, setCueClientMs] = useState<number | null>(null)
+  const cueRef = useRef<CueModel>(cue)
+  const cueWanted = useRef<Partial<CueConfig>>({}) // settings chosen before connecting (sent in session.start)
+  const finalAt = useRef(new Map<string, number>()) // voice utterance_id -> when its final arrived (this clock)
 
   const clientRef = useRef<LiveVoiceClient | null>(null)
   const micRef = useRef<MicCapture | null>(null)
@@ -182,6 +188,9 @@ export function useLiveVoice(onFinal?: (u: Utterance) => void, onSpeakerUpdate?:
   useEffect(() => {
     utterancesRef.current = utterances
   }, [utterances])
+  useEffect(() => {
+    cueRef.current = cue
+  }, [cue])
 
   const addLog = useCallback((entry: Omit<LogEntry, 'at'>) => {
     setLog((prev) => [...prev.slice(-(MAX_LOG - 1)), { at: clock(), ...entry }])
@@ -222,8 +231,32 @@ export function useLiveVoice(onFinal?: (u: Utterance) => void, onSpeakerUpdate?:
   }, [status?.stt.state, loadStatus])
 
   // ---- event handling ----
+  const handleCueEvent = useCallback(
+    (e: CueEvent, receivedAt: number) => {
+      setCue((m) => applyCueEvent(m, e, receivedAt))
+      if (e.type === 'cue.decision') {
+        if (e.outcome === 'displayed' && e.trigger_utterance_id) {
+          const src = cueRef.current.utterances.find((u) => u.id === e.trigger_utterance_id)?.source_id
+          const at = src ? finalAt.current.get(src) : undefined
+          if (at !== undefined) setCueClientMs(Math.round(receivedAt - at))
+        }
+        const lat = [e.decision_ms != null ? `decision ${e.decision_ms} ms` : null, e.generation_ms != null ? `cue ${e.generation_ms} ms` : null, e.event_to_display_ms != null ? `to display ${e.event_to_display_ms} ms` : null]
+        // metadata only (no cue text, no model reason): same policy as the rest of this log
+        addLog({ type: 'cue.decision', sessionId: null, utteranceId: e.trigger_utterance_id ?? undefined, detail: [e.trigger, e.stage, e.decision, e.outcome, e.suppression, e.stage === 'llm' ? null : e.reason, ...lat].filter(Boolean).join(' · '), level: e.outcome === 'error' ? 'error' : e.outcome === 'displayed' ? 'warn' : 'info' })
+      } else if (e.type === 'cue.update') {
+        addLog({ type: 'cue.update', sessionId: null, detail: `${e.id} ${e.state} · ${e.category}${e.end_reason ? ` · ${e.end_reason}` : ''}`, level: 'info' })
+      }
+    },
+    [addLog],
+  )
+
   const handleEvent = useCallback(
     (e: ServerEvent, receivedAt: number) => {
+      const raw = e as unknown as { type: string; session_id?: string }
+      if (raw.type.startsWith('cue.')) {
+        handleCueEvent(e as unknown as CueEvent, receivedAt)
+        return
+      }
       const c = clientRef.current
       if (e.type !== 'audio.status' || e.state === 'started') addLog({ type: e.type, sessionId: e.session_id, ...describe(e) })
       switch (e.type) {
@@ -233,6 +266,12 @@ export function useLiveVoice(onFinal?: (u: Utterance) => void, onSpeakerUpdate?:
           setDiar(e.diarization ?? null)
           setDiarFailed(null)
           setSpeakers([])
+          finalAt.current.clear()
+          setCueClientMs(null)
+          {
+            const snap = (e as unknown as { cue?: CueSnapshot | null }).cue
+            setCue(snap ? fromSnapshot(snap, receivedAt) : { ...emptyCueModel(), available: false })
+          }
           break
         case 'session.configured':
           setVad(e.vad)
@@ -256,6 +295,7 @@ export function useLiveVoice(onFinal?: (u: Utterance) => void, onSpeakerUpdate?:
           const key = `${e.session_id}/${e.utterance_id}`
           if (finalIds.current.has(key)) break // committed exactly once
           finalIds.current.add(key)
+          finalAt.current.set(e.utterance_id, receivedAt)
           const clientMs = c?.sinceSent(e.trigger_seq, receivedAt) ?? null
           const committed: Utterance = {
             key, sessionId: e.session_id, id: e.utterance_id, startMs: e.start_ms, endMs: e.end_ms, text: e.text, final: true, revision: Number.MAX_SAFE_INTEGER,
@@ -303,7 +343,7 @@ export function useLiveVoice(onFinal?: (u: Utterance) => void, onSpeakerUpdate?:
           break
       }
     },
-    [addLog],
+    [addLog, handleCueEvent],
   )
 
   // Client-side metrics refresh (cheap; avoids a React update per audio frame)
@@ -345,6 +385,7 @@ export function useLiveVoice(onFinal?: (u: Utterance) => void, onSpeakerUpdate?:
         language: languageRef.current,
         vad: vadRef.current ?? undefined,
         ...(diarWantedRef.current === null ? {} : { diarization: diarWantedRef.current }),
+        ...(Object.keys(cueWanted.current).length ? { cue: cueWanted.current } : {}),
         client: { chunk_ms: CHUNK_MS },
       })
       setConn('connected')
@@ -453,6 +494,16 @@ export function useLiveVoice(onFinal?: (u: Utterance) => void, onSpeakerUpdate?:
     [addLog],
   )
 
+  // ---- Cue Engine controls (over this session's WebSocket) ----
+  const cueConfig = useCallback((update: Partial<CueConfig>) => {
+    cueWanted.current = { ...cueWanted.current, ...update }
+    setCue((m) => ({ ...m, config: { ...m.config, ...update } })) // immediate feedback; the server echoes cue.config
+    clientRef.current?.send({ type: 'cue.config', ...update })
+  }, [])
+  const cueAction = useCallback((type: 'cue.trigger' | 'cue.force' | 'cue.dismiss' | 'cue.reset') => {
+    clientRef.current?.send({ type })
+  }, [])
+
   const clearDisplay = useCallback(() => {
     setUtterances((prev) => prev.filter((u) => !u.final)) // keep the utterance in progress
     setLog([])
@@ -499,5 +550,9 @@ export function useLiveVoice(onFinal?: (u: Utterance) => void, onSpeakerUpdate?:
     diarFailed,
     speakers,
     correctSpeaker,
+    cue,
+    cueClientMs,
+    cueConfig,
+    cueAction,
   }
 }
