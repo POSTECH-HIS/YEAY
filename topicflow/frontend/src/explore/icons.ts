@@ -6,6 +6,7 @@ import {
   Hand, Heart, HeartHandshake, HelpCircle, Laugh, Lightbulb, Link, MapPin, MessageCircle, MessageCircleQuestion,
   Moon, Mountain, Music, PauseCircle, Pizza, Plane, RefreshCw, ArrowRight, ArrowRightLeft, Share2, Shield,
   ShoppingBag, Smile, Sparkles, Sun, ThumbsUp, User, Users, Utensils, Waves, Wrench, Dog,
+  Eye, Handshake, FlaskConical, FileText, Presentation, ChartColumn, TriangleAlert, Bot, Stethoscope,
   type LucideIcon,
 } from 'lucide-react'
 
@@ -55,6 +56,15 @@ export const ICON_COMPONENTS: Record<string, LucideIcon> = {
   pet: Dog,
   shopping: ShoppingBag,
   calendar: Calendar,
+  interest: Eye,
+  collaborate: Handshake,
+  research: FlaskConical,
+  paper: FileText,
+  presentation: Presentation,
+  data: ChartColumn,
+  concern: TriangleAlert,
+  robot: Bot,
+  medical: Stethoscope,
 }
 
 // Icon used for a pictorial speech bubble kind

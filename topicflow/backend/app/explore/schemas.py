@@ -11,12 +11,13 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-PROMPT_VERSION = "explore-v4"
+PROMPT_VERSION = "explore-v5"
 
-# Provisional categories (not an exhaustive taxonomy); "other" keeps the model from forcing a fit.
+# Provisional categories (not an exhaustive taxonomy); "other" keeps the model from forcing a fit. v5 added
+# show_interest and collaboration_opportunity for academic and professional conversations.
 SocialCategory = Literal[
-    "follow_up_question", "shared_interest", "empathetic_acknowledgment", "self_disclosure", "topic_transition",
-    "clarification", "repair", "boundary_respecting", "other",
+    "follow_up_question", "show_interest", "shared_interest", "empathetic_acknowledgment", "self_disclosure",
+    "topic_transition", "clarification", "repair", "boundary_respecting", "collaboration_opportunity", "other",
 ]
 
 # Fixed icon vocabulary: id -> (Korean gloss for the prompt, tags for the deterministic topic check, action class).
@@ -67,17 +68,30 @@ ICONS: dict[str, tuple[str, tuple[str, ...], str | None]] = {
     "pet": ("반려동물", ("강아지", "고양이", "반려"), None),
     "shopping": ("쇼핑", ("쇼핑",), None),
     "calendar": ("날짜·일정", ("일정", "주말", "날짜"), None),
+    # v5: actions and topics of academic / professional conversations
+    "interest": ("관심 보이기", ("관심", "흥미"), "interest"),
+    "collaborate": ("협업·함께 일하기", ("협업", "같이 연구", "함께 연구", "공동"), "collaborate"),
+    "research": ("연구·실험", ("연구", "실험"), None),
+    "paper": ("논문·자료", ("논문", "자료", "문서"), None),
+    "presentation": ("발표·포스터", ("발표", "포스터"), None),
+    "data": ("데이터·결과·지표", ("데이터", "결과", "지표", "측정"), None),
+    "concern": ("우려·위험", ("우려", "위험", "걱정", "한계"), None),
+    "robot": ("로봇·AI 모델", ("로봇", "AI", "모델"), None),
+    "medical": ("의료·환자", ("의료", "환자", "임상", "의료진"), None),
 }
 IconId = Literal[tuple(ICONS)]  # type: ignore[valid-type]
 
 # Category -> action class of icons that can carry it, and words that show the action type in text.
 ACTION_ICON_CLASS: dict[str, set[str]] = {
     "follow_up_question": {"ask"}, "clarification": {"clarify", "ask"}, "empathetic_acknowledgment": {"empathy"},
+    "show_interest": {"interest", "ask"}, "collaboration_opportunity": {"collaborate", "connect"},
     "shared_interest": {"connect"}, "self_disclosure": {"disclose"}, "topic_transition": {"transition"},
     "repair": {"repair"}, "boundary_respecting": {"boundary"}, "other": set(),
 }
 ACTION_WORDS: dict[str, tuple[str, ...]] = {
     "follow_up_question": ("?", "물어", "질문", "궁금", "여쭤", "묻"),
+    "show_interest": ("관심", "흥미", "궁금", "물어", "묻"),
+    "collaboration_opportunity": ("협업", "함께", "같이", "공동", "연결", "공유"),
     "clarification": ("확인", "되묻", "무슨 뜻", "정확히", "?"),
     "empathetic_acknowledgment": ("공감", "이해", "마음", "그랬", "알아주", "맞장구"),
     "shared_interest": ("같이", "함께", "공통", "저도", "나도", "겹", "둘 다"),
