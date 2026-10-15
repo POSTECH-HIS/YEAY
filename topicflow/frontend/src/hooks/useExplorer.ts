@@ -1,31 +1,15 @@
-// Social Cue Representation Explorer state: script, replay cursor, Natural Mode (the unchanged Cue Engine via its
-// simulator API) and Exploration Mode (/api/explore: candidate social actions -> one selected action in every
-// format). Only turns up to the cursor are ever sent anywhere. Every request carries a token; a response is applied
+// Social Cue Representation Explorer state: script (built-in scenario, server folder, uploaded file or pasted
+// text — all parsed by the same server-side parser, and identical once loaded), replay cursor, Natural Mode (the
+// unchanged Cue Engine via its simulator API) and Exploration Mode (/api/explore: candidate social actions -> one
+// selected action in every format). Only turns up to the cursor are ever sent anywhere. Every request carries a token; a response is applied
 // only if it still matches the newest request for the current selection (no stale overwrites).
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { buildRecord, exportFileName, type ExampleRecord } from '../explore/exportRecord'
-import type { Candidate, FormatAnnotation, FormatKey, LoadedScript, RepresentResult, Speaker, SuggestResult } from '../explore/types'
+import { call } from '../explore/api'
+import { buildRecord, download, exportFileName, type ExampleRecord } from '../explore/exportRecord'
+import { naturalPlan } from '../explore/replay'
+import type { Candidate, FormatAnnotation, FormatKey, LoadedScript, RepresentResult, ScenarioMeta, ScriptFormat, Speaker, SuggestResult } from '../explore/types'
 import type { DecisionRecord } from '../voice/cueModel'
-
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(path, {
-    method,
-    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-    cache: 'no-store',
-  })
-  if (!res.ok) {
-    let detail = String(res.status)
-    try {
-      detail = ((await res.json()) as { detail?: string }).detail ?? detail
-    } catch {
-      /* not json */
-    }
-    throw new Error(detail)
-  }
-  return (await res.json()) as T
-}
 
 export type Mode = 'natural' | 'explore'
 
@@ -37,7 +21,9 @@ export interface NaturalTurn {
 
 export function useExplorer() {
   const [scripts, setScripts] = useState<{ name: string }[]>([])
+  const [library, setLibrary] = useState<ScenarioMeta[]>([])
   const [script, setScript] = useState<LoadedScript | null>(null)
+  const [preview, setPreview] = useState<LoadedScript | null>(null) // parsed upload/paste awaiting confirmation
   const [turn, setTurnState] = useState(0) // 0 = nothing revealed yet
   const [assisted, setAssistedState] = useState<Speaker>('A')
   const [mode, setMode] = useState<Mode>('explore')
@@ -45,7 +31,7 @@ export function useExplorer() {
   const [gapS, setGapS] = useState(4)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
-  const [status, setStatus] = useState<{ available: boolean; model?: string; endpoint?: string } | null>(null)
+  const [status, setStatus] = useState<{ available: boolean; model?: string; endpoint?: string; prompt_version?: string } | null>(null)
 
   // exploration
   const [suggest, setSuggest] = useState<SuggestResult | null>(null)
@@ -65,6 +51,7 @@ export function useExplorer() {
     void (async () => {
       try {
         setStatus(await call('GET', '/api/explore/status'))
+        setLibrary(await call('GET', '/api/explore/library'))
         setScripts(await call('GET', '/api/explore/scripts'))
       } catch (e) {
         setError(`탐색기 서버에 연결하지 못했어요 (${(e as Error).message})`)
@@ -94,8 +81,17 @@ export function useExplorer() {
     }
   }, [])
 
+  useEffect(
+    () => () => {
+      // leaving the Explorer: end the Natural Mode simulator session (best effort)
+      if (cueSession.current) void fetch(`/api/cue/sessions/${cueSession.current}`, { method: 'DELETE' }).catch(() => undefined)
+    },
+    [],
+  )
+
   const adopt = useCallback(
     (s: LoadedScript) => {
+      setPreview(null)
       setScript(s)
       setTurnState(0)
       setPlaying(false)
@@ -105,29 +101,47 @@ export function useExplorer() {
     [clearExploration, resetNatural],
   )
 
+  /** A script with unreadable lines is never loaded (a missing line would shift every later turn): preview it. */
+  const receive = useCallback((s: LoadedScript) => (s.errors.length ? setPreview(s) : adopt(s)), [adopt])
+
+  const loadScenario = useCallback(
+    async (id: string) => {
+      setError(null)
+      try {
+        receive(await call<LoadedScript>('GET', `/api/explore/library/${encodeURIComponent(id)}`))
+      } catch (e) {
+        setError(`시나리오를 불러오지 못했어요: ${(e as Error).message}`)
+      }
+    },
+    [receive],
+  )
+
   const loadScript = useCallback(
     async (name: string) => {
       setError(null)
       try {
-        adopt(await call<LoadedScript>('GET', `/api/explore/scripts/${encodeURIComponent(name)}`))
+        receive(await call<LoadedScript>('GET', `/api/explore/scripts/${encodeURIComponent(name)}`))
       } catch (e) {
         setError(`스크립트를 불러오지 못했어요: ${(e as Error).message}`)
       }
     },
-    [adopt],
+    [receive],
   )
 
-  const parseText = useCallback(
-    async (text: string, name: string) => {
-      setError(null)
-      try {
-        adopt(await call<LoadedScript>('POST', '/api/explore/parse', { text, name: name || 'pasted' }))
-      } catch (e) {
-        setError(`스크립트를 해석하지 못했어요: ${(e as Error).message}`)
-      }
-    },
-    [adopt],
-  )
+  /** Upload or paste: parse and show a preview; loading is a separate, explicit step (confirmPreview). */
+  const parsePreview = useCallback(async (text: string, name: string, format: ScriptFormat | 'auto', source: 'upload' | 'paste') => {
+    setError(null)
+    setPreview(null)
+    try {
+      setPreview(await call<LoadedScript>('POST', '/api/explore/parse', { text, name: name || source, format, source }))
+    } catch (e) {
+      setError(`스크립트를 해석하지 못했어요: ${(e as Error).message}`)
+    }
+  }, [])
+
+  const confirmPreview = useCallback(() => {
+    if (preview && !preview.errors.length) adopt(preview)
+  }, [preview, adopt])
 
   // ---- replay cursor ----
 
@@ -169,7 +183,8 @@ export function useExplorer() {
         const s = await call<{ session_id: string }>('POST', '/api/cue/sessions', { config: { assisted_speaker: assisted, mode: 'auto' } })
         cueSession.current = s.session_id
       }
-      if (target < fed.current) await resetNatural() // going back: replay from the start (same engine, same order)
+      // going back: reset and replay from turn 1, so the engine state at turn N comes from turns 1..N only
+      if (naturalPlan(fed.current, target).reset) await resetNatural()
       while (fed.current < target) {
         const t = script.turns[fed.current]
         setBusy(`Natural Mode: ${t.index}/${target} 턴 판단 중`)
@@ -240,22 +255,39 @@ export function useExplorer() {
   )
 
   const exportJson = useCallback((records: ExampleRecord[]) => {
-    if (!records.length) return
-    const blob = new Blob([JSON.stringify(records, null, 2)], { type: 'application/json' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = exportFileName(records)
-    a.click()
-    URL.revokeObjectURL(url)
+    if (records.length) download(JSON.stringify(records, null, 2), exportFileName(records), 'application/json')
   }, [])
 
+  /** Reset: back to before turn 1 (Natural Mode engine state is reset too). */
+  const reset = useCallback(() => {
+    setPlaying(false)
+    clearExploration()
+    setTurnState(0)
+    void resetNatural()
+  }, [clearExploration, resetNatural])
+
+  /** Show a batch result in the main view: jump to its turn and reuse its candidates (no new LLM call). */
+  const inspect = useCallback(
+    (t: number, s: SuggestResult | null) => {
+      setPlaying(false)
+      clearExploration()
+      setTurnState(Math.max(0, Math.min(total, t)))
+      if (s) {
+        setMode('explore')
+        setSuggest(s)
+      }
+    },
+    [clearExploration, total],
+  )
+
   return {
-    status, scripts, script, turn, total, assisted, mode, playing, gapS, error, busy,
+    status, scripts, library, script, preview, turn, total, assisted, mode, playing, gapS, error, busy,
     suggest, selected, represent, annotations, collection, natural,
-    loadScript, parseText, setTurn, setAssisted, setMode, setPlaying, setGapS,
+    loadScenario, loadScript, parsePreview, confirmPreview, discardPreview: () => setPreview(null), reset, inspect,
+    setTurn, setAssisted, setMode, setPlaying, setGapS,
     generate, select, annotate, saveExample, exportJson,
     removeExample: (i: number) => setCollection((c) => c.filter((_, j) => j !== i)),
     dismissError: () => setError(null),
+    showError: (msg: string) => setError(msg),
   }
 }

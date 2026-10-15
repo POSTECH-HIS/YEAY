@@ -9,11 +9,51 @@ export interface ScriptTurn {
   text: string
 }
 
+export type ScriptFormat = 'txt' | 'json' | 'csv'
+export type ScriptSource = 'library' | 'server' | 'upload' | 'paste'
+
 export interface LoadedScript {
-  id: string // content hash
+  id: string // content hash of the parsed turns (same dialogue -> same id, whatever the source or format)
   name: string
+  title?: string
+  format?: ScriptFormat
+  source?: ScriptSource
+  scenario_id?: string | null
+  speakers?: Speaker[]
   turns: ScriptTurn[]
-  errors: string[]
+  errors: string[] // a script with errors is shown in the preview but never loaded
+}
+
+const SOURCE_KO: Record<ScriptSource, string> = { library: '내장 시나리오', server: '서버 폴더', upload: '업로드 파일', paste: '붙여넣기' }
+
+export function sourceLabel(s: LoadedScript): string {
+  return `${SOURCE_KO[s.source ?? 'paste'] ?? s.source} · ${(s.format ?? 'txt').toUpperCase()}`
+}
+
+/** Built-in Scenario Library entry: navigation metadata only (never sent to the model). */
+export interface ScenarioMeta {
+  id: string
+  title: string
+  description: string
+  category: string
+  language: string
+  roles: Partial<Record<Speaker, string>>
+  file: string
+  source: string
+  turns: number
+  checksum: string
+  speakers: Record<Speaker, number>
+}
+
+export interface GenerationConfig {
+  model: string
+  prompt_version: string
+  num_ctx: number
+  context_window_turns: number
+  suggest: { temperature: number; num_predict: number }
+  represent: { temperature: number; num_predict: number }
+  retries: number
+  retry_temperature_step: number
 }
 
 export interface Candidate {
@@ -35,6 +75,9 @@ export interface SuggestResult {
   candidates: Candidate[]
   dropped?: { action: string; reason: string }[]
   context_ids: string[]
+  context_hash?: string
+  script_id?: string
+  config?: GenerationConfig
   latency_ms?: number
   cached: boolean
   model: string
@@ -115,6 +158,9 @@ export interface RepresentResult {
   status: 'ok' | 'error'
   error?: string
   representations: Representations
+  context_hash?: string
+  script_id?: string
+  config?: GenerationConfig
   latency_ms?: number
   cached: boolean
   model: string

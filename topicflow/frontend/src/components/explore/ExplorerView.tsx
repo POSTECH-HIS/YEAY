@@ -1,11 +1,14 @@
 // Social Cue Representation Explorer (#explore). Researcher-driven, offline exploration of how ONE social
 // suggestion looks in different cue formats. Not a real-time intervention recommendation; it never touches the
 // production Cue Engine except in Natural Mode, which only replays turns through the unchanged engine.
+// Workflow: choose a scenario -> replay -> generate social suggestions -> compare representations (+ batch).
 
-import { useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { useExplorer } from '../../hooks/useExplorer'
-import { ANNOTATION_TAGS, FORMATS, type AnnotationTag, type FormatAnnotation, type FormatKey, type RepresentResult, type Speaker } from '../../explore/types'
+import { ANNOTATION_TAGS, FORMATS, sourceLabel, type AnnotationTag, type FormatAnnotation, type FormatKey, type RepresentResult, type Speaker } from '../../explore/types'
+import { BatchPanel } from './BatchPanel'
 import { FormatView } from './CueFormats'
+import { ScriptLoader } from './ScriptLoader'
 
 const DECISION_KO: Record<string, string> = {
   NO_SUPPORT_NEEDED: '지원 불필요',
@@ -118,19 +121,21 @@ function GlancePreview({ rep, assisted }: { rep: RepresentResult; assisted: Spea
 
 export function ExplorerView() {
   const x = useExplorer()
-  const [pasted, setPasted] = useState('')
-  const [pasteName, setPasteName] = useState('')
   const [inspect, setInspect] = useState(true)
+  const [batchRunning, setBatchRunning] = useState(false)
+  const [loaderOpen, setLoaderOpen] = useState(true)
   const [note, setNote] = useState('')
   const s = x.script
   const visible = s ? s.turns.slice(0, x.turn) : []
   const evidence = new Set(x.selected?.evidence_utterance_ids ?? [])
   const naturalAt = x.natural.find((n) => n.turn === x.turn)
   const textOf = (id: string) => s?.turns.find((t) => t.id === id)?.text ?? ''
-
-  const paste = (e: FormEvent) => {
-    e.preventDefault()
-    if (pasted.trim()) void x.parseText(pasted, pasteName)
+  const current = s && x.turn > 0 ? s.turns[x.turn - 1] : null
+  const ctxWindow = x.suggest?.config?.context_window_turns ?? 16
+  const [loadedKey, setLoadedKey] = useState<string | null>(null)
+  if (s && loadedKey !== `${s.id}:${s.source}`) {
+    setLoadedKey(`${s.id}:${s.source}`) // a newly loaded script: collapse the chooser (state adjusted during render)
+    setLoaderOpen(false)
   }
 
   return (
@@ -148,45 +153,54 @@ export function ExplorerView() {
         {x.status && ` 모델: ${x.status.model ?? '—'} (${x.status.endpoint ?? '—'})`}
       </p>
 
+      <section className="lab-panel xl-panel" aria-label="시나리오 선택">
+        <div className="lab-panel__bar">
+          <h2>① 대화 선택</h2>
+          {s && (
+            <span className="xl-current">
+              <b>{s.title || s.name}</b> <span className="hint">{sourceLabel(s)} · {s.turns.length}턴 · id {s.id.slice(0, 8)}</span>
+            </span>
+          )}
+          <button type="button" className="btn btn--small btn--ghost" onClick={() => setLoaderOpen((o) => !o)} aria-expanded={loaderOpen || !s}>
+            {loaderOpen || !s ? '접기' : '다른 대화 선택'}
+          </button>
+        </div>
+        {(loaderOpen || !s || x.preview) && (
+          <ScriptLoader
+            library={x.library}
+            scripts={x.scripts}
+            current={s}
+            preview={x.preview}
+            disabled={batchRunning}
+            onScenario={(id) => void x.loadScenario(id)}
+            onServer={(name) => void x.loadScript(name)}
+            onParse={(text, name, format, source) => void x.parsePreview(text, name, format, source)}
+            onConfirm={x.confirmPreview}
+            onDiscard={x.discardPreview}
+            onError={x.showError}
+          />
+        )}
+      </section>
+
       <div className="lab-grid3">
-        {/* left: script and replay */}
-        <section className="lab-panel lab-panel--transcript" aria-label="대화 스크립트">
+        {/* left: replay */}
+        <section className="lab-panel lab-panel--transcript" aria-label="대화 재생">
           <div className="lab-panel__bar">
-            <h2>대화 스크립트</h2>
-          </div>
-          <div className="lab-row lab-row--fields">
-            <label>
-              불러오기
-              <select value={s && x.scripts.some((o) => o.name === s.name) ? s.name : ''} onChange={(e) => e.target.value && void x.loadScript(e.target.value)}>
-                <option value="">(서버의 스크립트 선택)</option>
-                {x.scripts.map((o) => (
-                  <option key={o.name} value={o.name}>
-                    {o.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              지원 대상
-              <select value={x.assisted} onChange={(e) => x.setAssisted(e.target.value as Speaker)}>
+            <h2>② 대화 재생</h2>
+            <label className="hint">
+              지원 대상{' '}
+              <select value={x.assisted} onChange={(e) => x.setAssisted(e.target.value as Speaker)} disabled={batchRunning}>
                 <option value="A">A</option>
                 <option value="B">B</option>
               </select>
             </label>
           </div>
-          <details className="xe-paste">
-            <summary>스크립트 붙여넣기</summary>
-            <form onSubmit={paste}>
-              <textarea value={pasted} onChange={(e) => setPasted(e.target.value)} rows={5} placeholder={'A: ...\nB: ...'} maxLength={12000} />
-              <input value={pasteName} onChange={(e) => setPasteName(e.target.value)} placeholder="이름 (선택)" maxLength={60} />
-              <button type="submit" className="btn btn--small">불러오기</button>
-            </form>
-          </details>
+          {!s && <p className="empty">위에서 대화를 고르세요.</p>}
           {s && (
             <>
-              {s.errors.length > 0 && <p className="hint">해석하지 못한 줄: {s.errors.join(' · ')}</p>}
               <div className="lab-row xe-replay">
-                <button type="button" className="btn btn--small btn--ghost" onClick={() => x.setTurn(0)}>처음으로</button>
+                <button type="button" className="btn btn--small btn--ghost" onClick={x.reset} title="턴 0으로 돌아가고 Natural Mode 상태도 초기화">초기화</button>
+                <button type="button" className="btn btn--small" onClick={() => x.setTurn(1)} disabled={x.turn === 1}>시작</button>
                 <button type="button" className="btn btn--small" onClick={() => x.setTurn(x.turn - 1)} disabled={x.turn <= 0}>◀ 이전</button>
                 <button type="button" className="btn btn--small" onClick={() => x.setTurn(x.turn + 1)} disabled={x.turn >= x.total}>다음 ▶</button>
                 {x.playing ? (
@@ -198,9 +212,20 @@ export function ExplorerView() {
                   간격 <input type="number" min={1} max={30} value={x.gapS} onChange={(e) => x.setGapS(Number(e.target.value))} style={{ width: 48 }} /> s
                 </label>
                 <label className="hint">
-                  턴 <input type="number" min={0} max={x.total} value={x.turn} onChange={(e) => x.setTurn(Number(e.target.value))} style={{ width: 56 }} /> / {x.total}
+                  턴으로 이동 <input type="number" min={0} max={x.total} value={x.turn} onChange={(e) => x.setTurn(Number(e.target.value))} style={{ width: 56 }} /> / {x.total}
                 </label>
               </div>
+              <p className="xe-now" aria-live="polite">
+                {current ? (
+                  <>
+                    턴 <b>{x.turn}</b> / {x.total} · 화자 <span className={`spk spk--${current.speaker} spk--confirmed`}>{current.speaker}</span>{' '}
+                    {current.speaker === x.assisted ? '(지원 대상)' : '(상대)'} · 모델 맥락: t{Math.max(1, x.turn - ctxWindow + 1)}–t{x.turn}
+                    {x.turn > ctxWindow ? ` (최근 ${ctxWindow}턴)` : ''}
+                  </>
+                ) : (
+                  <>턴 0 / {x.total} · 아직 공개된 발화 없음</>
+                )}
+              </p>
               <div className="transcript xe-transcript" aria-live="polite">
                 {visible.length === 0 && <p className="empty">다음 ▶ 으로 대화를 한 턴씩 진행하세요. 지금 시점까지의 발화만 모델에 전달돼요.</p>}
                 {visible.map((t) => (
@@ -226,7 +251,7 @@ export function ExplorerView() {
         {/* center: mode + candidates */}
         <section className="lab-panel" aria-label="모드와 후보">
           <div className="lab-panel__bar">
-            <h2>{x.turn ? `턴 ${x.turn} 시점` : '시점을 고르세요'}</h2>
+            <h2>③ {x.turn ? `턴 ${x.turn} 시점의 사회적 제안` : '사회적 제안 (시점을 고르세요)'}</h2>
             <span className="seg" role="group" aria-label="모드">
               <button type="button" className={`seg__btn${x.mode === 'natural' ? ' is-active' : ''}`} onClick={() => x.setMode('natural')}>Natural Mode</button>
               <button type="button" className={`seg__btn${x.mode === 'explore' ? ' is-active' : ''}`} onClick={() => x.setMode('explore')}>Exploration Mode</button>
@@ -254,7 +279,7 @@ export function ExplorerView() {
           ) : (
             <>
               <p className="hint">Exploration Mode는 개입 판단을 건너뛰고 지금 시점에서 가능한 사회적 행동 후보를 모읍니다(최대 3개, 근거가 없으면 더 적거나 0개). 단서 엔진 통계에는 섞이지 않아요.</p>
-              <button type="button" className="btn btn--primary btn--small" onClick={() => void x.generate()} disabled={!s || x.turn < 1 || !!x.busy}>
+              <button type="button" className="btn btn--primary btn--small" onClick={() => void x.generate()} disabled={!s || x.turn < 1 || !!x.busy || batchRunning}>
                 후보 사회적 제안 만들기
               </button>
               {x.suggest && (
@@ -266,7 +291,7 @@ export function ExplorerView() {
                     {x.suggest.dropped?.length ? ` · 버린 후보 ${x.suggest.dropped.length}개 (${x.suggest.dropped.map((d) => d.reason).join(', ')})` : ''}
                   </p>
                   {x.suggest.candidates.map((c) => (
-                    <button key={c.id} type="button" className={`xe-cand${x.selected?.id === c.id ? ' is-selected' : ''}`} onClick={() => void x.select(c)} disabled={!!x.busy}>
+                    <button key={c.id} type="button" className={`xe-cand${x.selected?.id === c.id ? ' is-selected' : ''}`} onClick={() => void x.select(c)} disabled={!!x.busy || batchRunning}>
                       <span className="cue-chip cue-chip--cat">{c.category_ko}</span>
                       <span className="xe-cand__action">{c.action}</span>
                       {inspect && (
@@ -314,7 +339,7 @@ export function ExplorerView() {
       {x.mode === 'explore' && x.selected && (
         <section className="lab-panel" aria-label="표현 갤러리">
           <div className="lab-panel__bar">
-            <h2>표현 갤러리 — 같은 제안, 일곱 가지 표현</h2>
+            <h2>④ 표현 비교 — 같은 제안, 일곱 가지 표현</h2>
             <label className="lab-check lab-check--inline">
               <input type="checkbox" checked={inspect} onChange={(e) => setInspect(e.target.checked)} /> 연구자 상세 (제안·근거·메모)
             </label>
@@ -338,6 +363,8 @@ export function ExplorerView() {
           <p className="hint">* 개념/행동 유형 유지는 키워드 일치로 본 휴리스틱입니다. 참가자가 이해하는지에 대한 판정이 아니며, 어느 형식이 더 낫다는 평가도 아닙니다.</p>
         </section>
       )}
+
+      {s && <BatchPanel key={`${s.id}:${x.assisted}`} script={s} assisted={x.assisted} onInspect={x.inspect} onRunning={setBatchRunning} />}
     </div>
   )
 }
