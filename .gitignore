@@ -1,0 +1,42 @@
+# Repository-wide safety net. Project-specific rules live in topicflow/.gitignore.
+
+# ---- Secrets and credentials: never commit (configuration is documented in .env.example) ----
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+id_ecdsa*
+.git-credentials
+.netrc
+*.cookies
+cookies.txt
+
+# ---- Machine-local tool settings ----
+.claude/settings.local.json
+.vscode/
+.idea/
+.DS_Store
+
+# ---- Research data: conversations, recordings and personal exports never go to GitHub ----
+# (test audio is downloaded by scripts/fetch_voice_fixtures.py / fetch_diar_eval.py, not committed)
+*.wav
+*.flac
+*.mp3
+*.m4a
+*.ogg
+*.webm
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+Takeout*/
+takeout*/
+*takeout*.json
+*youtube_extract*.json
+recordings/
