@@ -1,0 +1,105 @@
+# TopicFlow — decision log
+
+Newest last. Each entry: decision, rationale, alternatives, consequences, revisit when. Dates are when the
+decision was made; code is the source of truth if this log and the code disagree.
+
+---
+
+### D1 · 2026-10-13 · All inference is local; no external AI APIs
+- **Decision:** LLM (Ollama `qwen2.5:7b-instruct`), STT, VAD and diarization run on the lab GPU server.
+- **Rationale:** conversations are sensitive research data; no data-processing agreements for cloud APIs.
+- **Alternatives:** hosted LLM/STT APIs (better quality/latency, but data leaves the server).
+- **Consequences:** model choice is limited to what fits 3090s next to other jobs; recommendation latency
+  ~6–9 s because GPU 0 is busy.
+- **Revisit:** only with explicit participant consent and a documented data-handling plan.
+
+### D2 · 2026-10-13 · Loopback binding + SSH tunnel instead of authentication
+- **Decision:** FastAPI/Vite/Ollama bind to `127.0.0.1`; the researcher connects via `ssh -L`. No login.
+- **Rationale:** single-researcher prototype; a tunnel gives authenticated access without building auth.
+- **Alternatives:** app-level auth (cost, risk of a weak home-made scheme); VPN/tailnet (used for phones, see README).
+- **Consequences:** anyone with a shell on the server can reach the services; Origin checks only stop other
+  browser pages. `feat/youtube-personalization` adds a shared access token.
+- **Revisit:** before any non-loopback exposure, multiple users, or participant devices on other networks.
+
+### D3 · 2026-10-13 · Chat sessions in memory only
+- **Decision:** text conversations live in an in-memory store (TTL 1 h, caps), lost on restart.
+- **Rationale:** minimise stored personal data for the term-project scope.
+- **Consequences:** no study data from the chat tab; Live Voice keeps its own SQLite (D8).
+- **Revisit:** when a study protocol needs persisted chat logs.
+
+### D4 · 2026-10-14 · One branch per feature; `main` only via pull requests; no force-push
+- **Decision:** `feat/live-voice`, `feat/youtube-personalization`, … off `main`.
+- **Rationale:** chat, YouTube personalization and microphone input are developed and evaluated independently.
+- **Consequences:** branches diverge (e.g. access token exists only on the YouTube branch); merges need care.
+
+### D5 · 2026-10-14 · Backend serves the built frontend on the same origin (:8000)
+- **Rationale:** one SSH tunnel, same-origin WebSocket (Origin check works, no CORS needed), `localhost` is a
+  secure context so `getUserMedia` works.
+- **Alternatives:** Vite dev server + proxy (still supported for development on :5173).
+
+### D6 · 2026-10-14 · STT = faster-whisper `large-v3-turbo` on GPU 1, chunked re-transcription
+- **Decision:** model loaded once and reused; partials re-transcribe the growing utterance every ~0.7 s
+  (greedy), finals once per utterance (beam 5). Whisper's internal `vad_filter` is off; Silero VAD segments.
+- **Rationale (measured on 6 ko/en fixtures):** turbo had medium-level CER (2.9% ko / 4.3% en) at ~238 ms per
+  final vs 324 ms for medium; small was faster but less accurate.
+- **Alternatives:** small / medium / large-v3; token-level streaming decoders (not available in faster-whisper).
+- **Consequences:** this is buffered re-inference, not native streaming; one GPU worker serialises all sessions
+  (finals before partials, partials coalesced).
+- **Revisit:** if latency/accuracy on real conversational audio is poor, or a native streaming ASR is adopted.
+
+### D7 · 2026-10-14 · Browser-side resampling to 16 kHz PCM16; WebSocket protocol v1, additive changes only
+- **Decision:** AudioWorklet captures, resamples (anti-aliased) and sends 40 ms frames `[uint32 seq][PCM16]`;
+  JSON control/events with `protocol`, `event_seq`, audio-time `*_ms`, monotonic latencies.
+- **Rationale:** smallest upload, exact sample timeline on the server, measurable drops via sequence gaps.
+- **Consequences:** new fields/events must be optional so older clients keep working.
+
+### D8 · 2026-10-14 · Privacy defaults for voice data
+- **Decision:** never store raw audio; store only finals, speaker metadata, configuration and metrics in
+  `backend/data/live_voice.db` (0700/0600, git-ignored); never log transcript text; mic starts only on click.
+- **Revisit:** an optional consented recording mode would need explicit study approval and a retention plan.
+
+### D9 · 2026-10-14 · `UtteranceBus` + `UtteranceEvent` as the cue-engine interface
+- **Decision:** committed utterances are published in one schema (`source: "asr" | "text"`), so a future cue
+  engine can be driven by the microphone or by a text chat simulator; handlers run as isolated tasks.
+- **Consequences:** cue logic stays out of the STT/diarization pipeline.
+
+### D10 · 2026-10-15 · Diarization = Streaming Sortformer v2.1 in an isolated worker process
+- **Decision:** `nvidia/diar_streaming_sortformer_4spk-v2.1` (NeMo 3.0.0, torch 2.11.0+cu128) runs in
+  `backend/.venv-diar` as one worker process (stdin/stdout binary protocol), pinned to GPU 2 with
+  `CUDA_VISIBLE_DEVICES`. Low-latency streaming config: chunk 6 + right context 7 frames (1.04 s).
+- **Rationale:** designed for streaming with a persistent speaker cache; not gated; measured RTF 0.07 and
+  ~1.3 GB. Isolation keeps PyTorch/NeMo from destabilising the FastAPI/CTranslate2 environment.
+- **Alternatives:** pyannote community-1 (gated, offline-oriented; possible offline baseline); NeMo inside the
+  backend venv (dependency conflicts, crash risk in the API process); newer Nemotron-3-Diarization (not evaluated).
+- **Consequences:** live chunking reproduces NeMo's offline streaming exactly (verified, max diff 0.0005).
+  NeMo creates tensors on the *current* CUDA device, so the model must run as `cuda:0` inside a pinned process
+  (other indices crash with "illegal memory access").
+- **Revisit:** if accuracy on real Korean room audio is poor, or a better streaming diarizer appears.
+
+### D11 · 2026-10-15 · Speaker identity: A/B by evidence, unknown instead of guessing, explicit revisions
+- **Decision:** a model speaker gets a label after 1.2 s of clean speech (first = A, second = B, max two);
+  TitaNet voice similarity (≥ 0.6) merges a model speaker into an existing label when Sortformer splits one
+  voice; third voices stay `unknown`. Utterances: one speaker ≥ 75% of activity → that label (`confirmed` if
+  ≥ 0.8 s and confidence ≥ 0.6, else `provisional`); otherwise `unknown` (`multiple_speakers`) with segments.
+  Finals wait ≤ 1.5 s for speaker coverage; later changes are `speaker.revised` events (same utterance id).
+  Manual corrections are stored separately and never change the model state. Embeddings never leave the worker,
+  are not persisted and not shared across sessions.
+- **Rationale:** stable labels over aggressive guesses; turn order is never used; evaluation needs model
+  predictions and researcher corrections side by side.
+- **Measured:** similarity same voice 0.88–0.92 vs different voices −0.01–0.42; the merge fixed a session in
+  which B's first turn appeared on a separate model speaker (9/19 → 19/19 turns).
+- **Consequences:** finals appear ~0.15–0.5 s later; mixed-speaker utterances are not split yet; labels
+  restart after reconnecting.
+
+### D12 · 2026-10-15 · Forwarding voice finals to the chat engine is append-only
+- **Decision:** finals only, in order, at most once, serialized behind the conversation's in-flight turn.
+  Speaker = researcher correction > model A/B; `unknown` waits 4 s for a revision, then is held (never an
+  invented label). Revisions after sending do not change the sent turn or its recommendation; they are shown and
+  published via `bus.subscribe_revisions`.
+- **Alternatives:** editing past chat turns and regenerating recommendations (changes what the user saw).
+- **Revisit:** when the cue engine defines its own consistency rules.
+
+### D13 · 2026-10-15 · Project memory lives in the repository
+- **Decision:** `CLAUDE.md` (rules) + `docs/PROJECT_CONTEXT.md`, `docs/PROGRESS.md`, `docs/DECISIONS.md` at the
+  git root, updated at the end of each task; code/tests/history override the docs when they disagree.
+- **Rationale:** sessions restart often; the researcher should not have to re-explain goals and decisions.

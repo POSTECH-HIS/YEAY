@@ -1,0 +1,119 @@
+# TopicFlow — project context
+
+Last reviewed: 2026-10-15 (against the working tree of `feat/live-voice`). Code is the source of truth.
+
+## Research goals
+
+TopicFlow is part of an HCI research direction on **real-time, context-aware conversational cues that support
+face-to-face communication while preserving the user's agency**. Interests: real-time conversational
+assistance, just-in-time information, short textual cues, visual/pictorial cues, audience-aware communication,
+cross-domain knowledge connections, user agency and conversational ownership, intervention timing, and
+context-aware cue selection.
+
+It started as a term project that recommends conversation topics (deepening / bridging / transition) from
+Korean multi-turn text dialogue. That feature is one cue type, not the end goal. The system is being extended
+towards live speech input (microphone → transcript → who-said-what) feeding a future **cue engine**.
+
+## Architecture
+
+```text
+MacBook Chrome ──SSH -L 8000:127.0.0.1:8000──▶ GPU server, FastAPI on 127.0.0.1:8000 (also serves the built React app)
+                                                │
+  Chat tab: typed A/B turns ──HTTP /api/sessions──▶ ConversationService (in-memory sessions)
+                                                │       └─▶ TopicRecommendationService ─▶ Ollama qwen2.5:7b-instruct (local)
+  Live Voice Lab: mic ─AudioWorklet─ 16 kHz PCM16 ─WS /api/voice/ws─▶ LiveVoiceSession (one per connection)
+                                                │       ├─▶ Silero VAD (CPU, ONNX) ─▶ utterance segmentation
+                                                │       ├─▶ SttScheduler ─▶ faster-whisper large-v3-turbo (GPU 1)
+                                                │       └─▶ SessionDiarizer ─▶ diarization worker process (GPU 2, own venv)
+                                                │              Streaming Sortformer v2.1 + TitaNet voice similarity
+                                                ├─▶ events back to the browser (partial / final / speaker.*)
+                                                ├─▶ SQLite backend/data/live_voice.db (finals, speakers, metrics; no audio)
+                                                └─▶ UtteranceBus ─▶ (future cue engine); optional forwarding to the chat tab
+```
+
+### Main components (`topicflow/`)
+
+| Area | Files | Role |
+|---|---|---|
+| App / config | `backend/app/main.py`, `config.py`, `__main__.py` | FastAPI app, limits, CORS, static frontend; settings from env / `backend/.env` |
+| Chat + topics | `conversation_service.py`, `session_store.py`, `recommender.py`, `ollama_client.py` | Text turns, in-memory sessions (TTL), LLM topic recommendations |
+| Live Voice | `backend/app/voice/` | `protocol.py` (WS protocol v1, `UtteranceEvent`), `routes.py`, `session.py`, `vad.py`, `stt.py`, `scheduler.py`, `store.py`, `bus.py`, `service.py`, `diagnose.py` |
+| Diarization | `backend/app/voice/diarization.py`, `backend/diar/sortformer_worker.py`, `app/voice/diar_eval.py` | Worker process manager, speaker timeline, A/B identity manager, evaluation tool |
+| Frontend | `frontend/src/` | `hooks/useConversation.ts`, `hooks/useLiveVoice.ts`, `audio/` (resampler, worklet, mic), `voice/liveVoiceClient.ts`, `voice/chatForwarder.ts`, `components/LiveVoiceLab.tsx` |
+| Scripts | `scripts/` | `fetch_voice_fixtures.py` (STT test audio), `fetch_diar_eval.py` (diarization eval set), `ui_smoke.py` |
+
+### Data flow and time bases (Live Voice)
+
+- Browser resamples to 16 kHz mono PCM16, sends 40 ms frames `[uint32 LE seq][PCM16]`.
+- Server timeline: sample 0 = first accepted frame. VAD, STT and diarization all use this sample timeline
+  (`*_ms` fields = audio time). Latencies use monotonic clocks; `server_time` is wall clock for logging.
+- Utterances: VAD segments → periodic partials (provisional, ~0.7 s, never stored) → one final per utterance
+  (stored once, published once on the bus).
+- Speakers: diarization frames (80 ms) → per-utterance attribution `A | B | unknown` with
+  `confirmed | provisional | unknown` status; later evidence emits `speaker.revised` for the same utterance id.
+
+## Models (local only)
+
+| Purpose | Model | Where | Notes |
+|---|---|---|---|
+| Topic recommendation | `qwen2.5:7b-instruct` (Ollama, Q4_K_M) | system Ollama, GPU 0 (mostly CPU offload) | ~6–9 s per recommendation on this server |
+| STT | faster-whisper `large-v3-turbo`, float16, CTranslate2 | GPU 1 | finals beam 5, partials greedy; whisper `vad_filter` off |
+| VAD | Silero VAD v6 (ONNX, bundled with faster-whisper) | CPU | 32 ms windows, streaming state per session |
+| Diarization | `nvidia/diar_streaming_sortformer_4spk-v2.1` (NeMo 3.0.0) | GPU 2, worker venv | chunk 6 + right context 7 frames (1.04 s input latency) |
+| Voice similarity | `nvidia/speakerverification_en_titanet_large` | same worker | centroids per model speaker; only similarities leave the worker |
+
+## Development environment
+
+- Remote Debian GPU server, 3× RTX 3090 visible (GPU 0 mostly used by other jobs), NVIDIA driver supports CUDA
+  13.4; no system CUDA toolkit (CUDA libs come from pip wheels). Python 3.11, Node 20+.
+- Local MacBook + Chrome via SSH local port forwarding (`ssh -N -L 8000:127.0.0.1:8000 ayoung-gpu`).
+- Venvs: `topicflow/backend/.venv` (FastAPI, faster-whisper, onnxruntime), `topicflow/backend/.venv-diar`
+  (torch 2.11.0+cu128, nemo_toolkit[asr] 3.0.0). Local config: `topicflow/backend/.env` (git-ignored).
+
+## Running locally
+
+```bash
+cd ~/projects/termproj/topicflow
+(cd frontend && npm run build)            # dashboard served by the backend at :8000
+cd backend && .venv/bin/python -m app     # logs "stt ready" and "diarization ready ... cuda:2"
+# laptop: ssh -N -L 8000:127.0.0.1:8000 ayoung-gpu  →  http://localhost:8000  (Live Voice Lab: #voice)
+```
+
+Full setup (venvs, CUDA wheels, diarization env, eval data) is in `topicflow/README.md` (Korean).
+
+## API contracts (summary)
+
+- HTTP chat: `GET /api/health`; `POST /api/sessions`; `GET|DELETE /api/sessions/{id}`;
+  `POST /api/sessions/{id}/reset`; `POST /api/sessions/{id}/turns` with `{speaker: "A"|"B", text, source: "text"|"asr"}`.
+- Voice: `GET /api/voice/status`; WebSocket `/api/voice/ws` (protocol v1, documented in
+  `backend/app/voice/protocol.py`): first message `session.start` (language, VAD overrides, `diarization`),
+  then binary frames, `session.config`, `session.stop`. Server events: `session.ready`, `audio.status`,
+  `vad.speech_start|end`, `transcript.partial|final|empty`, `speaker.registered|change|revised`,
+  `diarization.status`, `session.error`, `session.stopped`. Changes must be additive (backward compatible).
+- Research data: `GET /api/voice/sessions/{sid}/utterances` (predicted / revised / corrected speakers + history),
+  `POST /api/voice/sessions/{sid}/utterances/{uid}/speaker` (manual correction, same Origin only).
+- Downstream (cue engine) interface: `app.state.voice.bus.subscribe(async handler(UtteranceEvent))` and
+  `bus.subscribe_revisions(...)`. `UtteranceEvent` = session_id, utterance_id, text, language, source
+  (`asr`|`text`), speaker, speaker_status, speaker_confidence, audio_start_ms, audio_end_ms, event_time.
+  A text chat simulator can publish the same schema (`bus.text_utterance`).
+
+## Privacy and security assumptions
+
+- No authentication: loopback binding + SSH tunnel is the access control. WebSocket and correction endpoint
+  require a same-origin (or configured CORS) Origin header — a browser-isolation measure, not authentication.
+- All inference is local; no audio or transcript leaves the server. Raw audio is never stored. Chat sessions are
+  in memory only. Live Voice finals, speaker labels and metrics go to `backend/data/live_voice.db`
+  (dir 0700, file 0600). Logs contain codes and numbers, never transcript text.
+- Speaker embeddings exist only inside the diarization worker's memory for one session.
+- Limits: 1 s per frame, 5 s inbound queue, 4 voice sessions, 2 h per session, 8 s diarization backlog;
+  chat: 500 chars/turn, 16 KB bodies, 100 sessions.
+
+## Architectural constraints
+
+- One GPU worker thread serializes STT for all sessions (finals before partials, partials coalesced).
+- One diarization worker process serves all sessions sequentially; its environment is isolated from the backend.
+- faster-whisper has no native streaming decoder: "live" text is re-transcription of the growing utterance.
+- Diarization adds ~0.15–0.5 s to final emission (finals wait up to `DIAR_FINAL_WAIT_MS` for speaker coverage).
+- Other branch: `feat/youtube-personalization` adds YouTube-Takeout-based personalization and an access token
+  (`TOPICFLOW_ACCESS_TOKEN`); when merging with Live Voice, the WebSocket must check the token inside
+  `session.start`, never in the URL.
