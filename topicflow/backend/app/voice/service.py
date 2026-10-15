@@ -10,6 +10,7 @@ from typing import Any
 import numpy as np
 
 from ..config import BACKEND_DIR, Settings
+from ..cue.schemas import CueConfig
 from .bus import UtteranceBus
 from .diarization import DiarBackend, DiarConfig, DiarWorker, SessionDiarizer
 from .protocol import PROTOCOL_VERSION, SessionStart
@@ -158,7 +159,7 @@ class LiveVoiceService:
         assert self.vad_factory is not None
         sid = new_session_id()
         diar_on, diar_info = self.diar_session_info(start.diarization)
-        diarizer = SessionDiarizer(sid, self.diar, diar_config(self.settings), lambda *_: None) if diar_on and self.diar else None
+        diarizer = SessionDiarizer(sid, self.diar, diar_config(self.settings)) if diar_on and self.diar else None
         session = LiveVoiceSession(
             sid,
             start,
@@ -178,8 +179,6 @@ class LiveVoiceService:
         )
         self.sessions[session.id] = session
         if self.cue is not None:
-            from ..cue.schemas import CueConfig
-
             config = CueConfig().model_copy(update=start.cue.model_dump(exclude_none=True)) if start.cue else None
             session.cue = self.cue.open(session.id, "voice", lambda type_, fields: session.send(type_, **fields), config)
         return session

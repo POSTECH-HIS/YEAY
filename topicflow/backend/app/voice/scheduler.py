@@ -125,9 +125,6 @@ class SttScheduler:
         self._wakeup.set()
         return future
 
-    def has_pending_partial(self, session_id: str) -> bool:
-        return session_id in self._partials
-
     def drop_partials(self, session_id: str) -> None:
         job = self._partials.pop(session_id, None)
         if job is not None and not job.future.done():

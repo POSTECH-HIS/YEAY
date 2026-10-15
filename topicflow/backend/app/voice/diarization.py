@@ -589,14 +589,14 @@ class SessionDiarizer:
     MAX_TRACKED = 64
     MAX_BACKLOG_MS = 8000
 
-    def __init__(self, sid: str, backend: DiarBackend, config: DiarConfig, emit: Callable[[str, dict], None]):
+    def __init__(self, sid: str, backend: DiarBackend, config: DiarConfig, emit: Callable[[str, dict], None] | None = None):
         self.sid = sid
         self.backend = backend
         self.config = config
         self.timeline = SpeakerTimeline()
         self.manager = SpeakerManager(config)
         self.manager.use_embeddings = bool(backend.info().get("embed_model"))  # identity checks from the start
-        self._emit = emit  # (event_type, fields) -> schedules a protocol event
+        self._emit: Callable[[str, dict], None] = emit or (lambda type_, fields: None)  # (event_type, fields) -> protocol event
         self.failed: str | None = None
         self.samples_fed = 0
         self._waiters: list[tuple[int, asyncio.Future]] = []  # (end sample, future) of finals waiting for coverage
@@ -609,6 +609,10 @@ class SessionDiarizer:
         self.final_waits: list[int] = []
         self.revisions = 0
         self.changes = 0
+
+    def attach(self, emit: Callable[[str, dict], None]) -> None:
+        """Where speaker events go (the owning LiveVoiceSession sends them on its WebSocket, in order)."""
+        self._emit = emit
 
     async def open(self) -> None:
         await self.backend.open(self.sid, self._on_preds, self._on_failed, self._on_spk)
@@ -725,10 +729,6 @@ class SessionDiarizer:
             if done:
                 self.label_latencies.append(round((time.monotonic() - t.decided_mono) * 1000))
                 del self._tracked[uid]
-
-    def revision_snapshot(self, utterance_id: str) -> Attribution | None:
-        t = self._tracked.get(utterance_id)
-        return None if t is None else t.attribution
 
     # ---- status ----
 

@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from starlette.websockets import WebSocketDisconnect, WebSocketState
 
 from ..config import Settings
+from ..cue.schemas import CueConfigUpdate
 from .protocol import MAX_TEXT_MESSAGE_CHARS, PROTOCOL_VERSION, SessionConfig, SessionStart, SessionStop, utc_now_iso
 from .protocol import SpeakerRevisionEvent
 from .service import LiveVoiceService, TooManySessions
@@ -53,8 +54,6 @@ async def _reject(ws: WebSocket, code: str, message: str, close_code: int) -> No
 
 async def handle_cue_message(session, kind: str, msg: dict) -> None:
     """cue.config / cue.trigger / cue.force / cue.dismiss / cue.reset for this connection's cue session."""
-    from ..cue.schemas import CueConfigUpdate
-
     cue = session.cue
     if cue is None:
         await session.error("cue_unavailable", "대화 단서 엔진이 꺼져 있어요.", fatal=False)

@@ -118,7 +118,7 @@ class LiveVoiceSession:
         self._diar_events: list[tuple[str, dict]] = []
         self._diar_sender: asyncio.Task | None = None
         if diarizer is not None:
-            diarizer._emit = self._queue_diar_event
+            diarizer.attach(self._queue_diar_event)
 
         self.started_mono = time.monotonic()
         self.closed = False
