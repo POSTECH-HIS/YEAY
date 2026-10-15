@@ -4,6 +4,7 @@
 import { useState, type FormEvent } from 'react'
 import { useCueSimulator } from '../hooks/useCueSimulator'
 import { CuePanel } from './CuePanel'
+import { spkClass } from './labFormat'
 
 export function CueSimulator() {
   const sim = useCueSimulator()
@@ -86,10 +87,10 @@ export function CueSimulator() {
           <div className="transcript" aria-live="polite">
             {m.utterances.length === 0 && <p className="empty">시나리오를 고르거나 아래에서 A/B 발화를 직접 입력해 보세요. 마이크·음성 인식 없이 같은 단서 엔진이 동작해요.</p>}
             {m.utterances.map((u) => (
-              <div key={u.id} className={`utt utt--final utt--spk-${u.speaker === 'A' || u.speaker === 'B' ? u.speaker : 'unknown'}${evidence.has(u.id) ? ' utt--evidence' : ''}`}>
+              <div key={u.id} className={`utt utt--final utt--spk-${spkClass(u.speaker)}${evidence.has(u.id) ? ' utt--evidence' : ''}`}>
                 <span className="utt__time">{u.id}</span>
                 <span className="utt__body">
-                  <span className={`spk spk--${u.speaker === 'A' || u.speaker === 'B' ? u.speaker : 'unknown'} spk--confirmed`}>{u.speaker === 'unknown' ? '?' : u.speaker}</span>
+                  <span className={`spk spk--${spkClass(u.speaker)} spk--confirmed`}>{u.speaker === 'unknown' ? '?' : u.speaker}</span>
                   <span className="utt__text">{u.text}</span>
                 </span>
                 {u.is_question && <span className="utt__meta">질문</span>}
