@@ -12,6 +12,9 @@ from fastapi.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from .config import Settings
+from .cue.engine import CueEngine, CueTiming
+from .cue.llm import CueLLM
+from .cue.routes import add_cue_routes
 from .conversation_service import ConversationService, InvalidTurn, TurnLimitReached
 from .ollama_client import OllamaClient
 from .recommender import TopicRecommendationService
@@ -83,6 +86,7 @@ def create_app(
     service: ConversationService | None = None,
     llm_health: LlmHealthCheck | None = None,
     voice: LiveVoiceService | None = None,
+    cue: CueEngine | None = None,
 ) -> FastAPI:
     settings = settings or Settings.from_env()
     ollama: OllamaClient | None = None
@@ -102,11 +106,34 @@ def create_app(
         diar, diar_reason = build_diarizer(settings)
         voice = LiveVoiceService(settings, *build_engine(settings), diar=diar, diar_unavailable_reason=diar_reason)
 
+    # Conversational Cue Engine: its own Ollama client (endpoint can be a separate instance on a free GPU), one
+    # request at a time, bounded wait -> no unbounded inference queue. Fed by the voice bus and the simulator.
+    cue_client: OllamaClient | None = None
+    cue_info: dict = {}
+    if cue is None and settings.cue_enabled:
+        base = settings.cue_ollama_base_url or settings.ollama_base_url
+        model = settings.cue_model or settings.ollama_model
+        cue_client = OllamaClient(base, model, settings.cue_timeout_s, max_concurrency=1)
+        timing = CueTiming(
+            min_utterances=settings.cue_min_utterances, cooldown_s=settings.cue_cooldown_s, display_s=settings.cue_display_s,
+            duplicate_window_s=settings.cue_duplicate_window_s, categories=settings.cue_categories, allow_force=settings.debug,
+        )
+        cue = CueEngine(CueLLM(cue_client), timing, window=settings.cue_context_utterances)
+        cue_info = {"model": model, "endpoint": base, "timeout_s": settings.cue_timeout_s, "health": cue_client.health}
+    elif cue is not None:
+        cue_info = {"model": cue.llm.model if cue.llm else None}
+    if cue is not None:
+        voice.cue = cue
+        voice.bus.subscribe(cue.on_final_utterance)
+        voice.bus.subscribe_revisions(cue.on_revision)
+
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         await voice.start()
         yield
         await voice.stop()
+        if cue_client is not None:
+            await cue_client.aclose()
         if ollama is not None:
             await ollama.aclose()
 
@@ -210,6 +237,7 @@ def create_app(
         return to_session_out(session, settings.debug)
 
     add_voice_routes(app, voice, settings)
+    add_cue_routes(app, cue, settings, cue_info)
 
     # Built web app (npm run build) on the same origin, so a single SSH tunnel to this port is enough.
     # Mounted last: /api routes always take precedence.

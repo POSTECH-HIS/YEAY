@@ -98,6 +98,18 @@ class Settings:
     diar_confirm_min_ms: int = 800
     diar_dominance: float = 0.75
 
+    # ---- Conversational Cue Engine (local LLM; a separate Ollama endpoint can be pinned to a free GPU) ----
+    cue_enabled: bool = True
+    cue_ollama_base_url: str | None = None  # None = OLLAMA_BASE_URL
+    cue_model: str | None = None  # None = OLLAMA_MODEL
+    cue_timeout_s: float = 15.0  # per LLM call (also the longest wait for the LLM when another call runs)
+    cue_context_utterances: int = 10  # utterances in the prompt window (older ones live on as state summary)
+    cue_min_utterances: int = 3  # meaningful utterances before the first evaluation
+    cue_cooldown_s: float = 20.0
+    cue_display_s: float = 20.0
+    cue_duplicate_window_s: float = 600.0
+    cue_categories: tuple[str, ...] = ("concept_connection", "analogy", "interest_alignment", "question_direction", "topic_transition")
+
     @classmethod
     def from_env(cls) -> "Settings":
         load_env_file()
@@ -153,4 +165,15 @@ class Settings:
             diar_register_min_ms=_int("DIAR_REGISTER_MIN_MS", d.diar_register_min_ms),
             diar_confirm_min_ms=_int("DIAR_CONFIRM_MIN_MS", d.diar_confirm_min_ms),
             diar_dominance=_float("DIAR_DOMINANCE", d.diar_dominance),
+            cue_enabled=_bool("CUE_ENABLED", d.cue_enabled),
+            cue_ollama_base_url=os.environ.get("CUE_OLLAMA_BASE_URL") or None,
+            cue_model=os.environ.get("CUE_MODEL") or None,
+            cue_timeout_s=_float("CUE_TIMEOUT_S", d.cue_timeout_s),
+            cue_context_utterances=_int("CUE_CONTEXT_UTTERANCES", d.cue_context_utterances),
+            cue_min_utterances=_int("CUE_MIN_UTTERANCES", d.cue_min_utterances),
+            cue_cooldown_s=_float("CUE_COOLDOWN_S", d.cue_cooldown_s),
+            cue_display_s=_float("CUE_DISPLAY_S", d.cue_display_s),
+            cue_duplicate_window_s=_float("CUE_DUPLICATE_WINDOW_S", d.cue_duplicate_window_s),
+            cue_categories=tuple(c.strip() for c in os.environ["CUE_CATEGORIES"].split(",") if c.strip())
+            if os.environ.get("CUE_CATEGORIES") else d.cue_categories,
         )

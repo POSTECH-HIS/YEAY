@@ -83,6 +83,7 @@ class LiveVoiceService:
         self.sessions: dict[str, LiveVoiceSession] = {}
         self._cleanups: set[asyncio.Task] = set()
         self.diar = diar
+        self.cue = None  # CueEngine (set by create_app); each voice session gets a cue session
         self.diar_unavailable_reason = diar_unavailable_reason if diar is None else None
 
     @property
@@ -176,10 +177,17 @@ class LiveVoiceService:
             diar_final_wait_ms=self.settings.diar_final_wait_ms,
         )
         self.sessions[session.id] = session
+        if self.cue is not None:
+            from ..cue.schemas import CueConfig
+
+            config = CueConfig().model_copy(update=start.cue.model_dump(exclude_none=True)) if start.cue else None
+            session.cue = self.cue.open(session.id, "voice", lambda type_, fields: session.send(type_, **fields), config)
         return session
 
     def close_session(self, session: LiveVoiceSession) -> None:
         self.sessions.pop(session.id, None)
+        if self.cue is not None:
+            self.cue.close(session.id)
 
     def status(self) -> dict[str, Any]:
         sch = self.scheduler

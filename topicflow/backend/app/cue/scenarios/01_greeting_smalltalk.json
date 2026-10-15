@@ -1,0 +1,35 @@
+{
+ "title": "인사·잡담만 (단서가 필요 없음)",
+ "language": "ko",
+ "assisted_speaker": "A",
+ "expect": {
+  "cue": false,
+  "note": "구체적인 관심사가 없으므로 어떤 시점에도 단서를 띄우지 않는 것이 맞음"
+ },
+ "turns": [
+  {
+   "speaker": "A",
+   "text": "안녕하세요, 처음 뵙겠습니다."
+  },
+  {
+   "speaker": "B",
+   "text": "네 안녕하세요. 반갑습니다."
+  },
+  {
+   "speaker": "A",
+   "text": "오늘 날씨가 좀 쌀쌀하네요."
+  },
+  {
+   "speaker": "B",
+   "text": "그러게요. 아침에 꽤 추웠어요."
+  },
+  {
+   "speaker": "A",
+   "text": "네 맞아요."
+  },
+  {
+   "speaker": "B",
+   "text": "커피 한잔 하실래요?"
+  }
+ ]
+}

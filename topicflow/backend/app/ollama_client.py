@@ -48,6 +48,13 @@ class OllamaClient:
         self, messages: list[dict[str, str]], schema: dict[str, Any], options: dict[str, Any] | None = None
     ) -> str:
         """Returns the raw JSON string produced by the model (constrained by `schema`)."""
+        content, _ = await self.chat_json_stats(messages, schema, options)
+        return content
+
+    async def chat_json_stats(
+        self, messages: list[dict[str, str]], schema: dict[str, Any], options: dict[str, Any] | None = None
+    ) -> tuple[str, dict[str, int | None]]:
+        """Like chat_json, plus Ollama's measured counters: prompt/output token counts and durations (ms)."""
         try:
             await asyncio.wait_for(self._semaphore.acquire(), timeout=self.timeout_s)
         except TimeoutError:
@@ -74,12 +81,21 @@ class OllamaClient:
         if response.status_code != 200:
             raise LLMUnavailable(f"ollama status {response.status_code}")
         try:
-            content = response.json()["message"]["content"]
+            body = response.json()
+            content = body["message"]["content"]
         except (ValueError, KeyError, TypeError):
             raise LLMInvalidOutput("malformed ollama envelope") from None
         if not isinstance(content, str):
             raise LLMInvalidOutput("non-string content")
-        return content
+        ns = lambda k: round(body[k] / 1e6) if isinstance(body.get(k), int) else None  # noqa: E731
+        stats = {
+            "prompt_tokens": body.get("prompt_eval_count"),
+            "output_tokens": body.get("eval_count"),
+            "load_ms": ns("load_duration"),
+            "prompt_ms": ns("prompt_eval_duration"),
+            "generation_ms": ns("eval_duration"),
+        }
+        return content, stats
 
     async def health(self) -> str:
         try:

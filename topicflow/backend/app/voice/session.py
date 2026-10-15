@@ -112,6 +112,7 @@ class LiveVoiceSession:
         self._partial_interval = partial_interval_ms / 1000
         self._max_session_s = max_session_s
         self.diarizer = diarizer
+        self.cue = None  # CueSession of this conversation (set by LiveVoiceService)
         self._diar_info = diar_info or {"enabled": False}
         self._diar_final_wait_s = diar_final_wait_ms / 1000
         self._diar_events: list[tuple[str, dict]] = []
@@ -172,6 +173,7 @@ class LiveVoiceSession:
             partial_interval_ms=round(self._partial_interval * 1000),
             limits={"max_frame_bytes": MAX_FRAME_BYTES, "max_queued_ms": MAX_QUEUED_MS, "max_session_s": self._max_session_s},
             diarization=self._diar_info,
+            cue=None if self.cue is None else self.cue.snapshot() | {"available": self.cue.llm is not None},
         )
         self._processor = asyncio.create_task(self._run_processor())
         self._status = asyncio.create_task(self._run_status())

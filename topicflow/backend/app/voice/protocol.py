@@ -13,6 +13,10 @@ Server -> client: JSON events, each with "type", "protocol", "session_id", "even
 transcript.partial, transcript.final, transcript.empty, session.error, session.stopped, and with automatic speaker
 detection: speaker.registered, speaker.change, speaker.revised, diarization.status.
 
+Cue Engine (additive): client text messages cue.config {enabled, assisted_speaker, mode, representation},
+cue.trigger, cue.force (development only), cue.dismiss, cue.reset; server events cue.context, cue.state,
+cue.decision, cue.update (cue lifecycle), cue.suppressed, cue.config, cue.reset (see app/cue/engine.py).
+
 Speaker fields (additive; absent when diarization is off for the session): transcript.partial and
 transcript.final carry speaker_id ("A" | "B" | "unknown"), speaker_status ("confirmed" | "provisional" |
 "unknown"), speaker_confidence, speaker_reason, overlap_ms and speaker_segments (speaker-homogeneous runs inside
@@ -31,6 +35,8 @@ from datetime import datetime, timezone
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from ..cue.schemas import CueConfigUpdate
 
 PROTOCOL_VERSION = 1
 SAMPLE_RATE = 16000
@@ -74,6 +80,7 @@ class SessionStart(BaseModel):
     client: ClientInfo = Field(default_factory=ClientInfo)
     vad: VadParams = Field(default_factory=VadParams)
     diarization: bool | None = None  # automatic speaker detection; None = server default
+    cue: CueConfigUpdate | None = None  # conversational cue engine settings for this session
 
 
 class SessionConfig(BaseModel):

@@ -51,6 +51,31 @@ async def _reject(ws: WebSocket, code: str, message: str, close_code: int) -> No
     await ws.close(code=close_code)
 
 
+async def handle_cue_message(session, kind: str, msg: dict) -> None:
+    """cue.config / cue.trigger / cue.force / cue.dismiss / cue.reset for this connection's cue session."""
+    from ..cue.schemas import CueConfigUpdate
+
+    cue = session.cue
+    if cue is None:
+        await session.error("cue_unavailable", "대화 단서 엔진이 꺼져 있어요.", fatal=False)
+        return
+    if kind == "cue.config":
+        cue.configure(CueConfigUpdate.model_validate({k: v for k, v in msg.items() if k != "type"}))
+    elif kind == "cue.trigger":
+        cue.request("manual")
+    elif kind == "cue.force":
+        if not cue.timing.allow_force:
+            await session.error("cue_force_disabled", "Force Generate는 개발 모드(TOPICFLOW_DEBUG)에서만 쓸 수 있어요.", fatal=False)
+            return
+        cue.request("force")
+    elif kind == "cue.dismiss":
+        cue.dismiss()
+    elif kind == "cue.reset":
+        cue.reset()
+    else:
+        raise ValueError
+
+
 def add_voice_routes(app: FastAPI, voice: LiveVoiceService, settings: Settings) -> None:
     @app.get("/api/voice/status")
     async def voice_status() -> dict:
@@ -141,6 +166,9 @@ def add_voice_routes(app: FastAPI, voice: LiveVoiceService, settings: Settings) 
                         SessionStop.model_validate_json(text)
                         await session.stop("client_stop")
                         break
+                    if kind is not None and kind.startswith("cue."):
+                        await handle_cue_message(session, kind, json.loads(text))
+                        continue
                     if kind == "session.config":
                         cfg = SessionConfig.model_validate_json(text)
                         applied = session.configure(cfg.language, cfg.vad)
