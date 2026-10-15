@@ -1,0 +1,4 @@
+# CUDA 12 runtime libraries for faster-whisper/CTranslate2 on a GPU server without a system CUDA toolkit/cuDNN.
+# Only needed when STT_DEVICE=cuda. Loaded automatically from the venv (app/voice/stt.py), no LD_LIBRARY_PATH.
+nvidia-cublas-cu12==12.9.2.10
+nvidia-cudnn-cu12==9.27.0.42

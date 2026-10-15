@@ -1,0 +1,10 @@
+# Speaker diarization worker environment (backend/.venv-diar), kept separate from the STT/backend venv so that
+# PyTorch/NeMo never touch the FastAPI process. Install (see README "자동 화자 분리"):
+#   python3 -m venv .venv-diar
+#   .venv-diar/bin/pip install Cython packaging
+#   .venv-diar/bin/pip install -r requirements-diar.txt --extra-index-url https://download.pytorch.org/whl/cu128
+# Exact versions that were tested: requirements-diar.lock
+torch==2.11.0+cu128
+nemo_toolkit[asr]==3.0.0
+fsspec[http]<2026.0  # lightning 2.4 pin
+setuptools>=79,<82   # nv-one-logger / torch pins

@@ -4,7 +4,8 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-ENV_FILE = Path(__file__).resolve().parent.parent / ".env"
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+ENV_FILE = BACKEND_DIR / ".env"
 
 
 def load_env_file(path: Path = ENV_FILE) -> None:
@@ -21,6 +22,19 @@ def load_env_file(path: Path = ENV_FILE) -> None:
 
 def _int(name: str, default: int) -> int:
     return int(os.environ.get(name, default))
+
+
+def _float(name: str, default: float) -> float:
+    return float(os.environ.get(name, default))
+
+
+def _path(name: str, default: Path) -> Path:
+    """Relative paths are resolved against backend/."""
+    value = os.environ.get(name)
+    if not value:
+        return default
+    path = Path(value)
+    return path if path.is_absolute() else (BACKEND_DIR / path).resolve()
 
 
 def _bool(name: str, default: bool) -> bool:
@@ -48,6 +62,42 @@ class Settings:
 
     debug: bool = True
 
+    # Serve the built web app (frontend/dist) from this server, so one SSH tunnel to :8000 is enough
+    frontend_dist: Path = BACKEND_DIR.parent / "frontend" / "dist"
+
+    # ---- Live Voice (browser mic -> WebSocket -> VAD -> local faster-whisper) ----
+    voice_enabled: bool = True
+    stt_model: str = "large-v3-turbo"  # faster-whisper size (small, medium, large-v3, ...) or a local model dir
+    stt_device: str = "cuda"
+    stt_device_index: int = 0
+    stt_compute_type: str = "float16"
+    stt_language: str = "auto"  # default for new sessions: auto | ko | en
+    stt_beam_size: int = 5  # finals; partials always use greedy decoding
+    stt_partial_interval_ms: int = 700
+    stt_warmup: bool = True
+    vad_threshold: float = 0.5
+    vad_min_speech_ms: int = 250
+    vad_min_silence_ms: int = 600
+    vad_speech_pad_ms: int = 300
+    vad_max_utterance_ms: int = 15000
+    voice_max_sessions: int = 4
+    voice_max_session_s: int = 2 * 3600
+    voice_store_transcripts: bool = True  # final transcripts + metrics to SQLite; raw audio is never stored
+    voice_db_path: Path = BACKEND_DIR / "data" / "live_voice.db"
+
+    # ---- Automatic speaker detection (Streaming Sortformer in a separate worker process / venv) ----
+    diar_enabled: bool = True  # default for new sessions (the Live Voice Lab can turn it off per session)
+    diar_python: Path = BACKEND_DIR / ".venv-diar" / "bin" / "python"
+    diar_model: str = "nvidia/diar_streaming_sortformer_4spk-v2.1"
+    diar_device_index: int = 0
+    diar_chunk_frames: int = 6  # x 80 ms; with the right context below = model card "low latency" (1.04 s)
+    diar_right_context_frames: int = 7
+    diar_final_wait_ms: int = 1500  # how long a final waits for the speaker timeline to cover the utterance
+    diar_activity_threshold: float = 0.5
+    diar_register_min_ms: int = 1200  # clean speech before a voice becomes A / B
+    diar_confirm_min_ms: int = 800
+    diar_dominance: float = 0.75
+
     @classmethod
     def from_env(cls) -> "Settings":
         load_env_file()
@@ -73,4 +123,34 @@ class Settings:
             context_window_turns=_int("CONTEXT_WINDOW_TURNS", d.context_window_turns),
             max_request_bytes=_int("MAX_REQUEST_BYTES", d.max_request_bytes),
             debug=_bool("TOPICFLOW_DEBUG", d.debug),
+            frontend_dist=_path("FRONTEND_DIST", d.frontend_dist),
+            voice_enabled=_bool("VOICE_ENABLED", d.voice_enabled),
+            stt_model=os.environ.get("STT_MODEL", d.stt_model),
+            stt_device=os.environ.get("STT_DEVICE", d.stt_device),
+            stt_device_index=_int("STT_DEVICE_INDEX", d.stt_device_index),
+            stt_compute_type=os.environ.get("STT_COMPUTE_TYPE", d.stt_compute_type),
+            stt_language=os.environ.get("STT_LANGUAGE", d.stt_language),
+            stt_beam_size=_int("STT_BEAM_SIZE", d.stt_beam_size),
+            stt_partial_interval_ms=_int("STT_PARTIAL_INTERVAL_MS", d.stt_partial_interval_ms),
+            stt_warmup=_bool("STT_WARMUP", d.stt_warmup),
+            vad_threshold=_float("VAD_THRESHOLD", d.vad_threshold),
+            vad_min_speech_ms=_int("MIN_SPEECH_DURATION_MS", d.vad_min_speech_ms),
+            vad_min_silence_ms=_int("MIN_SILENCE_DURATION_MS", d.vad_min_silence_ms),
+            vad_speech_pad_ms=_int("SPEECH_PADDING_MS", d.vad_speech_pad_ms),
+            vad_max_utterance_ms=_int("MAX_UTTERANCE_DURATION_MS", d.vad_max_utterance_ms),
+            voice_max_sessions=_int("VOICE_MAX_SESSIONS", d.voice_max_sessions),
+            voice_max_session_s=_int("VOICE_MAX_SESSION_S", d.voice_max_session_s),
+            voice_store_transcripts=_bool("VOICE_STORE_TRANSCRIPTS", d.voice_store_transcripts),
+            voice_db_path=_path("VOICE_DB_PATH", d.voice_db_path),
+            diar_enabled=_bool("DIAR_ENABLED", d.diar_enabled),
+            diar_python=_path("DIAR_PYTHON", d.diar_python),
+            diar_model=os.environ.get("DIAR_MODEL", d.diar_model),
+            diar_device_index=_int("DIAR_DEVICE_INDEX", d.diar_device_index),
+            diar_chunk_frames=_int("DIAR_CHUNK_FRAMES", d.diar_chunk_frames),
+            diar_right_context_frames=_int("DIAR_RIGHT_CONTEXT_FRAMES", d.diar_right_context_frames),
+            diar_final_wait_ms=_int("DIAR_FINAL_WAIT_MS", d.diar_final_wait_ms),
+            diar_activity_threshold=_float("DIAR_ACTIVITY_THRESHOLD", d.diar_activity_threshold),
+            diar_register_min_ms=_int("DIAR_REGISTER_MIN_MS", d.diar_register_min_ms),
+            diar_confirm_min_ms=_int("DIAR_CONFIRM_MIN_MS", d.diar_confirm_min_ms),
+            diar_dominance=_float("DIAR_DOMINANCE", d.diar_dominance),
         )

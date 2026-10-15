@@ -10,7 +10,8 @@ from .main import create_app
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
-    logging.getLogger("httpx").setLevel(logging.WARNING)  # keep request URLs out of logs
+    for name in ("httpx", "httpx2"):  # keep request URLs out of logs (httpx2: Hugging Face hub)
+        logging.getLogger(name).setLevel(logging.WARNING)
     settings = Settings.from_env()
     if settings.host not in {"127.0.0.1", "localhost", "::1"}:
         logging.getLogger("topicflow").warning(

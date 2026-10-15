@@ -3,3 +3,6 @@ fastapi==0.143.0
 uvicorn==0.54.0
 httpx==0.28.1
 pydantic==2.14.1
+websockets==15.0.1  # WebSocket support in uvicorn (Live Voice)
+# Live Voice speech recognition (CTranslate2 Whisper + bundled Silero VAD via onnxruntime; brings numpy)
+faster-whisper==1.2.1

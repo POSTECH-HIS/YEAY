@@ -65,6 +65,7 @@ class HealthOut(BaseModel):
     llm: Literal["ok", "unreachable", "model_missing", "not_configured"]
     model: str
     debug: bool
+    voice: bool = False  # Live Voice (local STT) available
     limits: Limits
 
 

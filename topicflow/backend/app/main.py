@@ -1,4 +1,4 @@
-"""FastAPI application: HTTP routes, limits, and error mapping."""
+"""FastAPI application: HTTP routes, limits, error mapping, Live Voice WebSocket and the built web app."""
 
 import logging
 from collections.abc import Awaitable, Callable
@@ -8,6 +8,7 @@ from fastapi import FastAPI, HTTPException, Path, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from .config import Settings
@@ -16,6 +17,8 @@ from .ollama_client import OllamaClient
 from .recommender import TopicRecommendationService
 from .schemas import ErrorOut, HealthOut, Limits, SessionOut, TurnCreate
 from .session_store import Session, SessionLimitReached, SessionNotFound, SessionStore
+from .voice.routes import add_voice_routes
+from .voice.service import LiveVoiceService, build_diarizer, build_engine
 
 logger = logging.getLogger("topicflow")
 
@@ -79,6 +82,7 @@ def create_app(
     settings: Settings | None = None,
     service: ConversationService | None = None,
     llm_health: LlmHealthCheck | None = None,
+    voice: LiveVoiceService | None = None,
 ) -> FastAPI:
     settings = settings or Settings.from_env()
     ollama: OllamaClient | None = None
@@ -94,9 +98,15 @@ def create_app(
         service = ConversationService(store, settings, recommender)
         llm_health = llm_health or ollama.health
 
+    if voice is None:
+        diar, diar_reason = build_diarizer(settings)
+        voice = LiveVoiceService(settings, *build_engine(settings), diar=diar, diar_unavailable_reason=diar_reason)
+
     @asynccontextmanager
     async def lifespan(_: FastAPI):
+        await voice.start()
         yield
+        await voice.stop()
         if ollama is not None:
             await ollama.aclose()
 
@@ -109,6 +119,7 @@ def create_app(
     )
     app.state.settings = settings
     app.state.service = service
+    app.state.voice = voice
 
     app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.max_request_bytes)
     app.add_middleware(
@@ -163,6 +174,7 @@ def create_app(
             llm=llm,
             model=settings.ollama_model,
             debug=settings.debug,
+            voice=voice.available,
             limits=Limits(
                 max_turn_chars=settings.max_turn_chars,
                 max_turns_per_session=settings.max_turns_per_session,
@@ -196,5 +208,12 @@ def create_app(
     async def add_turn(body: TurnCreate, session_id: str = SESSION_ID) -> SessionOut:
         session = await service.add_turn(session_id, body.speaker, body.text, body.source)
         return to_session_out(session, settings.debug)
+
+    add_voice_routes(app, voice, settings)
+
+    # Built web app (npm run build) on the same origin, so a single SSH tunnel to this port is enough.
+    # Mounted last: /api routes always take precedence.
+    if (settings.frontend_dist / "index.html").is_file():
+        app.mount("/", StaticFiles(directory=settings.frontend_dist, html=True), name="web")
 
     return app
