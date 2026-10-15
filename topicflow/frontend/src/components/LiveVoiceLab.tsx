@@ -3,6 +3,7 @@ import type { Speaker } from '../api/client'
 import { CHUNK_MS, useLiveVoice, type CorrectionLabel, type Utterance } from '../hooks/useLiveVoice'
 import { ChatForwarder, type ChatSpeaker, type ForwardRecord } from '../voice/chatForwarder'
 import { CuePanel } from './CuePanel'
+import { LevelMeter } from './LevelMeter'
 import type { Language, VadParams } from '../voice/liveVoiceClient'
 
 function audioTime(ms: number): string {
@@ -142,7 +143,6 @@ export function LiveVoiceLab({ onSendToChat, canSendToChat }: Props) {
   const stt = v.status?.stt
   const ds = v.status?.diarization
   const vad = vadDraft ?? v.vad
-  const levelPct = Math.min(100, Math.round(Math.sqrt(v.level.level) * 140))
   const finals = v.utterances.filter((u) => u.final && u.text).length
   const busy = v.conn === 'connecting' || v.conn === 'stopping' || v.mic === 'starting'
   const connected = v.conn !== 'disconnected'
@@ -360,9 +360,7 @@ export function LiveVoiceLab({ onSendToChat, canSendToChat }: Props) {
           {/* C. Audio status */}
           <section className="lab-panel" aria-label="오디오 상태">
             <h2>C. 오디오 상태</h2>
-            <div className="meter" aria-label={`입력 레벨 ${levelPct}%`}>
-              <div className={`meter__bar ${s.vad_state === 'speech' ? 'is-speech' : ''}`} style={{ width: `${levelPct}%` }} />
-            </div>
+            <LevelMeter store={v.levelStore} speech={s.vad_state === 'speech'} />
             <dl className="lab-metrics">
               <Metric label="음성 활동 (VAD)" value={`${val(s.vad_state)} (p=${val(s.vad_prob)})`} />
               <Metric label="버퍼 길이" value={val(s.buffer_ms, ' ms')} hint="서버 수신 대기열 + 현재 발화 + 32 ms 미만 잔여" />

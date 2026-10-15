@@ -3,6 +3,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import workletUrl from '../audio/pcmCapture.worklet.ts?worker&url'
+import { LevelStore } from '../audio/levelStore'
 import { MicCapture, MicError, browserEnv, listMicrophones, microphonePermission, type CaptureInfo, type PermissionStatus } from '../audio/micCapture'
 import {
   LiveVoiceClient,
@@ -157,7 +158,7 @@ export function useLiveVoice(onFinal?: (u: Utterance) => void, onSpeakerUpdate?:
   const [vad, setVad] = useState<VadParams | null>(null)
   const [sessionId, setSessionId] = useState<string | null>(null)
   const [utterances, setUtterances] = useState<Utterance[]>([])
-  const [level, setLevel] = useState({ level: 0, peak: 0 })
+  const [levelStore] = useState(() => new LevelStore()) // not React state: see audio/levelStore.ts
   const [server, setServer] = useState<Record<string, unknown>>({})
   const [client, setClient] = useState<ClientMetrics>({ inputSampleRate: null, framesSent: 0, framesDropped: 0, sendIntervalMs: null, bufferedBytes: 0, lastPartialClientMs: null, lastPartialServerMs: null, lastFinalClientMs: null })
   const [log, setLog] = useState<LogEntry[]>([])
@@ -363,8 +364,8 @@ export function useLiveVoice(onFinal?: (u: Utterance) => void, onSpeakerUpdate?:
     micRef.current = null
     if (m) await m.stop()
     setMic('off')
-    setLevel({ level: 0, peak: 0 })
-  }, [])
+    levelStore.set(0, 0)
+  }, [levelStore])
 
   const connect = useCallback(async () => {
     if (clientRef.current) return
@@ -409,7 +410,7 @@ export function useLiveVoice(onFinal?: (u: Utterance) => void, onSpeakerUpdate?:
       const info = await capture.start(
         {
           onChunk: (pcm) => clientRef.current?.sendAudio(pcm),
-          onLevel: (lv, peak) => setLevel({ level: lv, peak }),
+          onLevel: (lv, peak) => levelStore.set(lv, peak),
           onEnded: () => {
             micRef.current = null
             setMic('off')
@@ -432,7 +433,7 @@ export function useLiveVoice(onFinal?: (u: Utterance) => void, onSpeakerUpdate?:
       addLog({ type: 'mic.error', sessionId: null, detail: err instanceof MicError ? err.code : 'failed', level: 'error' })
       void refreshDevices()
     }
-  }, [connect, deviceId, refreshDevices, addLog])
+  }, [connect, deviceId, refreshDevices, addLog, levelStore])
 
   /** Stop the microphone and end the session gracefully (server finalizes the utterance in progress). */
   const stopMic = useCallback(async () => {
@@ -533,7 +534,7 @@ export function useLiveVoice(onFinal?: (u: Utterance) => void, onSpeakerUpdate?:
     applyVad,
     sessionId,
     utterances,
-    level,
+    levelStore,
     server,
     client,
     log,
