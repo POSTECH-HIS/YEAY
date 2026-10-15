@@ -112,3 +112,33 @@ and ko_conv_3 (182 s), one run each. Cue: `app.cue.evaluate`, 8 scenarios, one r
 
 Not changed on purpose (measured as negligible): per-message buffer concatenation in the diarization worker
 (0.56 ms CPU per second of audio) and the speaker-timeline append (0.025 ms/s at 30 min).
+
+## 6. Cue Explorer on a scripted first date (2026-10-15)
+
+Fictional 39-turn café first date (git-ignored `backend/data/`), real model (`qwen2.5:7b-instruct`, private GPU 2
+instance) through the API, 7 selected suggestions at turns 2–34 (prompt explore-v3; explore-v4 only changed the
+prompt example, re-probed at turns 16/26/34). All 49 cells were rendered server-side through the real React
+components without unexpected output. Judged by reading — no participants.
+
+**Latency:** suggestions 0.7–2.0 s, representations 2.0–2.6 s (cached repeats ≈ 0).
+
+**Format status (7 sets):** keyword 6 ok / 1 invalid; short text 4 / 3 (complete sentences instead of a
+fragment); full sentence 7 / 0; icons 7 / 0; diagram 5 / 2 (only A and B, no concept node); pictorial 7 / 0.
+The validators flagged every rule violation we found by reading.
+
+| Turn | Suggestion (selected) | What held / what was lost |
+|---|---|---|
+| 16 (B) | ask more about travelling alone | consistent: 「혼자 여행」 in keyword, short text, label, diagram and picture |
+| 22 | continue about pasta | formats coherent, but the candidate asked for a restaurant recommendation right after the partner had forgotten the name (tone-deaf) |
+| 26 | share **my own** way of relieving stress | full sentence turned self-disclosure into a question to the partner (action lost); short text lost the concept; v3 icons showed a pet (example leak, fixed in v4) |
+| 6 | change the topic | short text / full sentence were lines to say to the partner, not guidance (warning raised) |
+| 2, 12 | agree / follow-up | diagram invalid (A–B only) |
+
+**Patterns:**
+- The action type (ask vs. share vs. change topic) survives in full sentences only; keyword and icon formats
+  keep the topic and drop the action (flagged in almost every set).
+- Diagrams are almost always the trivial user–partner–concept triangle; they add little over the keyword.
+- Icons-only cues are ambiguous without the label; pictorial cues carry the actor and bubble type (question vs.
+  statement) but depend on a small icon vocabulary.
+- Candidate quality is the bigger risk: at t36 all candidates were duplicates (none left), at t17 one proposed a
+  trip together (pushy). Earlier prompt versions copied the example (v1) or the format template (v2).

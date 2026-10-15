@@ -13,6 +13,9 @@ Last updated: 2026-10-15. Status labels: **implemented** (code exists), **auto-t
     Conversational Cue Engine (dashboard + Cue Simulator), topic-recommendation injection fix. Auto-tested.
   - **The user reported on 2026-10-15 that the full system was manually verified to work** (browser, microphone,
     cues). No quantitative evaluation with real participants yet.
+  - 2026-10-15 **Social Cue Representation Explorer** (`#explore`): research tool comparing one social suggestion
+    across 7 representation formats. Auto-tested; real model checked through the API on a scripted first date;
+    not yet manually verified in a browser. Committed locally after the push (see below).
   - 2026-10-15 maintenance pass: behaviour-preserving refactoring and measured optimizations (below).
 
 ## Recently Completed
@@ -30,6 +33,7 @@ Last updated: 2026-10-15. Status labels: **implemented** (code exists), **auto-t
 | 2026-10-15 | perf: cue LLM warm-up at startup + configurable residency (`CUE_KEEP_ALIVE`) | `d21044b` |
 | 2026-10-15 | chore: pre-flight checks in `run_cue_llm.sh` | `a307d0b` |
 | 2026-10-15 | refactor: SpeakerPanel and shared lab helpers extracted (markup byte-identical) | `401eec3` |
+| 2026-10-15 | Cue Explorer backend + tests; icon-less prompt example (explore-v4); UI | `a893ee7`, `03ff0a3`, `8b9ffef`, `f134755` |
 | 2026-10-15 | docs: README restructured; `docs/EVALUATION.md`, `docs/LIVE_VOICE.md` | see `git log` |
 
 ## Work in Progress
@@ -55,6 +59,9 @@ Last updated: 2026-10-15. Status labels: **implemented** (code exists), **auto-t
 - Earlier commits contain the SSH host alias of the server in docs (not a credential; history not rewritten).
 - One backend unit-test failure was seen once while the machine was under benchmark load and could not be
   reproduced (6 + 12 clean runs afterwards); watch for further intermittent failures.
+- Cue Explorer: representations are judged only by deterministic heuristics (keyword match), not by people;
+  diagrams are mostly trivial (user, partner, concept); icons rarely convey the action type; some candidates are
+  tone-deaf or pushy (EVALUATION §6). Browser behaviour not yet checked by a person.
 - Lint: one pre-existing `react(set-state-in-effect)` warning in `useLiveVoice.ts` (initial status load).
 - Stray git-ignored leftovers (deletion needs approval): `topicflow/frontend/backend/.venv`, `topicflow/tools/__pycache__`.
 

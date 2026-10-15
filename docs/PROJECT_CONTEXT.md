@@ -111,6 +111,14 @@ Full setup (venvs, CUDA wheels, diarization env, eval data) is in `topicflow/REA
   (`force` = development only), `…/dismiss`, `…/reset`, `GET …/{id}` (snapshot + events), `DELETE`. Voice
   sessions: `session.start.cue` config and WebSocket messages `cue.config|trigger|force|dismiss|reset`; server
   events `cue.context|state|decision|update|suppressed|config|reset`.
+- Cue Explorer (`/api/explore`, research tool, enabled only with the cue LLM): `GET /status`, `GET /scripts`,
+  `GET /scripts/{name}` (`[A-Za-z0-9_.-]+\.txt` inside `EXPLORE_SCRIPT_DIR`, ≤ 64 KB, no traversal or symlink
+  escape), `POST /parse` (`{text, name}` → turns `t1…`, id = content hash), `POST /suggestions`
+  (`{script, turn, assisted_speaker}` → ≤ 3 grounded candidate social actions), `POST /representations`
+  (`+ suggestion` → keyword, short_text, full_sentence, icon_only, icon_label, diagram, pictorial, each with
+  status, complexity, heuristic fidelity flags and the model's stated limitation; 422 if evidence is after
+  `turn`). POSTs require an allowed Origin. Only turns `≤ turn` reach the model. Separate from the Cue Engine
+  (its own client and LRU cache; no effect on cue state or statistics).
 - Downstream (cue engine) interface: `app.state.voice.bus.subscribe(async handler(UtteranceEvent))` and
   `bus.subscribe_revisions(...)`. `UtteranceEvent` = session_id, utterance_id, text, language, source
   (`asr`|`text`), speaker, speaker_status, speaker_confidence, audio_start_ms, audio_end_ms, event_time.
@@ -123,6 +131,8 @@ Full setup (venvs, CUDA wheels, diarization env, eval data) is in `topicflow/REA
 - All inference is local; no audio or transcript leaves the server. Raw audio is never stored. Chat sessions are
   in memory only. Live Voice finals, speaker labels and metrics go to `backend/data/live_voice.db`
   (dir 0700, file 0600). Logs contain codes and numbers, never transcript text.
+- Cue Explorer scripts live in memory (≤ 32); exports are browser downloads only and contain conversation
+  text — keep them out of git.
 - Speaker embeddings exist only inside the diarization worker's memory for one session.
 - Limits: 1 s per frame, 5 s inbound queue, 4 voice sessions, 2 h per session, 8 s diarization backlog;
   chat: 500 chars/turn, 16 KB bodies, 100 sessions.

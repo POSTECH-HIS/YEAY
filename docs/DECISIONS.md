@@ -158,3 +158,19 @@ decision was made; code is the source of truth if this log and the code disagree
   measurements moved from the README to `docs/EVALUATION.md`; design notes to `docs/LIVE_VOICE.md`.
 - **Consequences:** steady-state latency and memory are unchanged (and not claimed to be better); improvements are
   start-up latency, model residency, UI render scope, test reliability and documentation.
+
+### D19 · 2026-10-15 · Cue Explorer: suggestion first, then representations; isolated from the Cue Engine
+- **Decision:** the Social Cue Representation Explorer separates *what* to suggest from *how* to show it. Stage 1
+  asks the local model for ≤ 3 candidate social actions at a turn (no intervention decision); the researcher picks
+  one; stage 2 renders that one action in 7 formats (keyword, short text, full sentence, icons only, icons + short
+  label, diagram, pictorial). Visuals are deterministic SVG from validated structured output and a fixed icon
+  vocabulary (lucide-react 1.48.0, pinned, ISC); a format the model cannot express faithfully is shown as a
+  limitation, never silently replaced. It uses its own Ollama client and cache, so it does not change Cue Engine
+  prompts, state or statistics; Natural Mode feeds the unchanged engine through the simulator API.
+- **Rationale:** comparing formats is only meaningful when every format carries the same suggestion. Candidates
+  are grounded (evidence ids within visible turns, key terms present in the conversation) because the model
+  otherwise invents topics; prompt examples use a concept with no icon (explore-v4) after a dog example leaked a pet
+  icon into unrelated turns.
+- **Consequences:** fidelity flags are keyword heuristics and are labelled as such; there is no automatic scoring
+  or ranking of formats (that needs people). The view is lazy-loaded (separate 43 kB chunk) so the main bundle is
+  unaffected. Exports are local JSON downloads; nothing is persisted on the server.
