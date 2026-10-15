@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { ConversationView } from './components/ConversationView'
 import { DebugPanel } from './components/DebugPanel'
 import { Header } from './components/Header'
@@ -8,11 +8,17 @@ import { TopicPanel } from './components/TopicPanel'
 import { TurnInput } from './components/TurnInput'
 import { useConversation } from './hooks/useConversation'
 
+// Research-only page: loaded on demand so the chat and Live Voice views do not download it (or its icons).
+const ExplorerView = lazy(() => import('./components/explore/ExplorerView').then((m) => ({ default: m.ExplorerView })))
+
 export default function App() {
   const { session, health, pendingTurn, busy, error, submitTurn, canSubmit, startNewSession, dismissError } = useConversation()
   const [debugOpen, setDebugOpen] = useState(false)
-  type View = 'chat' | 'voice' | 'cue'
-  const [view, setView] = useState<View>(() => (window.location.hash === '#voice' ? 'voice' : window.location.hash === '#cue' ? 'cue' : 'chat'))
+  type View = 'chat' | 'voice' | 'cue' | 'explore'
+  const [view, setView] = useState<View>(() => {
+    const h = window.location.hash.slice(1)
+    return h === 'voice' || h === 'cue' || h === 'explore' ? h : 'chat'
+  })
   const changeView = (next: View) => {
     setView(next)
     window.history.replaceState(null, '', next === 'chat' ? '#' : `#${next}`)
@@ -44,7 +50,11 @@ export default function App() {
         </div>
       )}
 
-      {view === 'cue' ? (
+      {view === 'explore' ? (
+        <Suspense fallback={<p className="empty">Cue Explorer 불러오는 중…</p>}>
+          <ExplorerView />
+        </Suspense>
+      ) : view === 'cue' ? (
         <CueSimulator />
       ) : view === 'voice' ? (
         <LiveVoiceLab onSendToChat={session ? (speaker, text) => submitTurn(speaker, text, 'asr') : undefined} canSendToChat={canSubmit} />
