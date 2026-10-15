@@ -103,3 +103,38 @@ decision was made; code is the source of truth if this log and the code disagree
 - **Decision:** `CLAUDE.md` (rules) + `docs/PROJECT_CONTEXT.md`, `docs/PROGRESS.md`, `docs/DECISIONS.md` at the
   git root, updated at the end of each task; code/tests/history override the docs when they disagree.
 - **Rationale:** sessions restart often; the researcher should not have to re-explain goals and decisions.
+
+### D14 · 2026-10-15 · Cue Engine: deterministic gates + two-stage local LLM (when, then what)
+- **Decision:** after each committed utterance, cheap gates first (minimum context, a cue is visible, cooldown,
+  the assisted user just asked a question); then stage 1 (state update + NO_SUPPORT / HOLD / SUPPORT_NOW /
+  SUPPRESS + one-sentence reason); only for SUPPORT_NOW stage 2 (one suggestion: keyword + brief text + source
+  concepts). Strict validation (reject, never truncate; evidence ids must exist), (near-)duplicate suppression,
+  one visible cue, coalesced evaluation per session, context-version staleness, timed lifecycle.
+- **Rationale:** not every turn needs a cue; separating WHEN from WHAT makes decisions observable and avoids
+  generating content that is then thrown away; gates save LLM calls at moments that are clearly wrong.
+- **Alternatives:** one combined call (fewer round trips, but WHEN/WHAT not separable for analysis); a fixed
+  rule like "every 3 turns" (rejected by design); evaluating on partials (too frequent; left as a hook).
+- **Consequences:** ~1.5–2.1 s from a final utterance to a displayed cue; cues are delayed when people speak
+  quickly (stale results are discarded). The visual graph is built deterministically from the same suggestion,
+  so representation comparisons are not confounded.
+- **Revisit:** after real-conversation studies (timing, usefulness), or if a faster/larger model is adopted.
+
+### D15 · 2026-10-15 · Cue LLM on a private Ollama instance on GPU 2
+- **Decision:** `scripts/run_cue_llm.sh` runs a second Ollama (127.0.0.1:11435, `CUDA_VISIBLE_DEVICES=2`, same
+  model files) and the backend points `CUE_OLLAMA_BASE_URL` at it; the system service (GPU 0) is untouched.
+- **Rationale (measured):** the system service runs the model 69% on CPU (~18 tok/s, ~1.8 s warm per cue-style
+  call) because GPU 0 is nearly full; the private instance runs 100% on GPU 2 (~100 tok/s, 0.34 s warm).
+  Diarization on the same GPU was not slowed (37.5 ms/chunk with and without); STT stays alone on GPU 1.
+- **Alternatives:** change the system service's GPU (affects other users/jobs); put the LLM on GPU 1 with STT
+  (more memory, but compute contention with STT); bigger model (not installed, not measured).
+- **Consequences:** one more process to start by hand; GPU 2 headroom ~1.8 GB with both loaded.
+- **Revisit:** if GPU 2 fills up, or when a larger cue model is evaluated.
+
+### D16 · 2026-10-15 · Prompt changes are measured on the curated scenarios
+- **Decision:** prompt/validation changes are compared on `backend/app/cue/scenarios` with `app.cue.evaluate`
+  (real model) before being kept. v1 → v3 changes: compact one-line JSON (output tokens −45%, decision 1.8 → 1.1 s
+  median), category guidance with the research examples, keyword forms per category, explicit user perspective
+  and output language, a ban on generic keywords, rejection of symbol-joined keywords and of "connections" that
+  just repeat one source concept.
+- **Consequences:** better cues on 02/08, faster; still model-limited on analogies and transitions. 8 scenarios
+  are a small, hand-written set: avoid overfitting to them.

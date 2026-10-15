@@ -61,14 +61,17 @@ conversation (Korean first). Code lives in `topicflow/`; this file is at the git
 
 - Backend venv `topicflow/backend/.venv`; diarization worker venv `topicflow/backend/.venv-diar` (NeMo/PyTorch
   must never be installed into `.venv`).
-- GPUs (3 visible): 0 nearly full (other jobs, also Ollama), 1 = STT (`STT_DEVICE_INDEX=1`), 2 = diarization
-  (`DIAR_DEVICE_INDEX=2`). Check `nvidia-smi` before assuming free memory.
+- GPUs (3 visible): 0 nearly full (other jobs, also the system Ollama service — leave it alone), 1 = STT
+  (`STT_DEVICE_INDEX=1`), 2 = diarization (`DIAR_DEVICE_INDEX=2`) + the Cue Engine's private Ollama
+  (`topicflow/scripts/run_cue_llm.sh`, 127.0.0.1:11435, `CUE_OLLAMA_BASE_URL`). Check `nvidia-smi` first.
 - A backend on `:8000` is usually the user's own running instance — do not kill or restart it; run test servers
   on another port (e.g. `TOPICFLOW_PORT=8001`).
 - The shell is zsh: unquoted `$VAR` is not word-split (use `${=VAR}`); avoid `pkill -f` patterns that match the
-  running command itself.
+  running command itself. `grep` is aliased to ugrep, which rejects some complex regexes (and `|| echo ok` then
+  hides the failure): use `command grep` or Python for secret scans.
 - Tests: `cd topicflow/backend && .venv/bin/python -m pytest` (unit), `-m integration` (Ollama / GPU STT / GPU
-  diarization), `cd topicflow/frontend && npm test && npx tsc -b && npm run lint && npm run build`.
+  diarization / cue LLM), `python -m app.cue.evaluate` (real-model cue scenarios: read the cues, valid JSON is not
+  enough), `cd topicflow/frontend && npm test && npx tsc -b && npm run lint && npm run build`.
 
 ## End of every task
 

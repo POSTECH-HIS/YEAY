@@ -26,9 +26,11 @@ MacBook Chrome ──SSH -L 8000:127.0.0.1:8000──▶ GPU server, FastAPI on 
                                                 │       ├─▶ SttScheduler ─▶ faster-whisper large-v3-turbo (GPU 1)
                                                 │       └─▶ SessionDiarizer ─▶ diarization worker process (GPU 2, own venv)
                                                 │              Streaming Sortformer v2.1 + TitaNet voice similarity
-                                                ├─▶ events back to the browser (partial / final / speaker.*)
+                                                ├─▶ events back to the browser (partial / final / speaker.* / cue.*)
                                                 ├─▶ SQLite backend/data/live_voice.db (finals, speakers, metrics; no audio)
-                                                └─▶ UtteranceBus ─▶ (future cue engine); optional forwarding to the chat tab
+                                                └─▶ UtteranceBus ─▶ Cue Engine (per session) ─▶ cue.* events on the same socket
+  Cue Simulator: typed A/B turns ──HTTP /api/cue/sessions──▶ same Cue Engine (CueEngine.ingest, same UtteranceEvent)
+  Cue Engine LLM: private Ollama 127.0.0.1:11435 on GPU 2 (scripts/run_cue_llm.sh), qwen2.5:7b-instruct
 ```
 
 ### Main components (`topicflow/`)
@@ -39,7 +41,8 @@ MacBook Chrome ──SSH -L 8000:127.0.0.1:8000──▶ GPU server, FastAPI on 
 | Chat + topics | `conversation_service.py`, `session_store.py`, `recommender.py`, `ollama_client.py` | Text turns, in-memory sessions (TTL), LLM topic recommendations |
 | Live Voice | `backend/app/voice/` | `protocol.py` (WS protocol v1, `UtteranceEvent`), `routes.py`, `session.py`, `vad.py`, `stt.py`, `scheduler.py`, `store.py`, `bus.py`, `service.py`, `diagnose.py` |
 | Diarization | `backend/app/voice/diarization.py`, `backend/diar/sortformer_worker.py`, `app/voice/diar_eval.py` | Worker process manager, speaker timeline, A/B identity manager, evaluation tool |
-| Frontend | `frontend/src/` | `hooks/useConversation.ts`, `hooks/useLiveVoice.ts`, `audio/` (resampler, worklet, mic), `voice/liveVoiceClient.ts`, `voice/chatForwarder.ts`, `components/LiveVoiceLab.tsx` |
+| Cue Engine | `backend/app/cue/` | `state.py` (conversation state + evidence), `llm.py` (prompts, validation, visual graph), `engine.py` (gates, two-stage decision, lifecycle, staleness), `routes.py` (status, simulator, controls), `evaluate.py` (real-model scenario replay), `scenarios/` |
+| Frontend | `frontend/src/` | `hooks/useConversation.ts`, `hooks/useLiveVoice.ts`, `audio/` (resampler, worklet, mic), `voice/liveVoiceClient.ts`, `voice/chatForwarder.ts`, `voice/cueModel.ts`, `voice/cueLayout.ts`, `components/LiveVoiceLab.tsx`, `components/CuePanel.tsx`, `components/CueView.tsx`, `components/CueSimulator.tsx`, `hooks/useCueSimulator.ts` |
 | Scripts | `scripts/` | `fetch_voice_fixtures.py` (STT test audio), `fetch_diar_eval.py` (diarization eval set), `ui_smoke.py` |
 
 ### Data flow and time bases (Live Voice)
@@ -61,6 +64,7 @@ MacBook Chrome ──SSH -L 8000:127.0.0.1:8000──▶ GPU server, FastAPI on 
 | VAD | Silero VAD v6 (ONNX, bundled with faster-whisper) | CPU | 32 ms windows, streaming state per session |
 | Diarization | `nvidia/diar_streaming_sortformer_4spk-v2.1` (NeMo 3.0.0) | GPU 2, worker venv | chunk 6 + right context 7 frames (1.04 s input latency) |
 | Voice similarity | `nvidia/speakerverification_en_titanet_large` | same worker | centroids per model speaker; only similarities leave the worker |
+| Conversational cues | `qwen2.5:7b-instruct` (same model files) | private Ollama on GPU 2 (:11435) | two calls per cue (decision ~0.6–1.2 s, content ~0.7–1.1 s); falls back to the system service if `CUE_OLLAMA_BASE_URL` is unset |
 
 ## Development environment
 
@@ -92,6 +96,11 @@ Full setup (venvs, CUDA wheels, diarization env, eval data) is in `topicflow/REA
   `diarization.status`, `session.error`, `session.stopped`. Changes must be additive (backward compatible).
 - Research data: `GET /api/voice/sessions/{sid}/utterances` (predicted / revised / corrected speakers + history),
   `POST /api/voice/sessions/{sid}/utterances/{uid}/speaker` (manual correction, same Origin only).
+- Cue Engine: `GET /api/cue/status`, `GET /api/cue/scenarios`; simulator sessions `POST /api/cue/sessions`,
+  `POST /api/cue/sessions/{id}/utterances` (`{speaker, text, wait}` → decision), `…/config`, `…/trigger`
+  (`force` = development only), `…/dismiss`, `…/reset`, `GET …/{id}` (snapshot + events), `DELETE`. Voice
+  sessions: `session.start.cue` config and WebSocket messages `cue.config|trigger|force|dismiss|reset`; server
+  events `cue.context|state|decision|update|suppressed|config|reset`.
 - Downstream (cue engine) interface: `app.state.voice.bus.subscribe(async handler(UtteranceEvent))` and
   `bus.subscribe_revisions(...)`. `UtteranceEvent` = session_id, utterance_id, text, language, source
   (`asr`|`text`), speaker, speaker_status, speaker_confidence, audio_start_ms, audio_end_ms, event_time.
@@ -114,6 +123,8 @@ Full setup (venvs, CUDA wheels, diarization env, eval data) is in `topicflow/REA
 - One diarization worker process serves all sessions sequentially; its environment is isolated from the backend.
 - faster-whisper has no native streaming decoder: "live" text is re-transcription of the growing utterance.
 - Diarization adds ~0.15–0.5 s to final emission (finals wait up to `DIAR_FINAL_WAIT_MS` for speaker coverage).
+- Cue Engine: one evaluation per session at a time, one LLM request at a time (bounded wait, no queue); cue
+  state is in memory per session; utterance → displayed cue ≈ 1.5–2.1 s on GPU 2.
 - Other branch: `feat/youtube-personalization` adds YouTube-Takeout-based personalization and an access token
   (`TOPICFLOW_ACCESS_TOKEN`); when merging with Live Voice, the WebSocket must check the token inside
   `session.start`, never in the URL.
