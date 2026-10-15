@@ -24,10 +24,16 @@ pytestmark = pytest.mark.integration
 SETTINGS = Settings.from_env()
 ENDPOINT = SETTINGS.cue_ollama_base_url or SETTINGS.ollama_base_url
 MODEL = SETTINGS.cue_model or SETTINGS.ollama_model
-try:
-    httpx.get(f"{ENDPOINT}/api/tags", timeout=2).raise_for_status()
-except httpx.HTTPError:
-    pytest.skip(f"no Ollama at {ENDPOINT}", allow_module_level=True)
+
+
+@pytest.fixture(autouse=True)
+def _llm_reachable():
+    """Probe only when these tests actually run (not during collection of the unit suite)."""
+    try:
+        httpx.get(f"{ENDPOINT}/api/tags", timeout=2).raise_for_status()
+    except httpx.HTTPError:
+        pytest.skip(f"no Ollama at {ENDPOINT}")
+
 
 SCENARIOS = {s["id"]: s for s in load_scenarios()}
 
