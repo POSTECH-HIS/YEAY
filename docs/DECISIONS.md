@@ -138,3 +138,23 @@ decision was made; code is the source of truth if this log and the code disagree
   just repeat one source concept.
 - **Consequences:** better cues on 02/08, faster; still model-limited on analogies and transitions. 8 scenarios
   are a small, hand-written set: avoid overfitting to them.
+
+### D17 · 2026-10-15 · Cue model residency and warm-up; recommender stays on the system service
+- **Decision:** the backend warms the cue model at startup when a dedicated `CUE_OLLAMA_BASE_URL` is set (same
+  `num_ctx` as cue requests), and `CUE_KEEP_ALIVE` (default `15m`, unchanged) is sent with cue requests; the
+  local deployment uses `-1` on the private instance. The topic recommender keeps using the system service.
+- **Rationale (measured):** after an unload a decision costs 3.8–5.2 s instead of ~0.4 s; first decision after a
+  backend start went 4.5 → 1.2 s. Warming with a different `num_ctx` was useless (Ollama reloads), and the string
+  `"-1"` is rejected by Ollama (sent as a number). Moving the recommender to the private instance would cut its
+  latency 6.9 → 0.95 s, but its `num_ctx` 8192 vs cue 4096 would make one single-slot instance reload between
+  the two; aligning them changes a model parameter of the recommender (out of scope for maintenance).
+- **Revisit:** if the recommender is used live together with cues (consider a second dedicated instance or an
+  evaluated `num_ctx` change).
+
+### D18 · 2026-10-15 · Maintenance pass: change only what is measured or clearly safer
+- **Decision:** refactoring kept prompts, model options, thresholds and policies; optimizations were applied only
+  with a measurement or a verifiable equivalence (event counts, SSR markup, CSS hash). Rejected after measuring:
+  ring buffers in the diarization worker (0.56 ms CPU per second of audio) and the speaker timeline. Detailed
+  measurements moved from the README to `docs/EVALUATION.md`; design notes to `docs/LIVE_VOICE.md`.
+- **Consequences:** steady-state latency and memory are unchanged (and not claimed to be better); improvements are
+  start-up latency, model residency, UI render scope, test reliability and documentation.

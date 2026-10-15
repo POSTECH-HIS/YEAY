@@ -1,6 +1,7 @@
 # TopicFlow — project context
 
-Last reviewed: 2026-10-15 (against the working tree of `feat/live-voice`). Code is the source of truth.
+Last reviewed: 2026-10-15 (maintenance pass, `feat/live-voice`). Code is the source of truth. Design details:
+`docs/LIVE_VOICE.md`; measurements: `docs/EVALUATION.md`.
 
 ## Research goals
 
@@ -59,18 +60,18 @@ MacBook Chrome ──SSH -L 8000:127.0.0.1:8000──▶ GPU server, FastAPI on 
 
 | Purpose | Model | Where | Notes |
 |---|---|---|---|
-| Topic recommendation | `qwen2.5:7b-instruct` (Ollama, Q4_K_M) | system Ollama, GPU 0 (mostly CPU offload) | ~6–9 s per recommendation on this server |
+| Topic recommendation | `qwen2.5:7b-instruct` (Ollama, Q4_K_M) | system Ollama, GPU 0 (mostly CPU offload) | median 6.9 s (3.5–11.6 s, 14 calls, 2026-10-15) per recommendation on this server |
 | STT | faster-whisper `large-v3-turbo`, float16, CTranslate2 | GPU 1 | finals beam 5, partials greedy; whisper `vad_filter` off |
 | VAD | Silero VAD v6 (ONNX, bundled with faster-whisper) | CPU | 32 ms windows, streaming state per session |
 | Diarization | `nvidia/diar_streaming_sortformer_4spk-v2.1` (NeMo 3.0.0) | GPU 2, worker venv | chunk 6 + right context 7 frames (1.04 s input latency) |
 | Voice similarity | `nvidia/speakerverification_en_titanet_large` | same worker | centroids per model speaker; only similarities leave the worker |
-| Conversational cues | `qwen2.5:7b-instruct` (same model files) | private Ollama on GPU 2 (:11435) | two calls per cue (decision ~0.6–1.2 s, content ~0.7–1.1 s); falls back to the system service if `CUE_OLLAMA_BASE_URL` is unset |
+| Conversational cues | `qwen2.5:7b-instruct` (same model files) | private Ollama on GPU 2 (:11435) | two calls per cue (decision ~0.6–1.2 s, content ~0.6–1.1 s); warmed at backend start, kept resident with `CUE_KEEP_ALIVE=-1`; falls back to the system service if `CUE_OLLAMA_BASE_URL` is unset |
 
 ## Development environment
 
 - Remote Debian GPU server, 3× RTX 3090 visible (GPU 0 mostly used by other jobs), NVIDIA driver supports CUDA
   13.4; no system CUDA toolkit (CUDA libs come from pip wheels). Python 3.11, Node 20+.
-- Local MacBook + Chrome via SSH local port forwarding (`ssh -N -L 8000:127.0.0.1:8000 ayoung-gpu`).
+- Local MacBook + Chrome via SSH local port forwarding (`ssh -N -L 8000:127.0.0.1:8000 <user>@<gpu-server>`).
 - Venvs: `topicflow/backend/.venv` (FastAPI, faster-whisper, onnxruntime), `topicflow/backend/.venv-diar`
   (torch 2.11.0+cu128, nemo_toolkit[asr] 3.0.0). Local config: `topicflow/backend/.env` (git-ignored).
 
@@ -80,7 +81,7 @@ MacBook Chrome ──SSH -L 8000:127.0.0.1:8000──▶ GPU server, FastAPI on 
 cd ~/projects/termproj/topicflow
 (cd frontend && npm run build)            # dashboard served by the backend at :8000
 cd backend && .venv/bin/python -m app     # logs "stt ready" and "diarization ready ... cuda:2"
-# laptop: ssh -N -L 8000:127.0.0.1:8000 ayoung-gpu  →  http://localhost:8000  (Live Voice Lab: #voice)
+# laptop: ssh -N -L 8000:127.0.0.1:8000 <user>@<gpu-server>  →  http://localhost:8000  (Live Voice Lab: #voice)
 ```
 
 Full setup (venvs, CUDA wheels, diarization env, eval data) is in `topicflow/README.md` (Korean).
@@ -89,6 +90,15 @@ Full setup (venvs, CUDA wheels, diarization env, eval data) is in `topicflow/REA
 
 - HTTP chat: `GET /api/health`; `POST /api/sessions`; `GET|DELETE /api/sessions/{id}`;
   `POST /api/sessions/{id}/reset`; `POST /api/sessions/{id}/turns` with `{speaker: "A"|"B", text, source: "text"|"asr"}`.
+- Chat API details: LLM failures (unreachable, timeout, invalid output) still return `200` for a turn (the turn is
+  stored) with `recommendation.status="error"`, `error_type` and a user message; the previous suggestions stay.
+  With `TOPICFLOW_DEBUG=true` OpenAPI docs are at `/api/docs`.
+- Topic recommender (`recommender.py`): last 12 turns within a 4,000-character budget plus remembered interests
+  (≤ 12) and already-suggested topics (last 15); instructions only in the system message; turns as JSON inside
+  `<conversation_data>` with `<`/`>` replaced, plus a do-not-follow reminder after the data; structured output
+  (`interests → current_topic → should_suggest → suggestions[≤3]`) validated with Pydantic, one retry; filters:
+  ≤ 4 words / 20 chars, Hangul required, no CJK leakage, no reordered duplicates, not the current topic, a topic
+  at most 3 times per session; no LLM call for a single turn.
 - Voice: `GET /api/voice/status`; WebSocket `/api/voice/ws` (protocol v1, documented in
   `backend/app/voice/protocol.py`): first message `session.start` (language, VAD overrides, `diarization`),
   then binary frames, `session.config`, `session.stop`. Server events: `session.ready`, `audio.status`,

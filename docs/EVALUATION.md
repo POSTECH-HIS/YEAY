@@ -1,0 +1,114 @@
+# TopicFlow — measurements and evaluation
+
+Every number here was measured on the lab server; conditions and sample sizes are stated. Small samples:
+treat differences of a few percent (or ±100–200 ms for LLM calls) as noise unless stated otherwise.
+
+**Hardware / software:** Debian GPU server, 3× RTX 3090 visible (GPU 0 mostly used by other jobs), NVIDIA driver
+with CUDA 13.4. STT: faster-whisper `large-v3-turbo` float16 on GPU 1. Diarization: Streaming Sortformer v2.1 +
+TitaNet-large on GPU 2 (worker venv: torch 2.11.0+cu128, nemo_toolkit 3.0.0). LLM: `qwen2.5:7b-instruct`
+(Ollama 0.34.2, Q4_K_M) — system service on GPU 0 (mostly CPU offload) and a private instance on GPU 2.
+
+**Reproduce:**
+
+| What | Command (from `topicflow/backend`) |
+|---|---|
+| STT speed/accuracy per model | `.venv/bin/python -m app.voice.diagnose` |
+| Diarization (model level / running server) | `.venv/bin/python -m app.voice.diar_eval [--e2e ws://…]` |
+| Cue scenarios with the real model | `.venv/bin/python -m app.cue.evaluate --gap 3 --display 6 --cooldown 6` |
+| Whole live pipeline at real time | `.venv/bin/python ../scripts/bench_live.py --url ws://localhost:8001/api/voice/ws --force-cue <wav>` |
+
+Evaluation audio is fetched by `scripts/fetch_voice_fixtures.py` / `scripts/fetch_diar_eval.py` into git-ignored
+folders (public CC BY 4.0 data; nothing recorded from people in this project).
+
+## 1. Speech recognition (2026-10-14)
+
+6 public clips (Korean FLEURS ×3, English LibriSpeech ×3, 5–12 s), GPU 1:
+
+| Model | final avg | partial (greedy) avg | CER ko / en | language detection | VRAM |
+|---|---|---|---|---|---|
+| small | 176 ms | 144 ms | 3.7% / 5.3% | 6/6 | ~0.9 GB |
+| medium | 324 ms | 275 ms | 2.9% / 4.3% | 6/6 | ~2.2 GB |
+| **large-v3-turbo (default)** | **238 ms** | 225 ms | **2.9% / 4.3%** | 6/6 | ~2.4 GB |
+
+Clean read speech; error rates on real conversation (noise, overlap) will be higher. Live: VAD 0.2–0.5 ms per
+32 ms window (CPU); partials every ~0.7 s; "stopped speaking → final" ≈ 0.6 s silence decision + 0.3–0.9 s.
+
+## 2. Speaker diarization (2026-10-15)
+
+Material: `ko_conv_1..4` — two different real speakers per file from Zeroth-Korean, read sentences arranged as
+3-minute conversations (alternation, consecutive turns, 0.4–0.8 s fragments, fast transitions, overlap, a 10 s
+silence; **not natural conversation, different microphones**). `vox_1..3` — first 5 minutes of real
+two-speaker VoxConverse test recordings (mostly English; VoxConverse is listed in the model's training data).
+
+Model level (40 ms streaming, collar 0.25 s, overlap scored):
+
+| File | DER | Full turns correct | Overlap turns | Short fragments |
+|---|---|---|---|---|
+| ko_conv_1 | 9.5% | 19/19 | 1/1 | 0/7 attributed (unknown) |
+| ko_conv_2 | 4.8% | 18/18 | 1/1 | 3 right, 1 wrong (provisional) |
+| ko_conv_3 | 7.2% | 17/17 | 2/2 | 2 right, 2 unknown |
+| ko_conv_4 | 7.7% | 24/24 | 2/2 | 1 right, 2 unknown |
+| vox_1 | 1.7% | 44/52 (35/39 confirmed), 14 `multiple_speakers` | — | — |
+| vox_2 | 5.8% | 49/49 | — | — |
+| vox_3 | 2.3% | 37/40 (35/36 confirmed) | — | — |
+
+Running server, real time (single-speaker finals): ko_conv_1 19/19, ko_conv_2 16/16, ko_conv_3 19/19, vox_1 14/14;
+mixed-speaker finals marked unknown (vox_1: 12 of 26 finals contained both speakers). Sortformer 34–43 ms per
+0.48 s chunk; ~1.3 GB on GPU 2. TitaNet similarity: same voice 0.88–0.92, different voices −0.01–0.42.
+
+## 3. Cue Engine (2026-10-15)
+
+8 hand-written scenarios (`backend/app/cue/scenarios`, 7 Korean + 1 English), real model on the private GPU 2
+instance, turn gap 3 s, display/cooldown shortened to 6 s. Prompt revisions (D16):
+
+| Scenario | prompt v1 | v3 (current) |
+|---|---|---|
+| 01 small talk | no cue | no cue |
+| 02 HCI × NLP | "대화 모델 관련 연구" (generic) | **"Human-AI Interaction"** |
+| 03 recruitment | "참가자 모집 경험" | "참가자 모집 경험", after the partner's answer |
+| 07 repetition | "캠핑 요리" | "캠핑 요리", later duplicates suppressed |
+| 08 English | brief text in Korean → rejected | English cue ("indoor navigation challenges") |
+| 04 / 05 / 06 | weak or none | vary between runs ("운동 계획", "AI 피드백 시스템", "대조 학습처럼"…) |
+
+Latency (v3): decision 0.6–1.25 s median per scenario, generation 0.55–1.1 s, final utterance → displayed cue
+1.45–2.2 s. Judged by reading 8 scenarios — valid JSON is not usefulness; real-conversation usefulness and timing
+are not evaluated.
+
+## 4. LLM serving (2026-10-15)
+
+| Measurement | Result |
+|---|---|
+| Cue-style request (~400 prompt tokens), system service :11434 | 69% CPU / 31% GPU 0, ~18 tok/s, ~1.8 s warm |
+| Same on the private instance :11435 (GPU 2) | 100% GPU, ~100 tok/s, 0.34–0.42 s warm |
+| Request after the model was unloaded (private) | 3.8–5.2 s (load 3.3–4.7 s); first load after an Ollama start ~67 s |
+| Topic recommender, system vs private (14 calls each) | median 6.9 s vs 0.95 s — not switched: its `num_ctx` 8192 ≠ cue 4096 makes one shared instance reload (see D17) |
+
+## 5. Refactoring before / after (2026-10-15)
+
+Same server, models, configuration and data. "Before" = `c1f7250` (after the baseline fixes, before
+refactoring); "after" = `401eec3` + warm-up/residency (`d21044b`). Live: `bench_live.py` on ko_conv_2 (193 s)
+and ko_conv_3 (182 s), one run each. Cue: `app.cue.evaluate`, 8 scenarios, one run each.
+
+| Metric | Before | After | Change |
+|---|---|---|---|
+| Finals / speaker labels (A/B/unknown) | 19: 10/6/3 · 20: 9/10/1 | identical | none |
+| Event counts per event type (both runs) | — | identical | none (sequencing preserved) |
+| STT final median (ms) | 257 · 248 | 253 · 247 | noise |
+| Final transcript latency median / p95 (ms) | 597/1811 · 516/1734 | 598/1813 · 517/1735 | none |
+| Diarization compute per chunk (ms) | 37.9 · 43.2 | 37.0 · 41.7 | noise |
+| Cue LLM decision median, live (ms) | 822 · 816 | 1002 · 745 | noise (±) |
+| Cue final → display, scenarios (ms) | 1492–2110 | 1637–2197 | within run-to-run spread |
+| Same cue in scenario replay | — | 5/8 identical; 3 vary (also varied between earlier runs) | stochastic |
+| **First cue decision after backend start** (scenario 03, 2–3 trials) | **4533–4661** | **1179–1319** | **−3.3 s (warm-up)** |
+| Cue model after 15 min idle | unloaded (next decision +3.3–4.7 s) | resident (`CUE_KEEP_ALIVE=-1`) | reload avoided |
+| GPU memory GPU0/1/2 (MiB, peak) | 23159/9548/22742 | 23179/9548/22742 | none (GPU 0: other users' load) |
+| Backend RSS peak (MB) | 853 · 860 | 853 · 865 | noise |
+| Diarization worker RSS peak (MB) | 1905 · 1906 | 1918 · 1919 | noise |
+| Frontend JS bundle (kB, gzip) | 290.76 (91.22) | 291.20 (91.51) | +0.44 kB |
+| Frontend CSS bundle | 16.13 kB | 16.13 kB, same hash | none |
+| Server-rendered markup (Live Voice Lab + Cue Simulator, initial state) | 11,977 bytes | byte-identical | none |
+| Full-lab React re-renders while recording | ~29/s | ~4/s | by construction (code analysis; not profiled in a browser) |
+| Backend unit suite flakiness (long-session test) | ~1 failure in 6 runs | 12/12 | fixed |
+
+Not changed on purpose (measured as negligible): per-message buffer concatenation in the diarization worker
+(0.56 ms CPU per second of audio) and the speaker-timeline append (0.025 ms/s at 30 min).

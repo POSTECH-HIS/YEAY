@@ -5,7 +5,8 @@ conversation (Korean first). Code lives in `topicflow/`; this file is at the git
 
 ## Start of every session
 
-1. Read `docs/PROJECT_CONTEXT.md`, `docs/PROGRESS.md`, `docs/DECISIONS.md` (this file is already loaded).
+1. Read `docs/PROJECT_CONTEXT.md`, `docs/PROGRESS.md`, `docs/DECISIONS.md` (this file is already loaded);
+   `docs/LIVE_VOICE.md` (design) and `docs/EVALUATION.md` (measurements) when the task touches them.
 2. Run `git status`, `git branch -vv`, `git log --oneline -10`; note uncommitted work and which branch you are on.
 3. Work out the current implementation state and known issues **from code, tests and git history**. The docs can
    be stale: if they disagree with the code, the code wins — then fix the docs.
@@ -20,6 +21,9 @@ conversation (Korean first). Code lives in `topicflow/`; this file is at the git
 - Inspect before modifying; reuse existing modules; minimal, backward-compatible changes; no unrelated refactors.
 - Keep audio, STT, diarization and cue generation as separate modules (see `topicflow/backend/app/voice/`).
 - Keep research metrics, debug views and GPU usage observable; never drop instrumentation to simplify code.
+- Changes to model serving, audio or event handling must be checked on the real stack (test server on another
+  port, `scripts/bench_live.py`, `app.cue.evaluate`), not only with mocks: mocks have missed real failures.
+  Compare before/after with the same data; call differences within run-to-run spread "noise".
 - New features get tests. Never fabricate measurements: report only what was run, and label results as
   *implemented / automatically tested / manually verified / not yet verified*.
 - Preserve reproducibility: model names + versions, config values, datasets/fixtures, latency numbers go into
@@ -31,8 +35,8 @@ conversation (Korean first). Code lives in `topicflow/`; this file is at the git
 - One branch per feature off `main` (`feat/<name>`); `main` changes only through pull requests.
 - Commit after each coherent, tested milestone; small, separated commits with prefixes
   `feat|fix|refactor|test|docs|perf|security|chore` (optional scope: `feat(voice): ...`).
-- Before every commit: `git status`, stage explicit paths only, review `git diff --cached`, run relevant tests,
-  scan the staged diff for secrets/personal data. Never commit broken code without documenting it.
+- Before every commit: `git status`, stage explicit paths only, review `git diff --cached`, run relevant tests and
+  **gate the commit on their result** (do not chain `pytest; git commit`), scan the staged diff for secrets. Never commit broken code without documenting it.
 - Never: force-push, rewrite pushed history, `git reset --hard`, `git clean -fd`, discard others' changes,
   change remote/repo settings, or create a public repository — unless the user explicitly approves.
 - Push tested milestones to the feature branch when the remote is reachable and the diff is clean. If a push
