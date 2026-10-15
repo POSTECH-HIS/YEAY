@@ -402,6 +402,10 @@ def test_long_session_keeps_buffers_bounded(tmp_path):
         peak = 0
         for i, f in enumerate(frames(tone(120_000), chunk_ms=100)):
             ws.send_bytes(f)
+            # ~25x real time. Unpaced, a momentarily slow processor overflows the bounded 5 s inbound queue and
+            # frames are (correctly) dropped as overruns, which made this test flaky; overload is covered by
+            # test_frame_validation_gaps_and_bounded_queue.
+            time.sleep(0.004)
             if i % 50 == 0:
                 peak = max(peak, session.metrics()["utterance_ms"])
         ws.send_text(json.dumps({"type": "session.stop"}))
