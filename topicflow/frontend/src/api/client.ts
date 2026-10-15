@@ -43,6 +43,7 @@ export interface Health {
   llm: 'ok' | 'unreachable' | 'model_missing' | 'not_configured'
   model: string
   debug: boolean
+  voice: boolean // Live Voice (local STT) available
   limits: { max_turn_chars: number; max_turns_per_session: number }
 }
 

@@ -108,6 +108,9 @@ export function useConversation() {
     [session, refreshHealth],
   )
 
+  /** True when submitTurn would accept a turn right now (a session exists and no turn is in flight). */
+  const canSubmit = useCallback(() => session !== null && !inFlight.current, [session])
+
   return {
     session,
     health,
@@ -115,6 +118,7 @@ export function useConversation() {
     busy,
     error,
     submitTurn,
+    canSubmit,
     startNewSession,
     dismissError: () => setError(null),
   }

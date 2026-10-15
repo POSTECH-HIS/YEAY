@@ -8,6 +8,9 @@ interface Props {
   debugOpen: boolean
   onToggleDebug: () => void
   onNewSession: () => void
+  view: 'chat' | 'voice'
+  onViewChange: (view: 'chat' | 'voice') => void
+  voiceAvailable: boolean
 }
 
 function statusOf(session: Session | null, health: Health | null): { label: string; tone: 'ok' | 'warn' | 'off' } {
@@ -17,7 +20,7 @@ function statusOf(session: Session | null, health: Health | null): { label: stri
   return { label: `대화 ${session.turns.length} · 추천 준비됨`, tone: 'ok' }
 }
 
-export function Header({ session, health, busy, debugAvailable, debugOpen, onToggleDebug, onNewSession }: Props) {
+export function Header({ session, health, busy, debugAvailable, debugOpen, onToggleDebug, onNewSession, view, onViewChange, voiceAvailable }: Props) {
   const status = statusOf(session, health)
   const handleNew = () => {
     if (session && session.turns.length > 0 && !window.confirm('현재 대화를 삭제하고 새 대화를 시작할까요?')) return
@@ -33,6 +36,16 @@ export function Header({ session, health, busy, debugAvailable, debugOpen, onTog
         </span>
       </div>
       <div className="header__actions">
+        {(voiceAvailable || view === 'voice') && (
+          <button
+            type="button"
+            className={`btn btn--ghost ${view === 'voice' ? 'is-active' : ''}`}
+            onClick={() => onViewChange(view === 'voice' ? 'chat' : 'voice')}
+            aria-pressed={view === 'voice'}
+          >
+            {view === 'voice' ? '대화' : 'Live Voice Lab'}
+          </button>
+        )}
         {debugAvailable && (
           <button type="button" className={`btn btn--ghost ${debugOpen ? 'is-active' : ''}`} onClick={onToggleDebug} aria-pressed={debugOpen}>
             디버그
