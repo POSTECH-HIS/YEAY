@@ -8,7 +8,9 @@ from app.session_store import SessionStore
 
 
 def make_settings(**overrides) -> Settings:
-    return Settings(**{"max_sessions": 5, "max_turns_per_session": 10, "max_turn_chars": 50, **overrides})
+    # Live Voice off by default in tests: never load a real model or touch backend/data
+    defaults = {"max_sessions": 5, "max_turns_per_session": 10, "max_turn_chars": 50, "voice_enabled": False, "diar_enabled": False}
+    return Settings(**{**defaults, **overrides})
 
 
 def make_client(settings: Settings | None = None, recommender=None, llm_health=None) -> TestClient:
