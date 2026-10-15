@@ -8,7 +8,7 @@ Last updated: 2026-10-15. Status labels: **implemented** (code exists), **auto-t
 - `main` (pushed): text chat for two speakers, in-memory sessions, local Ollama topic recommendations, mobile UI.
 - `feat/youtube-personalization` (pushed, 12 commits ahead of `main`, no PR yet): Takeout extractor, interest
   profiles, personalized mode, optional YouTube search, access token. Not reviewed recently.
-- `feat/live-voice` (current branch, **local commits not pushed** — HTTPS auth needs the VS Code session):
+- `feat/live-voice` (current branch, **pushed 2026-10-15**, `1587785` and later; no PR yet):
   - Live Voice Lab (mic → WebSocket → VAD → faster-whisper, partial/final), two-speaker diarization,
     Conversational Cue Engine (dashboard + Cue Simulator), topic-recommendation injection fix. Auto-tested.
   - **The user reported on 2026-10-15 that the full system was manually verified to work** (browser, microphone,
@@ -34,8 +34,8 @@ Last updated: 2026-10-15. Status labels: **implemented** (code exists), **auto-t
 
 ## Work in Progress
 
-1. **Push** `feat/live-voice` (all local commits since `e1ade6b`): blocked only by HTTPS credentials (VS Code
-   askpass socket down). Then a PR to `main` when the user wants.
+1. Nothing in progress. `feat/live-voice` is pushed; a PR to `main` is waiting for the user's go-ahead. (Pushing
+   needs a connected VS Code session: HTTPS credentials come from its askpass helper.)
 
 ## Known Issues
 
@@ -60,7 +60,7 @@ Last updated: 2026-10-15. Status labels: **implemented** (code exists), **auto-t
 
 ## Next Steps
 
-1. Push and open a PR (`feat/live-voice` → `main`); plan the merge with `feat/youtube-personalization`
+1. Open a PR (`feat/live-voice` → `main`) when the user wants; plan the merge with `feat/youtube-personalization`
    (access token checked in `session.start`, recommender files touched on both branches).
 2. Real-conversation evaluation with consent: researcher corrections (`corrected_speaker`) for diarization,
    cue usefulness/timing ratings; persist cue decisions for studies (privacy review first).
