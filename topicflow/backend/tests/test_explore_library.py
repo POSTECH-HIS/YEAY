@@ -14,7 +14,7 @@ from app.explore.library import LIBRARY_DIR, ScenarioLibrary
 from app.explore.script import MAX_SCRIPT_BYTES, MAX_TURNS, ScriptError, detect_format, parse_script
 from tests.test_explore import FakeOllama, candidate, make_client, reps, run
 
-EXPECTED_SCENARIOS = 1  # becomes 6 when the remaining synthetic scripts are added
+EXPECTED_SCENARIOS = 6
 DIALOGUE_LINE = re.compile(r"^[AB]: \S")
 
 

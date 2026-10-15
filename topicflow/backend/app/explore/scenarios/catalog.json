@@ -1,5 +1,5 @@
 {
-  "about": "Built-in synthetic two-person Korean conversation scripts for the Social Cue Representation Explorer. Dialogue only (one 'A: ...' / 'B: ...' line per turn); this metadata is for navigation and is never sent to the model. Turn counts and checksums are computed from the files.",
+  "about": "Built-in synthetic two-person Korean conversation scripts for the Social Cue Representation Explorer, written by the research team (2026-10-15) to explore cue representations across social and academic settings. Dialogue only (one 'A: ...' / 'B: ...' line per turn). This metadata is for navigation and is never sent to the model; descriptions name the setting only. Turn counts and checksums are computed from the files.",
   "scenarios": [
     {
       "id": "blind_date",
@@ -8,8 +8,58 @@
       "category": "일상·사교",
       "language": "ko",
       "roles": {},
-      "file": "blind_date.txt",
-      "source": "Synthetic script prepared by the research team (2026-10-15)"
+      "file": "01_blind_date.txt",
+      "source": "Synthetic script by the research team (2026-10-15)"
+    },
+    {
+      "id": "professor_student_interview",
+      "title": "교수–학생 면담",
+      "description": "연구실 지원 학생이 교수에게 자신의 연구 관심사를 소개하는 면담",
+      "category": "학업·면담",
+      "language": "ko",
+      "roles": {"A": "학생", "B": "교수"},
+      "file": "02_professor_student_interview.txt",
+      "source": "Synthetic script by the research team (2026-10-15)"
+    },
+    {
+      "id": "advisor_student_meeting",
+      "title": "지도교수–학생 연구 미팅",
+      "description": "학생이 프로토타입 진행 상황을 지도교수에게 보고하는 연구 미팅",
+      "category": "학업·연구 미팅",
+      "language": "ko",
+      "roles": {"A": "학생", "B": "지도교수"},
+      "file": "03_advisor_student_meeting.txt",
+      "source": "Synthetic script by the research team (2026-10-15)"
+    },
+    {
+      "id": "conference_poster",
+      "title": "학회 포스터 대화",
+      "description": "포스터 발표자와 다른 분야 연구자의 학회 포스터 앞 대화",
+      "category": "학회·분야 간",
+      "language": "ko",
+      "roles": {"A": "포스터 발표자", "B": "다른 분야 방문자"},
+      "file": "04_conference_poster_cross_domain.txt",
+      "source": "Synthetic script by the research team (2026-10-15)"
+    },
+    {
+      "id": "conference_qa",
+      "title": "학회 발표 질의응답",
+      "description": "발표가 끝난 뒤 청중이 발표자에게 질문하는 대화",
+      "category": "학회·질의응답",
+      "language": "ko",
+      "roles": {"A": "질문자", "B": "발표자"},
+      "file": "05_conference_presentation_qa.txt",
+      "source": "Synthetic script by the research team (2026-10-15)"
+    },
+    {
+      "id": "interdisciplinary_collaboration",
+      "title": "분야 간 연구 협업",
+      "description": "워크숍에서 인사했던 서로 다른 분야의 두 연구자가 다시 만난 대화",
+      "category": "학회·분야 간",
+      "language": "ko",
+      "roles": {"A": "사용자 연구자", "B": "임상 데이터 연구자"},
+      "file": "06_interdisciplinary_collaboration.txt",
+      "source": "Synthetic script by the research team (2026-10-15)"
     }
   ]
 }
