@@ -89,6 +89,11 @@ MAX_KEYWORD_WORDS = 4  # Korean: 1-3 eojeol in practice; English names like "Hum
 MAX_BRIEF_CHARS = 80
 
 
+# Context size of every cue request. The warm-up must load the model with the same value: Ollama reloads a model
+# when a request asks for a different num_ctx, which would throw the warm load away (measured).
+CUE_NUM_CTX = 4096
+
+
 class CueInvalid(Exception):
     def __init__(self, reason: str):
         super().__init__(reason)
@@ -228,7 +233,7 @@ class CueLLM:
         last: Exception | None = None
         stats: dict = {}
         for attempt in range(1 + self.max_retries):
-            options = {"temperature": 0.2 + 0.2 * attempt, "num_ctx": 4096, "num_predict": num_predict}
+            options = {"temperature": 0.2 + 0.2 * attempt, "num_ctx": CUE_NUM_CTX, "num_predict": num_predict}
             content, stats = await self.client.chat_json_stats(messages, schema, options)
             try:
                 return LLMResult(model_cls.model_validate_json(content), round((time.perf_counter() - start) * 1000), stats)

@@ -79,7 +79,8 @@ def add_cue_routes(app: FastAPI, engine: CueEngine | None, settings: Settings, l
         t = engine.timing
         return {
             "available": engine.llm is not None, "llm": health, "model": llm_info.get("model"), "endpoint": llm_info.get("endpoint"),
-            "timeout_s": llm_info.get("timeout_s"), "context_utterances": engine.window, "min_utterances": t.min_utterances,
+            "timeout_s": llm_info.get("timeout_s"), "keep_alive": llm_info.get("keep_alive"), "warmup": llm_info.get("warmup"),
+            "context_utterances": engine.window, "min_utterances": t.min_utterances,
             "cooldown_s": t.cooldown_s, "display_s": t.display_s, "duplicate_window_s": t.duplicate_window_s,
             "categories": list(t.categories), "allow_force": t.allow_force,
             "active_sessions": {"voice": sum(s.source == "voice" for s in engine.sessions.values()), "text": sum(s.source == "text" for s in engine.sessions.values())},

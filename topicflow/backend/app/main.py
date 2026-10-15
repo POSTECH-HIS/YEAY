@@ -1,5 +1,6 @@
 """FastAPI application: HTTP routes, limits, error mapping, Live Voice WebSocket and the built web app."""
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -13,7 +14,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from .config import Settings
 from .cue.engine import CueEngine, CueTiming
-from .cue.llm import CueLLM
+from .cue.llm import CUE_NUM_CTX, CueLLM
 from .cue.routes import add_cue_routes
 from .conversation_service import ConversationService, InvalidTurn, TurnLimitReached
 from .ollama_client import OllamaClient
@@ -113,13 +114,14 @@ def create_app(
     if cue is None and settings.cue_enabled:
         base = settings.cue_ollama_base_url or settings.ollama_base_url
         model = settings.cue_model or settings.ollama_model
-        cue_client = OllamaClient(base, model, settings.cue_timeout_s, max_concurrency=1)
+        cue_client = OllamaClient(base, model, settings.cue_timeout_s, max_concurrency=1, keep_alive=settings.cue_keep_alive)
         timing = CueTiming(
             min_utterances=settings.cue_min_utterances, cooldown_s=settings.cue_cooldown_s, display_s=settings.cue_display_s,
             duplicate_window_s=settings.cue_duplicate_window_s, categories=settings.cue_categories, allow_force=settings.debug,
         )
         cue = CueEngine(CueLLM(cue_client), timing, window=settings.cue_context_utterances)
-        cue_info = {"model": model, "endpoint": base, "timeout_s": settings.cue_timeout_s, "health": cue_client.health}
+        cue_info = {"model": model, "endpoint": base, "timeout_s": settings.cue_timeout_s, "health": cue_client.health,
+                    "keep_alive": settings.cue_keep_alive, "warmup": {"state": "off"}}
     elif cue is not None:
         cue_info = {"model": cue.llm.model if cue.llm else None}
     if cue is not None:
@@ -127,10 +129,28 @@ def create_app(
         voice.bus.subscribe(cue.on_final_utterance)
         voice.bus.subscribe_revisions(cue.on_revision)
 
+    async def warm_cue_llm() -> None:
+        """Dedicated cue endpoint only: load the model now so the first decision does not pay the load
+        (measured 3.3-4.7 s after an unload, ~1 min on the instance's very first start)."""
+        info = cue_info["warmup"]
+        info["state"] = "loading"
+        try:
+            info["ms"] = await cue_client.load(options={"num_ctx": CUE_NUM_CTX})  # same context size as cue requests
+            info["state"] = "ready"
+            logger.info("cue llm warm (%s ms)", info["ms"])
+        except Exception as exc:  # the engine still works; the first decision just pays the load
+            info["state"], info["error"] = "failed", getattr(exc, "error_type", type(exc).__name__)
+            logger.warning("cue llm warm-up failed: %s", info["error"])
+
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         await voice.start()
+        warm = None
+        if cue_client is not None and settings.cue_ollama_base_url and settings.cue_warmup:
+            warm = asyncio.create_task(warm_cue_llm())  # background: the server is usable meanwhile
         yield
+        if warm is not None:
+            warm.cancel()
         await voice.stop()
         if cue_client is not None:
             await cue_client.aclose()

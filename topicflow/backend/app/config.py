@@ -103,6 +103,8 @@ class Settings:
     cue_ollama_base_url: str | None = None  # None = OLLAMA_BASE_URL
     cue_model: str | None = None  # None = OLLAMA_MODEL
     cue_timeout_s: float = 15.0  # per LLM call (also the longest wait for the LLM when another call runs)
+    cue_keep_alive: str = "15m"  # Ollama model residency after each cue request; "-1" suits a dedicated instance
+    cue_warmup: bool = True  # load the model at startup, only when a dedicated CUE_OLLAMA_BASE_URL is configured
     cue_context_utterances: int = 10  # utterances in the prompt window (older ones live on as state summary)
     cue_min_utterances: int = 3  # meaningful utterances before the first evaluation
     cue_cooldown_s: float = 20.0
@@ -169,6 +171,8 @@ class Settings:
             cue_ollama_base_url=os.environ.get("CUE_OLLAMA_BASE_URL") or None,
             cue_model=os.environ.get("CUE_MODEL") or None,
             cue_timeout_s=_float("CUE_TIMEOUT_S", d.cue_timeout_s),
+            cue_keep_alive=os.environ.get("CUE_KEEP_ALIVE", d.cue_keep_alive),
+            cue_warmup=_bool("CUE_WARMUP", d.cue_warmup),
             cue_context_utterances=_int("CUE_CONTEXT_UTTERANCES", d.cue_context_utterances),
             cue_min_utterances=_int("CUE_MIN_UTTERANCES", d.cue_min_utterances),
             cue_cooldown_s=_float("CUE_COOLDOWN_S", d.cue_cooldown_s),

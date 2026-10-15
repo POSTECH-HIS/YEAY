@@ -1,6 +1,7 @@
 """Thin async client for a local Ollama server (/api/chat with structured output)."""
 
 import asyncio
+import time
 from typing import Any
 
 import httpx
@@ -34,9 +35,13 @@ class OllamaClient:
         timeout_s: float,
         max_concurrency: int,
         transport: httpx.AsyncBaseTransport | None = None,
+        keep_alive: str = "15m",
     ):
         self.model = model
         self.timeout_s = timeout_s
+        # How long Ollama keeps the model loaded after a request. Ollama takes a duration string ("15m") or a number of
+        # seconds (negative = until Ollama stops); a bare numeric string like "-1" is rejected, so send it as a number.
+        self.keep_alive: str | int = int(keep_alive) if keep_alive.lstrip("-").isdigit() else keep_alive
         self._semaphore = asyncio.Semaphore(max_concurrency)
         self._http = httpx.AsyncClient(
             base_url=base_url,
@@ -67,7 +72,7 @@ class OllamaClient:
                     "messages": messages,
                     "format": schema,
                     "stream": False,
-                    "keep_alive": "15m",
+                    "keep_alive": self.keep_alive,
                     "options": options or {},
                 },
             )
@@ -96,6 +101,23 @@ class OllamaClient:
             "generation_ms": ns("eval_duration"),
         }
         return content, stats
+
+    async def load(self, timeout_s: float = 180.0, options: dict[str, Any] | None = None) -> int:
+        """Loads the model without generating (empty prompt) and returns the time it took in ms. Used to warm a
+        dedicated instance at startup; the first load after an Ollama start can take a minute (CUDA warm-up)."""
+        start = time.perf_counter()
+        try:
+            response = await self._http.post(
+                "/api/generate", json={"model": self.model, "keep_alive": self.keep_alive, "options": options or {}},
+                timeout=httpx.Timeout(timeout_s, connect=3.0),
+            )
+        except httpx.TimeoutException:
+            raise LLMTimeout() from None
+        except httpx.HTTPError:
+            raise LLMUnavailable() from None
+        if response.status_code != 200:
+            raise LLMUnavailable(f"ollama status {response.status_code}")
+        return round((time.perf_counter() - start) * 1000)
 
     async def health(self) -> str:
         try:

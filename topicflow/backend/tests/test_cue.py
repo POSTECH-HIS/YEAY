@@ -493,3 +493,78 @@ def test_cue_engine_off_keeps_voice_and_chat_working(tmp_path):
         assert client.get("/api/cue/status").json() == {"available": False, "reason": "disabled"}
         assert client.post("/api/cue/sessions", json={}).status_code == 409
         assert client.post("/api/sessions").status_code == 201
+
+
+# ---------------------------------------------------------------- cue LLM residency and warm-up
+
+
+def test_ollama_client_sends_configured_keep_alive_and_load_uses_an_empty_prompt():
+    import httpx
+
+    from app.ollama_client import OllamaClient
+
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        seen.append((request.url.path, body.get("keep_alive"), "prompt" in body or "messages" in body))
+        if request.url.path == "/api/chat":
+            return httpx.Response(200, json={"message": {"content": "{}"}, "eval_count": 3, "prompt_eval_count": 9})
+        return httpx.Response(200, json={"done": True})
+
+    async def scenario():
+        default = OllamaClient("http://o.test", "m", 5, 1, transport=httpx.MockTransport(handler))
+        pinned = OllamaClient("http://o.test", "m", 5, 1, transport=httpx.MockTransport(handler), keep_alive="-1")
+        await default.chat_json([{"role": "user", "content": "x"}], {})
+        await pinned.chat_json([{"role": "user", "content": "x"}], {})
+        assert isinstance(await pinned.load(), int)
+        for c in (default, pinned):
+            await c.aclose()
+
+    run(scenario())
+    # numeric settings go out as numbers: Ollama rejects the string "-1" (found on the real instance)
+    assert seen == [("/api/chat", "15m", True), ("/api/chat", -1, True), ("/api/generate", -1, False)]
+
+
+@pytest.mark.parametrize("dedicated", [True, False])
+def test_cue_llm_is_warmed_only_on_a_dedicated_endpoint(monkeypatch, dedicated):
+    from app.ollama_client import OllamaClient
+
+    calls = []
+
+    async def fake_load(self, timeout_s=180.0, options=None):
+        calls.append((self.keep_alive, options))
+        return 7
+
+    monkeypatch.setattr(OllamaClient, "load", fake_load)
+    settings = make_settings(cue_enabled=True, cue_ollama_base_url="http://127.0.0.1:11435" if dedicated else None, cue_keep_alive="-1")
+    client = TestClient(create_app(settings, ConversationService(SessionStore(5, 60), settings), None))
+    with client:
+        for _ in range(50):
+            if not dedicated or calls:
+                break
+            time.sleep(0.01)
+    # warmed with the cue requests' own context size, otherwise Ollama reloads on the first decision
+    assert calls == ([(-1, {"num_ctx": 4096})] if dedicated else [])
+
+
+def test_failed_warmup_keeps_the_server_usable(monkeypatch):
+    from app.ollama_client import LLMUnavailable, OllamaClient
+
+    async def failing_load(self, timeout_s=180.0, options=None):
+        raise LLMUnavailable()
+
+    async def health(self):
+        return "unreachable"
+
+    monkeypatch.setattr(OllamaClient, "load", failing_load)
+    monkeypatch.setattr(OllamaClient, "health", health)
+    settings = make_settings(cue_enabled=True, cue_ollama_base_url="http://127.0.0.1:11435")
+    with TestClient(create_app(settings, ConversationService(SessionStore(5, 60), settings), None)) as client:
+        for _ in range(50):
+            warm = client.get("/api/cue/status").json()["warmup"]
+            if warm["state"] != "loading":
+                break
+            time.sleep(0.01)
+        assert warm == {"state": "failed", "error": "llm_unavailable"}
+        assert client.post("/api/sessions").status_code == 201
