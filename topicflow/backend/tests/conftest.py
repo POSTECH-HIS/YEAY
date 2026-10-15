@@ -9,7 +9,7 @@ from app.session_store import SessionStore
 
 def make_settings(**overrides) -> Settings:
     # Live Voice off by default in tests: never load a real model or touch backend/data
-    defaults = {"max_sessions": 5, "max_turns_per_session": 10, "max_turn_chars": 50, "voice_enabled": False, "diar_enabled": False}
+    defaults = {"max_sessions": 5, "max_turns_per_session": 10, "max_turn_chars": 50, "voice_enabled": False, "diar_enabled": False, "cue_enabled": False}
     return Settings(**{**defaults, **overrides})
 
 
