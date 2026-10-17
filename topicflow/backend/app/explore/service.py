@@ -170,6 +170,32 @@ def _text_check(kind: str, text: str) -> str | None:
     return None
 
 
+def validate_candidates(suggestions: list, valid_ids: set[str], context: str) -> tuple[list[dict], list[dict]]:
+    """Stage-1 grounding rules: evidence must be a visible utterance, key terms must occur in `context`, no
+    duplicates or foreign script. Candidate ids are s1..s3 by the model's order (dropped ones leave gaps)."""
+    context_text = normalize_topic(context)
+    candidates, dropped = [], []
+    seen: set[str] = set()
+    for i, s in enumerate(suggestions):
+        evidence = [e for e in dict.fromkeys(s.evidence_utterance_ids) if e in valid_ids]
+        action = re.sub(r"\s+", " ", s.action).strip()
+        if not evidence:
+            dropped.append({"action": action, "reason": "evidence_not_in_visible_context"})
+            continue
+        if _FOREIGN_SCRIPT.search(action) or normalize_topic(action) in seen:
+            dropped.append({"action": action, "reason": "foreign_script_or_duplicate"})
+            continue
+        terms = [k for k in (clean_topic(x) for x in s.key_terms) if k]
+        grounded = [k for k in terms if normalize_topic(k) in context_text]
+        if terms and not grounded:  # e.g. an activity or place nobody mentioned
+            dropped.append({"action": action, "reason": "key_terms_not_in_conversation", "key_terms": terms})
+            continue
+        seen.add(normalize_topic(action))
+        candidates.append({"id": f"s{i + 1}", "action": action, "category": s.category, "category_ko": CATEGORY_KO[s.category],
+                           "key_terms": grounded, "evidence_utterance_ids": evidence, "rationale": s.rationale.strip()})
+    return candidates, dropped
+
+
 # Generation settings (recorded with every result for reproducibility).
 SUGGEST_OPTIONS = {"temperature": 0.5, "num_predict": 420}
 REPRESENT_OPTIONS = {"temperature": 0.2, "num_predict": 520}
@@ -227,7 +253,7 @@ class ExploreService:
             return hit | {"cached": True}
         visible = script.upto(turn)
         valid = {t.id for t in visible}
-        context_text = normalize_topic(" ".join(t.text for t in visible))
+        context_text = " ".join(t.text for t in visible)
         system = SUGGEST_PROMPT.replace("{categories}", ", ".join(CATEGORY_KO))
         out: dict[str, Any] = {"key": key, "turn": turn, "assisted_speaker": assisted, "context_ids": [t.id for t in visible][-CONTEXT_WINDOW:],
                                "context_hash": context_hash(visible), "script_id": script.id, "prompt_version": PROMPT_VERSION,
@@ -237,25 +263,7 @@ class ExploreService:
                                                  SUGGESTIONS_SCHEMA, LLMSuggestions, **SUGGEST_OPTIONS)
         except LLMError as exc:
             return out | {"status": "error", "error": exc.error_type, "candidates": []}
-        candidates, dropped = [], []
-        seen: set[str] = set()
-        for i, s in enumerate(parsed.suggestions):
-            evidence = [e for e in dict.fromkeys(s.evidence_utterance_ids) if e in valid]
-            action = re.sub(r"\s+", " ", s.action).strip()
-            if not evidence:
-                dropped.append({"action": action, "reason": "evidence_not_in_visible_context"})
-                continue
-            if _FOREIGN_SCRIPT.search(action) or normalize_topic(action) in seen:
-                dropped.append({"action": action, "reason": "foreign_script_or_duplicate"})
-                continue
-            terms = [k for k in (clean_topic(x) for x in s.key_terms) if k]
-            grounded = [k for k in terms if normalize_topic(k) in context_text]
-            if terms and not grounded:  # e.g. an activity or place nobody mentioned
-                dropped.append({"action": action, "reason": "key_terms_not_in_conversation", "key_terms": terms})
-                continue
-            seen.add(normalize_topic(action))
-            candidates.append({"id": f"s{i + 1}", "action": action, "category": s.category, "category_ko": CATEGORY_KO[s.category],
-                               "key_terms": grounded, "evidence_utterance_ids": evidence, "rationale": s.rationale.strip()})
+        candidates, dropped = validate_candidates(parsed.suggestions, valid, context_text)
         result = out | {"status": "ok" if candidates else "none", "candidates": candidates, "dropped": dropped, "latency_ms": ms,
                         "prompt_tokens": stats.get("prompt_tokens"), "output_tokens": stats.get("output_tokens")}
         self._put(key, result)
