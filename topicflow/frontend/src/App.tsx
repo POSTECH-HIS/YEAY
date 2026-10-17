@@ -10,14 +10,15 @@ import { useConversation } from './hooks/useConversation'
 
 // Research-only page: loaded on demand so the chat and Live Voice views do not download it (or its icons).
 const ExplorerView = lazy(() => import('./components/explore/ExplorerView').then((m) => ({ default: m.ExplorerView })))
+const EvolutionView = lazy(() => import('./components/explore/EvolutionView').then((m) => ({ default: m.EvolutionView })))
 
 export default function App() {
   const { session, health, pendingTurn, busy, error, submitTurn, canSubmit, startNewSession, dismissError } = useConversation()
   const [debugOpen, setDebugOpen] = useState(false)
-  type View = 'chat' | 'voice' | 'cue' | 'explore'
+  type View = 'chat' | 'voice' | 'cue' | 'explore' | 'evolution'
   const [view, setView] = useState<View>(() => {
     const h = window.location.hash.slice(1)
-    return h === 'voice' || h === 'cue' || h === 'explore' ? h : 'chat'
+    return h === 'voice' || h === 'cue' || h === 'explore' || h === 'evolution' ? h : 'chat'
   })
   const changeView = (next: View) => {
     setView(next)
@@ -50,7 +51,11 @@ export default function App() {
         </div>
       )}
 
-      {view === 'explore' ? (
+      {view === 'evolution' ? (
+        <Suspense fallback={<p className="empty">Conversation Evolution Explorer 불러오는 중…</p>}>
+          <EvolutionView />
+        </Suspense>
+      ) : view === 'explore' ? (
         <Suspense fallback={<p className="empty">Cue Explorer 불러오는 중…</p>}>
           <ExplorerView />
         </Suspense>
