@@ -204,3 +204,15 @@ class ParseRequest(BaseModel):
     name: str = Field(default="pasted", max_length=120)  # display only, sanitized
     format: Literal["auto", "txt", "json", "csv"] = "auto"
     source: Literal["upload", "paste"] = "paste"
+
+
+class EvolutionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    script: str = Field(pattern=r"^[0-9a-f]{16}$")
+    turn: int = Field(ge=0, le=2000)  # state after this turn (0 = before the first utterance)
+
+
+class ConditionSuggestRequest(SuggestRequest):
+    # current_turn: last utterance only / window: the existing request (recent turns) / evolution: window + state
+    condition: Literal["current_turn", "window", "evolution"] = "evolution"

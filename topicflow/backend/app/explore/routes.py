@@ -13,7 +13,8 @@ from fastapi import FastAPI, HTTPException, Request
 
 from ..config import Settings
 from ..voice.routes import origin_allowed
-from .schemas import ICONS, PROMPT_VERSION, ParseRequest, RepresentRequest, SuggestRequest
+from .evolution import EvolutionService
+from .schemas import ICONS, PROMPT_VERSION, ConditionSuggestRequest, EvolutionRequest, ParseRequest, RepresentRequest, SuggestRequest
 from .library import ScenarioLibrary
 from .script import MAX_SCRIPT_BYTES, Script, ScriptError, detect_format, parse_script
 from .service import CATEGORY_KO, ExploreService
@@ -25,6 +26,7 @@ MAX_SCRIPTS = 32
 def add_explore_routes(app: FastAPI, service: ExploreService | None, settings: Settings, info: dict,
                        library: ScenarioLibrary | None = None) -> None:
     library = library or ScenarioLibrary()
+    evolution = EvolutionService(service) if service is not None else None
     scripts: OrderedDict[str, Script] = OrderedDict()  # parsed scripts by id (bounded)
 
     def remember(script: Script) -> Script:
@@ -59,7 +61,8 @@ def add_explore_routes(app: FastAPI, service: ExploreService | None, settings: S
                 "prompt_version": PROMPT_VERSION, "script_dir_available": script_dir.is_dir(),
                 "categories": CATEGORY_KO, "icons": {k: v[0] for k, v in ICONS.items()},
                 "llm_calls": None if service is None else service.calls, "library_problems": len(library.problems),
-                "generation": None if service is None else service.generation_config()}
+                "generation": None if service is None else service.generation_config(),
+                "evolution": None if evolution is None else evolution.config() | {"llm_calls": evolution.calls}}
 
     @app.get("/api/explore/library")
     async def list_library() -> list[dict]:
@@ -125,3 +128,19 @@ def add_explore_routes(app: FastAPI, service: ExploreService | None, settings: S
             return await svc.represent(script, body.turn, body.assisted_speaker, body.suggestion)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from None
+
+    @app.post("/api/explore/evolution")
+    async def evolution_state(request: Request, body: EvolutionRequest) -> dict:
+        """Layer A: the conversation evolution state after `turn` (computed incrementally from turns 1..turn only)."""
+        check_origin(request)
+        require()
+        script = script_or_404(body.script, body.turn)
+        return await evolution.snapshot(script, body.turn)
+
+    @app.post("/api/explore/evolution/suggestions")
+    async def evolution_suggestions(request: Request, body: ConditionSuggestRequest) -> dict:
+        """Layer B under one documented input condition (current turn only / recent window / window + state)."""
+        check_origin(request)
+        require()
+        script = script_or_404(body.script, body.turn)
+        return await evolution.suggest(script, body.turn, body.assisted_speaker, body.condition)
