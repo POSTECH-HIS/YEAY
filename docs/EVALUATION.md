@@ -197,3 +197,83 @@ Natural Mode intervenes 2–3 times per script; Exploration produces candidates 
 **Import pipeline on the real server:** JSON with HTML-like title (sanitized), CSV with quoted commas, a txt line
 without a label (reported as `line 2`), cross-origin parse (403), library listing (6 scenarios, turn counts match
 the supplied manifest).
+
+## 8. Conversation Evolution Explorer with the real model (2026-10-17)
+
+Setup: `qwen2.5:7b-instruct` on the private Ollama (GPU 2, :11435, `keep_alive -1`), prompt `evo-v1`
+(temperature 0.2, num_predict 450, num_ctx 4096, 6 earlier utterances + compact state per call), explore-v5 for
+suggestions. Test backend on 127.0.0.1:8001 (`VOICE_ENABLED=false`); the user's :8000 instance was not running and
+was not touched. One run per scenario through the HTTP API (`/api/explore/evolution` turn by turn, then suggestions
+and representations at two turns each). Single runs: topic labels and boundaries differ between runs (seen across
+5 runs of the blind date with the final topic schema), so the trajectories below are examples, not stable results.
+
+**Prompt development (same scenario, measured before keeping each change)**
+
+| Change | Blind date, 39 turns |
+|---|---|
+| v0: model returns a topic id first, then a label | active topic set on 2/39 turns: it copied interest ids (`I2`) as topic ids, all dropped |
+| per-call JSON-schema `enum` of existing ids + reducer repairs by move/label | 4 topics; one topic ("쉬는 날 하는 일") absorbed 30 turns (model copied the current label) |
+| subject first (`about`), then `relation` to the current topic, deepening = child topic | 14–16 topics; trajectory follows the dialogue (see below) |
+| generic / transition-phrase / endpoint-repeating connection labels dropped; depth cap 2 | advisor meeting: 9-level chain → depth ≤ 2 (5 caps); 5 of 12 connections only named one endpoint |
+| evolution-condition key terms grounded in all visible turns + observed state labels | conference poster t17/t24: 0 → 1 candidate (state topic names were rejected as "not in the 16-turn window") |
+
+**Structure per scenario (final run)**
+
+| | Blind date | Advisor–student meeting | Conference poster (cross-domain) |
+|---|---|---|---|
+| turns / model calls | 39 / 39 | 31 / 31 | 31 / 31 |
+| topics (observed / inferred) | 16 (14 / 2) | 17 (15 / 2) | 21 (19 / 2) |
+| transitions shift / deepen / return | 9 / 6 / 1 | 4 / 12 / 3 | 7 / 13 / 1 |
+| connections (status) | 3 observed | 10 observed | 3 observed, 1 uncertain, 3 removed (unsupported) |
+| interests stated / inferred (A, B) | A 5/5, B 4/5 | A 8/4, B 3/9 | A 5/5, B 5/4 |
+| questions resolved / stale | 4 / 1 | 6 / 1 | 5 / 1 |
+| directions proposed (live at end) | 21 (2) | 18 (2) | 19 (2) |
+| model latency per turn median / p90 / max | 1.47 / 2.04 / 2.26 s | 1.89 / 2.48 / 2.88 s | 1.67 / 2.42 / 8.85 s |
+
+Trajectories (`→` shift, `↘` deepen, `↩` return):
+- Blind date: 오시는 길 ↘근황 →다른 얘기 →쉬는 날 하는 일 →러닝 ↩쉬는 날 하는 일 →여행 →혼자 여행 →맛있는 음식
+  ↘파스타 ↘레몬 크림 파스타 →평소에 좋아하는 음식 ↘매운 음식 ↘같이 먹는 상황 →디저트 ↘딸기 케이크 →떡볶이 — a flat
+  sequence of social topics with short deepenings (food → pasta → lemon cream pasta).
+- Advisor meeting: 실시간 대화 큐 프로토타입 ↘큐 제안 방식 ↩프로토타입 ↘성능 ↘개입 여부 판단 →타이밍과 표현 방식
+  ↘표현 방식 ↘예시 ↘키워드 생성 … ↩키워드 생성 →실험 방안 ↘아이콘·관계도·이미지 ↘다이어그램 ↩예시 ↘표현의 적합성
+  ↘대화 스크립트 모음 … — one research thread with many deepenings (12) and returns (3).
+- Conference poster: 포스터 →연구 대화 시스템 →연구 분야 ↩연구 대화 시스템 ↘주변 대화 ↘실험 방법 →로봇 경로 계획
+  ↘대화 중의 문제점 … →비교 관점 ↘큐 ↘완성된 문장 ↘1~3단어 큐 ↘세 단어 큐 … →로봇 연구 ↘대화 지원 →질문 시점 연구
+  →연결점 — the most topics, a cross-domain jump (robot path planning), sibling comparisons under "큐".
+
+So the structures do differ between scenarios (flat vs one deep thread vs many siblings plus cross-domain jumps), in
+ways that match how the scripts were written. This is a reading by the developer, not a validated measure.
+
+**Suggestion conditions at the same turn (assisted A; one sample each)**
+
+| Turn | current turn only | recent 16 turns | 16 turns + evolution state (cited refs) |
+|---|---|---|---|
+| Blind date t12 (B: ran by the sea in Busan) | share the Busan memory and laugh | ask about running on the trip; share own travel/exercise | ask about running while travelling (T6 여행, I3) |
+| Blind date t24 (B: usual favourite food) | ask more about food | share own experience with the recommended food | ask more about lemon cream pasta (T11, I7, I8) — looks backwards, the partner had moved on |
+| Advisor t8 | explain timing vs representation more concretely | separate intervention decision from suggestion generation | separate timing and representation (T5, T2) |
+| Conference t24 (B moves to robot research) | ask a question / share an example (generic) | none (key terms not in the conversation) | compare three-word cues and diagrams for user agency (T14, T16) |
+
+Representations of the selected evolution candidate kept the same suggestion in every case
+(`same_suggestion` true 6/6). The existing format checks still flag short texts that end as sentences
+("…물어보세요", "…볼까?") and ungrounded icons (`spicy` for lemon cream pasta at t24).
+
+**Failures seen (not fixed)**
+- Topic = question frame ("쉬는 날 하는 일", "다른 얘기") and loose "deepen" (e.g. 매운 음식 ↘ 같이 먹는 상황).
+- Connection labels that do not describe their endpoints (advisor R4 "표현 방식과 실험 방안 연관" between
+  키워드 생성–표현 방식); "observed" for connections means "cites an existing utterance", not verified content.
+- Directions are mostly generic ("…에 대해 더 이야기하기"); categories still loose (`collaboration_opportunity`,
+  `clarification` for "ask more").
+- One turn took 8.85 s (conference poster; likely the validation retry), otherwise ≤ 2.9 s.
+
+**Cost and resources**
+- Building a script: 39 turns 56.8 s, 31 turns 57.8 s / 61.7 s through the API (one model call per non-trivial
+  utterance; none of these scripts had a backchannel short enough to skip). Replay backward/forward, switching the
+  assisted speaker and switching views: 0 additional calls (checked with `/api/explore/status` counters).
+- Suggestion call 0.8–1.9 s, representation 2.1–3.4 s.
+- GPU memory: GPU 2 16.6 GB → 21.5 GB with the cue model loaded (other processes use 16.6 GB); GPUs 0 and 1
+  unchanged. Server log contains no conversation text (checked).
+- Client: server-side rendering of all six views from these real snapshots took 3–19 ms per turn (all views
+  together). Synthetic 500 turns × 120 topics: river 6.2 ms (358 rectangles instead of 60,000 cells), cue timeline
+  9.3 ms, other derivations 0.6 ms (Node 22, this server).
+- Browser: not verified — the headless browser cannot start on this server (missing system libraries: glib, nss,
+  atk); no system packages were installed.

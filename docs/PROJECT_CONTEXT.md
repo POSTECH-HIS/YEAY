@@ -1,6 +1,6 @@
 # TopicFlow — project context
 
-Last reviewed: 2026-10-15 (maintenance pass, `feat/live-voice`). Code is the source of truth. Design details:
+Last reviewed: 2026-10-17 (Conversation Evolution Explorer, `feat/conversation-evolution`). Code is the source of truth. Design details:
 `docs/LIVE_VOICE.md`; measurements: `docs/EVALUATION.md`.
 
 ## Research goals
@@ -32,6 +32,7 @@ MacBook Chrome ──SSH -L 8000:127.0.0.1:8000──▶ GPU server, FastAPI on 
                                                 └─▶ UtteranceBus ─▶ Cue Engine (per session) ─▶ cue.* events on the same socket
   Cue Simulator: typed A/B turns ──HTTP /api/cue/sessions──▶ same Cue Engine (CueEngine.ingest, same UtteranceEvent)
   Cue Engine LLM: private Ollama 127.0.0.1:11435 on GPU 2 (scripts/run_cue_llm.sh), qwen2.5:7b-instruct
+  Cue Explorer (#explore) / Evolution Explorer (#evolution): /api/explore ──▶ own client (single slot) on the same LLM
 ```
 
 ### Main components (`topicflow/`)
@@ -43,7 +44,8 @@ MacBook Chrome ──SSH -L 8000:127.0.0.1:8000──▶ GPU server, FastAPI on 
 | Live Voice | `backend/app/voice/` | `protocol.py` (WS protocol v1, `UtteranceEvent`), `routes.py`, `session.py`, `vad.py`, `stt.py`, `scheduler.py`, `store.py`, `bus.py`, `service.py`, `diagnose.py` |
 | Diarization | `backend/app/voice/diarization.py`, `backend/diar/sortformer_worker.py`, `app/voice/diar_eval.py` | Worker process manager, speaker timeline, A/B identity manager, evaluation tool |
 | Cue Engine | `backend/app/cue/` | `state.py` (conversation state + evidence), `llm.py` (prompts, validation, visual graph), `engine.py` (gates, two-stage decision, lifecycle, staleness), `routes.py` (status, simulator, controls), `evaluate.py` (real-model scenario replay), `scenarios/` |
-| Frontend | `frontend/src/` | `hooks/useConversation.ts`, `hooks/useLiveVoice.ts`, `audio/` (resampler, worklet, mic), `voice/liveVoiceClient.ts`, `voice/chatForwarder.ts`, `voice/cueModel.ts`, `voice/cueLayout.ts`, `components/LiveVoiceLab.tsx`, `components/CuePanel.tsx`, `components/CueView.tsx`, `components/CueSimulator.tsx`, `hooks/useCueSimulator.ts` |
+| Explorer | `backend/app/explore/` | `script.py` (one parser), `library.py` + `scenarios/`, `service.py` (suggestions, representations), `evolution.py` (evolution state reducer, condition suggestions), `routes.py` |
+| Frontend | `frontend/src/` | `hooks/useConversation.ts`, `hooks/useLiveVoice.ts`, `audio/` (resampler, worklet, mic), `voice/liveVoiceClient.ts`, `voice/chatForwarder.ts`, `voice/cueModel.ts`, `voice/cueLayout.ts`, `components/LiveVoiceLab.tsx`, `components/CuePanel.tsx`, `components/CueView.tsx`, `components/CueSimulator.tsx`, `hooks/useCueSimulator.ts`, `components/explore/` (`ExplorerView`, `EvolutionView`, `EvolutionViews`), `explore/evolution.ts` (pure view derivations), `hooks/useExplorer.ts`, `hooks/useEvolution.ts` |
 | Scripts | `scripts/` | `fetch_voice_fixtures.py` (STT test audio), `fetch_diar_eval.py` (diarization eval set), `ui_smoke.py` |
 
 ### Data flow and time bases (Live Voice)
@@ -128,6 +130,14 @@ Full setup (venvs, CUDA wheels, diarization env, eval data) is in `topicflow/REA
   Mode, a separate cue simulator session that is deleted afterwards); the explore client allows one LLM call at a
   time. Separate from the Cue Engine
   (its own client and LRU cache; no effect on cue state or statistics).
+- Evolution Explorer (same router, same access rules, cue LLM required): `POST /api/explore/evolution`
+  (`{script, turn}` → state after `turn`: topics with parent/status/support/mentions/returns, transitions, connections,
+  interests, threads, directions, shared interests, `events` of this turn, `update` diagnostics; computed from turns
+  1..turn only, missing prefixes computed in order, cached by a hash chain over the turns + model config; a transport
+  error is returned uncached with `status: "error"`), `POST /api/explore/evolution/suggestions`
+  (`{script, turn, assisted_speaker, condition: current_turn|window|evolution}` → candidates with the condition's
+  `input` description; evolution candidates carry `state_refs`; `insufficient_context` without a model call).
+  `GET /api/explore/status` adds `evolution` (config + call counter).
 - Downstream (cue engine) interface: `app.state.voice.bus.subscribe(async handler(UtteranceEvent))` and
   `bus.subscribe_revisions(...)`. `UtteranceEvent` = session_id, utterance_id, text, language, source
   (`asr`|`text`), speaker, speaker_status, speaker_confidence, audio_start_ms, audio_end_ms, event_time.
@@ -144,6 +154,8 @@ Full setup (venvs, CUDA wheels, diarization env, eval data) is in `topicflow/REA
   pasted scripts are untrusted data, parsed only, held in memory (≤ 32) and never written to disk; exports (JSON,
   CSV with formula-like cells neutralized) are browser downloads only and contain conversation text — keep them
   out of git.
+- Evolution Explorer: states and condition suggestions are in-memory caches only (never written to disk); logs carry
+  turn numbers and latencies, no text.
 - Speaker embeddings exist only inside the diarization worker's memory for one session.
 - Limits: 1 s per frame, 5 s inbound queue, 4 voice sessions, 2 h per session, 8 s diarization backlog;
   chat: 500 chars/turn, 16 KB bodies, 100 sessions.

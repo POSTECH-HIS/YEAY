@@ -192,3 +192,33 @@ decision was made; code is the source of truth if this log and the code disagree
 - **Consequences:** `/api/explore/parse` alone accepts 160 KB bodies (64 KB of script text); other routes keep 16 KB.
   Scenario metadata is navigation-only and never reaches the model (tested). A cancelled batch can leave one
   in-flight LLM call finishing on the server. Natural batches depend on the wall-clock turn gap.
+
+### D21 · 2026-10-17 · Conversation Evolution Explorer: incremental model deltas, deterministic state, one state for all views
+- **Decision:** a research page (`#evolution`) separates three layers. (A) *Conversation evolution state*: after each
+  utterance the local model returns only a delta (what the new utterance is about, its relation to the current
+  topic — same / detail / different —, interests, connections, questions, possible directions); a deterministic
+  reducer (`app/explore/evolution.py`) assigns stable ids (T/R/I/Q/D), merges repeated concepts by label, nests
+  deepening as child topics (max depth 2), labels items observed / inferred / uncertain / suggested, removes
+  unsupported speculative connections after 8 turns and records the events behind every change. (B) *Social
+  suggestions* under three independently generated input conditions (current turn only / recent 16 turns = the
+  existing request / 16 turns + state with validated `state_refs`). (C) *Representations* of one selected suggestion
+  (existing endpoint) and a client-side single-cue lifecycle simulation. Six views (trail, branches, interest map,
+  river, action paths, adaptive single cue) are pure functions of the same snapshots, in SVG without new dependencies.
+- **Rationale:** the model only interprets one utterance at a time, so the state evolves incrementally instead of being
+  regenerated per turn (stable layout, inspectable changes, no future context by construction: snapshot N is keyed
+  by a hash chain over turns 1..N). Ids and merging live in code because the 7B model is unreliable at them (it used
+  interest ids as topic ids; with an id-first schema it copied the current topic label for 30 turns — measured,
+  EVALUATION §8). The state is speaker-neutral, so switching the assisted speaker or the view never calls the model.
+  Conditions are generated separately because their inputs differ; pretending otherwise would confound comparisons.
+- **Alternatives:** regenerate a whole topic graph per turn (unstable ids and layout, more tokens); embedding
+  clustering for topics (another model and GPU memory; labels still needed); React Flow / a graph library (not
+  installed; fixed lanes and columns in SVG are enough and keep layout deterministic); one combined
+  state+suggestion call (would make the layers inseparable).
+- **Consequences:** one model call per non-trivial utterance (~1.5–1.9 s median, a 39-turn script ≈ 1 min, cached
+  afterwards, in memory only). Observed/inferred is a lexical heuristic for topics and interests; for connections
+  "observed" only means the model cited an existing utterance. The single-cue lifecycle in Exploration Mode is a
+  design simulation (pins, or directions proposed on 2+ consecutive model turns); the production intervention gate
+  is unchanged and is what Natural Mode shows. Evolution-condition key terms are grounded in all visible turns plus
+  observed state labels (the state summarises turns outside the 16-turn window).
+- **Revisit:** if topic boundaries need to be stable across runs (temperature 0, or a two-pass merge), when a larger
+  model is evaluated, or before any participant-facing use of the visualizations.

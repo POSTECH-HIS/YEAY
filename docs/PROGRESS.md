@@ -1,6 +1,6 @@
 # TopicFlow — progress
 
-Last updated: 2026-10-15. Status labels: **implemented** (code exists), **auto-tested** (automated tests pass),
+Last updated: 2026-10-17. Status labels: **implemented** (code exists), **auto-tested** (automated tests pass),
 **manual** (verified by a person in the browser), **unverified**. Measurements: `docs/EVALUATION.md`.
 
 ## Current State
@@ -21,6 +21,15 @@ Last updated: 2026-10-15. Status labels: **implemented** (code exists), **auto-t
     (Exploration or Natural, cancellable, JSON/CSV export), explore-v5 prompt. Auto-tested; real model run on all
     six scenarios through the API (EVALUATION §7); browser UI not yet manually verified.
   - 2026-10-15 maintenance pass: behaviour-preserving refactoring and measured optimizations (below).
+- `feat/conversation-evolution` (current branch, off `feat/live-voice` at `cd25490` because the Explorer exists only
+  there; **not pushed**, see Work in Progress):
+  - 2026-10-17 **Conversation Evolution & Adaptive Cue Explorer** (`#evolution`, D21): incremental evolution state
+    (topics with deepening/returns, connections, speaker interests, questions, possible directions; stable ids;
+    observed / inferred / uncertain / suggested), three suggestion input conditions, six views over one state,
+    comparison mode, diagnostics, single-cue lifecycle simulation, Natural Mode preview. Implemented, auto-tested
+    (unit + real-model integration), real model run on three scenarios through the API (EVALUATION §8), all six
+    views rendered from those real states (server-side rendering); **browser not verified** (no headless browser
+    on this server, no person yet).
 
 ## Recently Completed
 
@@ -40,13 +49,16 @@ Last updated: 2026-10-15. Status labels: **implemented** (code exists), **auto-t
 | 2026-10-15 | Cue Explorer backend + tests; icon-less prompt example (explore-v4); UI | `a893ee7`, `03ff0a3`, `8b9ffef`, `f134755` |
 | 2026-10-15 | Explorer: scenario library + txt/json/csv import; chooser, preview, playback, batch analysis; six scenarios; explore-v5 | `0e4d9f8`, `134ffcf`, `d351961`, `70775ba` |
 | 2026-10-15 | docs: README restructured; `docs/EVALUATION.md`, `docs/LIVE_VOICE.md` | see `git log` |
+| 2026-10-17 | Evolution Explorer: candidate-validation refactor, evolution model + conditions, grounding fix, window tag, UI (six views), real-model integration test, docs | `abf0568`, `931f1df`, `9320fe2`, `fde3f80`, `2f37ae2`, `166ffa7`, docs commit |
 
 ## Work in Progress
 
-1. Scenario Library / universal import is committed locally (`0e4d9f8`…) but **not pushed yet**: on 2026-10-15
-   the VS Code askpass helper did not answer (push timed out). Push when the VS Code remote session is connected.
-   `origin/feat/live-voice` is at `405cf0e`. A PR to `main` is waiting for the user's go-ahead.
-2. Browser check of the new Explorer workflow (chooser, upload preview, batch cancel) by a person.
+1. **Nothing of 2026-10-15 (scenario library) or 2026-10-17 (evolution) is pushed**: the VS Code askpass helper did
+   not answer on 2026-10-15 nor on 2026-10-17 (`git ls-remote` timed out). `origin/feat/live-voice` is at `405cf0e`;
+   local `feat/live-voice` is 6 commits ahead; `feat/conversation-evolution` exists only locally. Push both when the
+   VS Code remote session is connected. A PR to `main` is waiting for the user's go-ahead.
+2. Browser check by a person: the Explorer workflow (chooser, upload preview, batch cancel) and the Evolution
+   Explorer (README §8 manual check 6).
 
 ## Known Issues
 
@@ -73,11 +85,19 @@ Last updated: 2026-10-15. Status labels: **implemented** (code exists), **auto-t
 - Cue Explorer: representations are judged only by deterministic heuristics (keyword match), not by people;
   diagrams are mostly trivial (user, partner, concept); icons rarely convey the action type; some candidates are
   tone-deaf or pushy (EVALUATION §6). Browser behaviour not yet checked by a person.
+- Evolution Explorer (real model, three scenarios, EVALUATION §8): topic labels/boundaries vary between runs; topics
+  sometimes are question frames ("쉬는 날 하는 일"); "deepen" is used loosely (depth capped at 2); connection labels can
+  mismatch their endpoints and connection "observed" only means an existing utterance was cited; directions are mostly
+  generic; one model call per utterance (~1.5–1.9 s median) so a 500-turn script takes minutes to build; the single-cue
+  lifecycle in Exploration Mode is a simulation, not an evaluated policy; no evidence yet that state-based suggestions
+  are better than window-based ones.
 - Lint: one pre-existing `react(set-state-in-effect)` warning in `useLiveVoice.ts` (initial status load).
 - Stray git-ignored leftovers (deletion needs approval): `topicflow/frontend/backend/.venv`, `topicflow/tools/__pycache__`.
 
 ## Next Steps
 
+0. Evolution Explorer: browser check by a person; then decide which views are worth keeping, and whether topic
+   stability across runs matters (temperature 0 or a merge pass) before using it for study material.
 1. Open a PR (`feat/live-voice` → `main`) when the user wants; plan the merge with `feat/youtube-personalization`
    (access token checked in `session.start`, recommender files touched on both branches).
 2. Real-conversation evaluation with consent: researcher corrections (`corrected_speaker`) for diarization,
@@ -86,6 +106,18 @@ Last updated: 2026-10-15. Status labels: **implemented** (code exists), **auto-t
    (e.g. qwen2.5:14b on GPU 1 — check STT contention); partial-transcript early intervention.
 4. Optional: dedicated recommender instance (or aligned `num_ctx`) with quality re-check; split mixed-speaker
    utterances with word timestamps.
+
+## Verification (2026-10-17, Evolution Explorer)
+
+| What | Result | Kind |
+|---|---|---|
+| Backend unit tests | 163 passed (+22 evolution: continuity, deepening, transitions, returns, stable ids, interests, uncertainty, expiry, threads, directions, no future context, replay/speaker switch without calls, conditions, grounding, API) | auto |
+| Frontend tests, `tsc -b`, lint, build | 51 passed (+8 evolution derivations: trail, river, branches, interest map + speaker switch, action options, cue lifecycle, diff, suggestion consistency); type-check clean; 1 pre-existing lint warning; build OK, Evolution page is its own 43 kB chunk | auto |
+| Integration (real model) | evolution invariants 1/1 (12 turns of the blind date), Cue Engine 2/2 (engine unchanged) | auto |
+| Real-model API run on a test server (:8001) | three scenarios built (39/31/31 calls, 57–62 s), replay and speaker switch 0 extra calls, conditions + representations at two turns each (same suggestion 6/6) | scripted + human reading |
+| Views with real states | all six views rendered (SSR) at 4 turns of each scenario, 3–19 ms; 500-turn synthetic derivations ≤ 10 ms | scripted |
+| Security | secret scan of staged diffs clean; no conversation text in the test server log; `npm audit` 0; no new dependencies | auto |
+| Browser | not verified (headless Chromium needs system libraries not installed; no system packages installed) | unverified |
 
 ## Verification (2026-10-15, after the maintenance pass)
 
