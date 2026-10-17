@@ -601,7 +601,7 @@ class EvolutionService:
         base = {"condition": condition, "turn": turn, "assisted_speaker": assisted, "script_id": script.id, "cached": False}
         if condition == "window":  # the existing Exploration Mode request, unchanged
             r = await self.explore.suggest(script, turn, assisted)
-            return r | base | {"cached": r.get("cached", False),
+            return r | base | {"cached": r.get("cached", False), "candidates": [c | {"condition": "window"} for c in r.get("candidates", [])],
                                "input": {"turn_ids": r.get("context_ids", []), "state": None, "description": f"최근 {CONTEXT_WINDOW}턴"}}
         snap = await self.snapshot(script, turn) if condition == "evolution" else None
         if snap is not None and snap.get("status") == "error":

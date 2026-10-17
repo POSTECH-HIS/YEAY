@@ -298,6 +298,10 @@ def test_three_conditions_use_documented_inputs_and_state_refs_are_validated():
     assert c["state_refs"] == ["T1", "T3", "R1"] and c["state_refs_dropped"] == ["Z9"] and c["condition"] == "evolution"
     assert "<state>" in fake.requests[-1]["messages"][1]["content"]
     assert '"role": "user"' in fake.requests[-1]["messages"][1]["content"]  # interests are relative to the assisted user
+    fake.suggestions.append({"suggestions": [cand("상대의 부산 러닝 이야기를 더 듣는다.", refs=None)]})
+    win = run(evo.suggest(s, 6, "A", "window"))  # the existing Exploration Mode request, tagged with its condition
+    assert win["condition"] == "window" and win["candidates"][0]["condition"] == "window"
+    assert "condition" not in run(evo.explore.suggest(s, 6, "A"))["candidates"][0]  # its cached result is not mutated
     # cached per condition: asking again makes no call
     n = len(fake.requests)
     assert run(evo.suggest(s, 6, "A", "evolution"))["cached"] is True and len(fake.requests) == n
