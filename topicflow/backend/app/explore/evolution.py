@@ -608,7 +608,7 @@ class EvolutionService:
             return base | {"status": "error", "error": snap["update"].get("error"), "candidates": []}
         seen = visible[-1:] if condition == "current_turn" else visible[-CONTEXT_WINDOW:]
         digest = state_digest(snap, assisted) if snap is not None else None
-        key = hashlib.sha256(json.dumps([PROMPT_VERSION, EVO_PROMPT_VERSION, condition, self.explore.client.model, script.id,
+        key = hashlib.sha256(json.dumps([PROMPT_VERSION, EVO_PROMPT_VERSION, "ground-v2", condition, self.explore.client.model, script.id,
                                          turn, assisted, digest], ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:20]
         inputs = {"turn_ids": [t.id for t in seen], "state": None if snap is None else {"turn": turn, "ids": sorted(state_ids(snap))},
                   "description": "마지막 발화 1개만" if condition == "current_turn" else f"최근 {CONTEXT_WINDOW}턴 + 대화 진화 상태"}
@@ -634,8 +634,15 @@ class EvolutionService:
         except LLMError as exc:
             return base | {"status": "error", "error": exc.error_type, "candidates": []}
         self.calls += 1
-        # evidence: only turns the model was given; key terms: only words that occur in what it was given
-        candidates, dropped = validate_candidates(parsed.suggestions, {t.id for t in seen}, " ".join(t.text for t in seen))
+        # evidence: only turns the model was given. Key terms: words of what it was given — for the evolution condition
+        # that includes the earlier turns the state summarises (all <= turn) and state labels the reducer marked
+        # observed (lexically present in an utterance); inferred labels are not conversation words and stay rejected.
+        grounding = " ".join(t.text for t in seen)
+        if snap is not None:
+            observed = [t["label"] for t in snap["topics"] if t["support"] == "observed"]
+            observed += [i["label"] for i in snap["interests"] if i["kind"] == "stated"]
+            grounding = " ".join([t.text for t in visible] + observed)
+        candidates, dropped = validate_candidates(parsed.suggestions, {t.id for t in seen}, grounding)
         if snap is not None:
             ids = state_ids(snap)
             for c in candidates:

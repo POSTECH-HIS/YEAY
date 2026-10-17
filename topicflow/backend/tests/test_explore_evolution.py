@@ -362,3 +362,20 @@ def test_depth_is_capped_and_transition_like_connection_labels_are_dropped():
     assert out["connections"] == [] and out["update"]["dropped"][-1]["reason"] == "label_repeats_a_topic"
     assert state["connections"] == []
     assert any(d["reason"] == "depth_cap_made_sibling" for d in state["update"]["dropped"])
+
+
+def test_evolution_condition_grounds_key_terms_in_earlier_turns_and_observed_state_labels_only():
+    fake = FakeOllama(suggestions=[{"suggestions": [
+        cand("러닝 이야기를 다시 꺼낸다.", refs=("T1",), ev=("t7",), terms=("러닝",)),  # observed topic label / earlier turns
+        cand("마라톤 대회 이야기를 꺼낸다.", refs=("T1",), ev=("t7",), terms=("마라톤 대회",)),  # nowhere in the conversation
+    ]}])
+    _, evo = fake.services()
+    s = parse_script("\n".join(["A: 요즘 러닝해요."] + [f"{'B' if i % 2 else 'A'}: 다른 이야기 {i}번째예요" for i in range(1, 18)]), "long.txt")
+    for i in range(1, 19):
+        evo._put(evo.chain_keys(s, i)[-1], {**empty_state(), "turn": i, "topics": [
+            {"id": "T1", "label": "러닝", "parent": None, "support": "observed", "status": "dormant", "first_turn": 1, "last_turn": 1,
+             "mentions": [1], "returns": [], "evidence": ["t1"]}], "counters": {"T": 1, "R": 0, "I": 0, "Q": 0, "D": 0, "X": 0}})
+    r = run(evo.suggest(s, 18, "A", "evolution"))
+    assert "t1" not in r["input"]["turn_ids"]  # outside the 16-turn window, but summarised by the state
+    assert [c["action"] for c in r["candidates"]] == ["러닝 이야기를 다시 꺼낸다."]
+    assert r["dropped"][0]["reason"] == "key_terms_not_in_conversation"
