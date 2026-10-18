@@ -14,12 +14,17 @@ from fastapi import FastAPI, HTTPException, Request
 from ..config import Settings
 from ..voice.routes import origin_allowed
 from .evolution import EvolutionService
-from .schemas import ICONS, PROMPT_VERSION, ConditionSuggestRequest, EvolutionRequest, ParseRequest, RepresentRequest, SuggestRequest
+from .schemas import (
+    ICONS, PROMPT_VERSION, RELATIONAL_STRUCTURES, RUN_PATTERN, SOCIAL_ACTS, STRATEGY_PROMPT_VERSION, ConditionSuggestRequest,
+    EvolutionRequest, ExplainRequest, ParseRequest, RepresentRequest, SuggestRequest,
+)
 from .library import ScenarioLibrary
 from .script import MAX_SCRIPT_BYTES, Script, ScriptError, detect_format, parse_script
 from .service import CATEGORY_KO, ExploreService
 
 _NAME = re.compile(r"^[A-Za-z0-9_.-]{1,80}\.txt$")
+_TRACE_ID = re.compile(r"^[0-9a-f]{16}$")
+_RUN = re.compile(RUN_PATTERN)
 MAX_SCRIPTS = 32
 
 
@@ -62,7 +67,11 @@ def add_explore_routes(app: FastAPI, service: ExploreService | None, settings: S
                 "categories": CATEGORY_KO, "icons": {k: v[0] for k, v in ICONS.items()},
                 "llm_calls": None if service is None else service.calls, "library_problems": len(library.problems),
                 "generation": None if service is None else service.generation_config(),
-                "evolution": None if evolution is None else evolution.config() | {"llm_calls": evolution.calls}}
+                "evolution": None if evolution is None else evolution.config() | {"llm_calls": evolution.calls},
+                "strategy_prompt_version": STRATEGY_PROMPT_VERSION, "social_acts": SOCIAL_ACTS,
+                "relational_structures": {k: v["ko"] for k, v in RELATIONAL_STRUCTURES.items()},
+                "traces": None if service is None else {"stored": len(service.traces), "limit": service.traces.limit,
+                                                        "prompts_captured": service.capture_prompts}}
 
     @app.get("/api/explore/library")
     async def list_library() -> list[dict]:
@@ -116,7 +125,7 @@ def add_explore_routes(app: FastAPI, service: ExploreService | None, settings: S
         check_origin(request)
         svc = require()
         script = script_or_404(body.script, body.turn)
-        return await svc.suggest(script, body.turn, body.assisted_speaker)
+        return await svc.suggest(script, body.turn, body.assisted_speaker, body.run)
 
     @app.post("/api/explore/representations")
     async def representations(request: Request, body: RepresentRequest) -> dict:
@@ -125,9 +134,66 @@ def add_explore_routes(app: FastAPI, service: ExploreService | None, settings: S
         svc = require()
         script = script_or_404(body.script, body.turn)
         try:
-            return await svc.represent(script, body.turn, body.assisted_speaker, body.suggestion)
+            return await svc.represent(script, body.turn, body.assisted_speaker, body.suggestion, body.run)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from None
+
+    @app.post("/api/explore/strategies")
+    async def strategies(request: Request, body: RepresentRequest) -> dict:
+        """Stage 2b: the same selected action in information-type strategies (anchor, action, relation, scaffold...)."""
+        check_origin(request)
+        svc = require()
+        script = script_or_404(body.script, body.turn)
+        try:
+            return await svc.strategies(script, body.turn, body.assisted_speaker, body.suggestion, body.run)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
+
+    @app.post("/api/explore/explain")
+    async def explain(request: Request, body: ExplainRequest) -> dict:
+        """Model-generated, post-hoc explanation of a suggestion or of one generated representation (on demand)."""
+        check_origin(request)
+        svc = require()
+        script = script_or_404(body.script, body.turn)
+        try:
+            return await svc.explain(script, body.turn, body.assisted_speaker, body.suggestion, body.target, body.run)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
+        except LookupError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from None
+
+    @app.get("/api/explore/traces/{trace_id}")
+    async def get_trace(request: Request, trace_id: str) -> dict:
+        """Full generation trace (exact model requests, raw outputs, validation, stage timings). Memory only."""
+        check_origin(request)
+        svc = require()
+        trace = svc.traces.get(trace_id) if _TRACE_ID.match(trace_id) else None
+        if trace is None:
+            raise HTTPException(status_code=404, detail="trace not retained (bounded in-memory store, or cleared)")
+        return trace
+
+    @app.delete("/api/explore/traces")
+    async def clear_traces(request: Request) -> dict:
+        check_origin(request)
+        return {"cleared": require().traces.clear()}
+
+    @app.post("/api/explore/runs/{run}/cancel")
+    async def cancel_run(request: Request, run: str) -> dict:
+        """Fresh Inference: no further model request is sent for this run (one already sent finishes on the server)."""
+        check_origin(request)
+        svc = require()
+        if not _RUN.match(run):
+            raise HTTPException(status_code=422, detail="invalid run id")
+        svc.runs.cancel(run)
+        return svc.runs.info(run)
+
+    @app.get("/api/explore/runs/{run}")
+    async def run_info(run: str) -> dict:
+        svc = require()
+        info = svc.runs.info(run) if _RUN.match(run) else None
+        if info is None:
+            raise HTTPException(status_code=404, detail="unknown run")
+        return info
 
     @app.post("/api/explore/evolution")
     async def evolution_state(request: Request, body: EvolutionRequest) -> dict:
@@ -135,7 +201,7 @@ def add_explore_routes(app: FastAPI, service: ExploreService | None, settings: S
         check_origin(request)
         require()
         script = script_or_404(body.script, body.turn)
-        return await evolution.snapshot(script, body.turn)
+        return await evolution.snapshot(script, body.turn, body.run)
 
     @app.post("/api/explore/evolution/suggestions")
     async def evolution_suggestions(request: Request, body: ConditionSuggestRequest) -> dict:
@@ -143,4 +209,4 @@ def add_explore_routes(app: FastAPI, service: ExploreService | None, settings: S
         check_origin(request)
         require()
         script = script_or_404(body.script, body.turn)
-        return await evolution.suggest(script, body.turn, body.assisted_speaker, body.condition)
+        return await evolution.suggest(script, body.turn, body.assisted_speaker, body.condition, body.run)

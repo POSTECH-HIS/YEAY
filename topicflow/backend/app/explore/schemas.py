@@ -164,8 +164,107 @@ class LLMRepresentations(BaseModel):
     pictorial: LLMPictorial
 
 
+# ---------------------------------------------------------------- stage 2b: information-type strategies (taxonomy)
+# The same fixed suggestion in strategies that differ in WHAT kind of information they carry, not in length:
+# a semantic anchor (concept only), a social action (action only, fixed vocabulary), a relational structure (typed
+# visual spec rendered deterministically), an utterance scaffold (an unfinished opening), a ready-to-say response
+# (baseline) and a context phrase used by progressive disclosure. Separate call and prompt version, so the existing
+# seven formats (explore-v5) stay unchanged and reproducible.
+
+STRATEGY_PROMPT_VERSION = "strategy-v1"
+
+# Social acts (id -> Korean label). Fixed so an action cue cannot smuggle a topic in, and so it can be checked.
+SOCIAL_ACTS: dict[str, str] = {
+    "empathize": "공감", "acknowledge": "맞장구·인정", "share_experience": "경험 공유", "ask_more": "더 묻기",
+    "ask_opinion": "생각 묻기", "clarify": "확인하기", "express_interest": "관심 표현", "compliment": "칭찬",
+    "connect_interests": "관심사 잇기", "find_common_ground": "공통점 찾기", "suggest_together": "함께하기 제안",
+    "answer": "답하기", "change_topic": "화제 전환", "return_topic": "앞 화제로 돌아가기", "respect_boundary": "선 존중",
+    "repair": "수습하기", "offer_help": "도움 제안", "propose_collaboration": "협업 제안",
+}
+ActId = Literal[tuple(SOCIAL_ACTS)]  # type: ignore[valid-type]
+
+# Acts that are consistent with each suggestion category (a mismatch is reported, never corrected).
+CATEGORY_ACTS: dict[str, set[str]] = {
+    "follow_up_question": {"ask_more", "ask_opinion", "express_interest", "clarify"},
+    "show_interest": {"express_interest", "ask_more", "acknowledge", "compliment"},
+    "shared_interest": {"connect_interests", "find_common_ground", "share_experience", "suggest_together"},
+    "empathetic_acknowledgment": {"empathize", "acknowledge", "share_experience"},
+    "self_disclosure": {"share_experience", "answer", "empathize"},
+    "topic_transition": {"change_topic", "return_topic", "connect_interests"},
+    "clarification": {"clarify", "ask_more"},
+    "repair": {"repair", "acknowledge", "empathize"},
+    "boundary_respecting": {"respect_boundary", "change_topic", "acknowledge"},
+    "collaboration_opportunity": {"propose_collaboration", "suggest_together", "connect_interests", "offer_help"},
+    "other": set(SOCIAL_ACTS),
+}
+
+# Relational structures and the slots each one needs (validated deterministically; rendered by the frontend).
+# "required" must be filled; "used" are the slots the renderer draws (anything else filled is reported, not drawn).
+RELATIONAL_STRUCTURES: dict[str, dict] = {
+    "concept_link": {"ko": "개념 연결", "required": ("left", "right", "relation"), "used": ("left", "right", "relation")},
+    "shared_overlap": {"ko": "공통 관심 겹침", "required": ("left", "right", "center"), "used": ("left", "right", "center")},
+    "question_direction": {"ko": "질문 방향", "required": ("center",), "used": ("center", "relation")},
+    "perspective_contrast": {"ko": "관점 비교", "required": ("left", "right"), "used": ("left", "right", "center")},
+    "action_choice": {"ko": "대화 행동 선택지", "required": ("center", "options"), "used": ("center", "options")},
+    "topic_bridge": {"ko": "주제 이어가기", "required": ("left", "right", "relation"), "used": ("left", "right", "relation")},
+    "context_reference": {"ko": "앞선 맥락 참조", "required": ("left", "right"), "used": ("left", "right", "relation")},
+}
+StructureId = Literal[tuple(RELATIONAL_STRUCTURES)]  # type: ignore[valid-type]
+
+
+RELATIONAL_LABEL_MAX = 30  # schema limit per slot; Ollama's grammar cuts longer text, so hitting it = truncated
+RELATIONAL_RELATION_MAX = 20
+
+
+class LLMRelational(BaseModel):
+    # field order = generation order: the model fills the structure BEFORE judging whether it fits (with the verdict
+    # first, qwen2.5-7b declared 9 of 11 suggestions "not applicable" while filling sensible slots; measured)
+    structure: StructureId  # type: ignore[valid-type]
+    structure_reason: str = Field(max_length=80)  # why this structure fits the suggestion (model-stated)
+    left: str = Field(max_length=RELATIONAL_LABEL_MAX)
+    right: str = Field(max_length=RELATIONAL_LABEL_MAX)
+    center: str = Field(max_length=RELATIONAL_LABEL_MAX)
+    relation: str = Field(max_length=RELATIONAL_RELATION_MAX)
+    options: list[str] = Field(max_length=3)
+    applicable: bool
+    limitation: str = Field(max_length=120)
+
+
+class LLMStrategies(BaseModel):
+    # field order = generation order: the ready-made response comes last so it cannot shape the other strategies
+    anchor: str = Field(min_length=1, max_length=30)
+    acts: list[ActId] = Field(min_length=1, max_length=2)  # type: ignore[valid-type]
+    context: str = Field(max_length=50)
+    relational: LLMRelational
+    scaffold: str = Field(max_length=30)
+    ready_response: str = Field(max_length=160)
+
+
+# ---------------------------------------------------------------- model-generated explanation (on demand)
+# A short, post-hoc description written by the model about observable evidence and design choices. It is NOT the
+# execution trace and not a verified causal account of how the outputs were produced; no hidden reasoning is requested.
+
+EXPLAIN_PROMPT_VERSION = "explain-v1"
+
+
+class LLMSuggestionExplanation(BaseModel):
+    observed_evidence: str = Field(max_length=160)  # what was actually said (cites utterance ids)
+    interpretation: str = Field(max_length=140)  # what the suggestion assumes beyond the words
+    why_now: str = Field(max_length=120)
+    uncertainty: str = Field(max_length=120)
+
+
+class LLMFormatExplanation(BaseModel):
+    communicates: str = Field(max_length=120)
+    preserves: str = Field(max_length=120)
+    omits: str = Field(max_length=120)
+    ambiguity: str = Field(max_length=120)
+    agency_note: str = Field(max_length=120)  # how much it decides the user's words for them
+
+
 SUGGESTIONS_SCHEMA = LLMSuggestions.model_json_schema()
 REPRESENTATIONS_SCHEMA = LLMRepresentations.model_json_schema()
+STRATEGIES_SCHEMA = LLMStrategies.model_json_schema()
 
 
 # ---------------------------------------------------------------- API bodies
@@ -183,16 +282,29 @@ class SuggestionIn(BaseModel):
     rationale: str = Field(default="", max_length=120)
 
 
+RUN_PATTERN = r"^[A-Za-z0-9_-]{1,40}$"
+
+
 class SuggestRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     script: str = Field(pattern=r"^[0-9a-f]{16}$")  # script id returned by /parse or /scripts/{name}
     turn: int = Field(ge=1, le=2000)  # 1-based index of the last utterance the model may see
     assisted_speaker: Literal["A", "B"] = "A"
+    # Fresh Inference run: an isolated cache namespace (nothing generated outside this run is reused). None = shared cache.
+    run: str | None = Field(default=None, pattern=RUN_PATTERN)
 
 
 class RepresentRequest(SuggestRequest):
     suggestion: SuggestionIn
+
+
+EXPLAIN_TARGETS = ("suggestion", "keyword", "short_text", "full_sentence", "icon_only", "icon_label", "diagram", "pictorial",
+                   "semantic_anchor", "social_action", "relational", "scaffold", "ready_response", "progressive")
+
+
+class ExplainRequest(RepresentRequest):
+    target: Literal[EXPLAIN_TARGETS] = "suggestion"  # type: ignore[valid-type]
 
 
 class ParseRequest(BaseModel):
@@ -211,6 +323,7 @@ class EvolutionRequest(BaseModel):
 
     script: str = Field(pattern=r"^[0-9a-f]{16}$")
     turn: int = Field(ge=0, le=2000)  # state after this turn (0 = before the first utterance)
+    run: str | None = Field(default=None, pattern=RUN_PATTERN)
 
 
 class ConditionSuggestRequest(SuggestRequest):

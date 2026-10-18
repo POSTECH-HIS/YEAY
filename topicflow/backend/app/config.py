@@ -114,6 +114,9 @@ class Settings:
     explore_enabled: bool = True
     explore_script_dir: Path = BACKEND_DIR / "data"  # conversation scripts (*.txt); git-ignored
     explore_timeout_s: float = 60.0
+    # Research inspector: keep the exact model requests and raw outputs in memory-only traces (bounded LRU, never on disk)
+    explore_trace_prompts: bool = True
+    explore_trace_limit: int = 600
 
     cue_categories: tuple[str, ...] = ("concept_connection", "analogy", "interest_alignment", "question_direction", "topic_transition")
 
@@ -180,6 +183,8 @@ class Settings:
             explore_enabled=_bool("EXPLORE_ENABLED", d.explore_enabled),
             explore_script_dir=_path("EXPLORE_SCRIPT_DIR", d.explore_script_dir),
             explore_timeout_s=_float("EXPLORE_TIMEOUT_S", d.explore_timeout_s),
+            explore_trace_prompts=_bool("EXPLORE_TRACE_PROMPTS", d.explore_trace_prompts),
+            explore_trace_limit=max(10, _int("EXPLORE_TRACE_LIMIT", d.explore_trace_limit)),
             cue_warmup=_bool("CUE_WARMUP", d.cue_warmup),
             cue_context_utterances=_int("CUE_CONTEXT_UTTERANCES", d.cue_context_utterances),
             cue_min_utterances=_int("CUE_MIN_UTTERANCES", d.cue_min_utterances),

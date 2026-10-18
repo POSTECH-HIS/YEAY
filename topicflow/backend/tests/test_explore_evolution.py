@@ -230,7 +230,9 @@ def test_no_future_context_reaches_the_model_and_prefix_states_do_not_depend_on_
     fake2 = FakeOllama()
     _, evo2 = fake2.services()
     a = run(evo2.snapshot(other, 6))
-    strip = lambda x: {k: v for k, v in x.items() if k not in ("script_id", "cached", "computed_steps")}
+    provenance = ("trace_id", "trace", "generated_at")  # per-run execution metadata (ids, timestamps), not state
+    strip = lambda x: {k: ({j: w for j, w in v.items() if j not in provenance} if k == "update" else v) for k, v in x.items()
+                       if k not in ("script_id", "cached", "computed_steps", "cache_status")}
     assert strip(a) == strip(snaps[6])
 
 

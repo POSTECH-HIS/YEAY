@@ -537,75 +537,104 @@ class EvolutionService:
         while len(self._cache) > CACHE_SIZE:
             self._cache.popitem(last=False)
 
-    def chain_keys(self, script: Script, turn: int) -> list[str]:
-        """Key of snapshot i = hash(key i-1, turn i): depends on exactly turns 1..i and the model configuration."""
-        h = hashlib.sha256(json.dumps([EVO_PROMPT_VERSION, self.explore.client.model, EVO_OPTIONS, EVO_RECENT_UTTERANCES,
-                                       RECENT_TURNS, CONNECTION_TTL, DIRECTION_MISSES, THREAD_STALE, TRIVIAL_CHARS]).encode()).hexdigest()
+    def chain_keys(self, script: Script, turn: int, run: str | None = None) -> list[str]:
+        """Key of snapshot i = hash(key i-1, turn i): depends on exactly turns 1..i and the model configuration. A Fresh
+        Inference run seeds its own chain, so it starts from the empty state and reuses nothing from other runs."""
+        seed = [EVO_PROMPT_VERSION, self.explore.client.model, EVO_OPTIONS, EVO_RECENT_UTTERANCES, RECENT_TURNS, CONNECTION_TTL,
+                DIRECTION_MISSES, THREAD_STALE, TRIVIAL_CHARS] + ([run] if run else [])
+        h = hashlib.sha256(json.dumps(seed).encode()).hexdigest()
         keys = []
         for t in script.turns[:turn]:
             h = hashlib.sha256((h + json.dumps([t.speaker, t.text], ensure_ascii=False)).encode()).hexdigest()
             keys.append(h[:24])
         return keys
 
-    async def snapshot(self, script: Script, turn: int) -> dict:
+    async def snapshot(self, script: Script, turn: int, run: str | None = None) -> dict:
         """State after `turn` (0 = before the first utterance). Missing prefixes are computed in order; a transport
-        error stops the chain and is returned (not cached) so a retry recomputes it."""
+        error or a cancelled run stops the chain and is returned (not cached) so a retry recomputes it."""
         if turn <= 0:
-            return self._public(empty_state(), script, 0, cached=True, computed=0)
+            return self._public(empty_state(), script, 0, cached=True, computed=0, run=run)
         if len(self._locks) > 64:  # scripts are bounded upstream; drop idle locks of evicted ones
             self._locks = {k: v for k, v in self._locks.items() if v.locked()}
-        lock = self._locks.setdefault(script.id, asyncio.Lock())
+        lock = self._locks.setdefault(f"{script.id}:{run or ''}", asyncio.Lock())
         async with lock:
-            keys = self.chain_keys(script, turn)
+            keys = self.chain_keys(script, turn, run)
             k = turn
             while k > 0 and self._get(keys[k - 1]) is None:
                 k -= 1
             state = self._get(keys[k - 1]) if k else empty_state()
             computed = 0
             for i in range(k + 1, turn + 1):
-                state = await self._step(state, script.upto(i))
+                state = await self._step(state, script.upto(i), run)
                 computed += 1
                 if state["update"]["source"] == "error":
-                    return self._public(state, script, i, cached=False, computed=computed) | {"status": "error"}
+                    return self._public(state, script, i, cached=False, computed=computed, run=run) | {"status": "error"}
                 self._put(keys[i - 1], state)
-            return self._public(state, script, turn, cached=computed == 0, computed=computed)
+            return self._public(state, script, turn, cached=computed == 0, computed=computed, run=run)
 
-    def _public(self, state: dict, script: Script, turn: int, cached: bool, computed: int) -> dict:
+    def _public(self, state: dict, script: Script, turn: int, cached: bool, computed: int, run: str | None = None) -> dict:
         return state | {"status": "ok", "script_id": script.id, "turn": turn, "cached": cached, "computed_steps": computed,
-                        "config": self.config()}
+                        "cache_status": "hit" if cached else "miss", "run": run, "config": self.config()}
 
-    async def _step(self, prev: dict, visible: list[Turn]) -> dict:
+    async def _step(self, prev: dict, visible: list[Turn], run: str | None = None) -> dict:
         new = visible[-1]
+        trace = self.explore.trace("state_update", run, turn=new.index)
         if is_trivial(new):
-            return reduce(prev, visible, None, "carry_forward")
+            trace.stage("skip:carry_forward", "skipped", 0.0, reason="backchannel or short non-question utterance: no model call")
+            return self._reduce(trace, prev, visible, None, "carry_forward")
+        if self.explore.runs.cancelled(run):
+            trace.stage("llm:state_update", "cancelled", 0.0)
+            return self._failed(trace, prev, new, "cancelled")
+        t = trace.timer()
+        messages, schema = evolution_messages(prev, visible), evolution_schema(prev)
+        trace.stage("context", "ok", trace.since(t), state_turn=prev["turn"], recent_turn_ids=[x.id for x in visible[:-1][-EVO_RECENT_UTTERANCES:]],
+                    new_turn_id=new.id, schema="LLMEvolutionUpdate (ids restricted to the current state)")
         try:
-            parsed, ms, stats = await self.explore._call(evolution_messages(prev, visible), evolution_schema(prev), LLMEvolutionUpdate,
-                                                         EVO_OPTIONS["num_predict"], EVO_OPTIONS["temperature"])
+            parsed, ms, stats = await self.explore._call(messages, schema, LLMEvolutionUpdate, EVO_OPTIONS["num_predict"],
+                                                         EVO_OPTIONS["temperature"], trace=trace, stage="llm:state_update",
+                                                         prompt_version=EVO_PROMPT_VERSION, run=run)
         except LLMInvalidOutput:  # a model outcome (invalid twice): carried forward, reported, cached
             self.calls += 2
-            return reduce(prev, visible, None, "invalid_output", {"error": "invalid_output"})
-        except LLMError as exc:  # unavailable / timeout / busy: not a result
-            out = copy.deepcopy(prev)
-            out.update(turn=new.index, events=[], update={"source": "error", "error": exc.error_type})
-            return out
+            return self._reduce(trace, prev, visible, None, "invalid_output", {"error": "invalid_output"})
+        except LLMError as exc:  # unavailable / timeout / busy / cancelled: not a result
+            return self._failed(trace, prev, new, exc.error_type)
         self.calls += 1
         log.info("explore evolution turn=%d ms=%d", new.index, ms)
-        return reduce(prev, visible, parsed, "model", {"latency_ms": ms, "prompt_tokens": stats.get("prompt_tokens"),
-                                                       "output_tokens": stats.get("output_tokens")})
+        return self._reduce(trace, prev, visible, parsed, "model", {"latency_ms": ms, "prompt_tokens": stats.get("prompt_tokens"),
+                                                                    "output_tokens": stats.get("output_tokens")})
+
+    def _reduce(self, trace, prev: dict, visible: list[Turn], upd, source: str, info: dict | None = None) -> dict:
+        t = trace.timer()
+        state = reduce(prev, visible, upd, source, info)
+        trace.stage("reduce", "ok", trace.since(t), events=len(state["events"]), dropped=len(state["update"].get("dropped", [])),
+                    note="deterministic merge: ids, labels, epistemic status, expiry")
+        state["update"] |= self.explore.finish(trace)
+        return state
+
+    def _failed(self, trace, prev: dict, new: Turn, error: str) -> dict:
+        out = copy.deepcopy(prev)
+        out.update(turn=new.index, events=[], update={"source": "error", "error": error, **self.explore.finish(trace)})
+        return out
 
     # ---- Layer B: suggestions under three documented input conditions ----
 
-    async def suggest(self, script: Script, turn: int, assisted: str, condition: str) -> dict:
+    async def suggest(self, script: Script, turn: int, assisted: str, condition: str, run: str | None = None) -> dict:
         visible = script.upto(turn)
         partner = "B" if assisted == "A" else "A"
-        base = {"condition": condition, "turn": turn, "assisted_speaker": assisted, "script_id": script.id, "cached": False}
+        base = {"condition": condition, "turn": turn, "assisted_speaker": assisted, "script_id": script.id, "cached": False, "run": run}
         if condition == "window":  # the existing Exploration Mode request, unchanged
-            r = await self.explore.suggest(script, turn, assisted)
+            r = await self.explore.suggest(script, turn, assisted, run)
             return r | base | {"cached": r.get("cached", False), "candidates": [c | {"condition": "window"} for c in r.get("candidates", [])],
                                "input": {"turn_ids": r.get("context_ids", []), "state": None, "description": f"최근 {CONTEXT_WINDOW}턴"}}
-        snap = await self.snapshot(script, turn) if condition == "evolution" else None
+        trace = self.explore.trace("condition_suggestion", run, turn=turn, assisted_speaker=assisted, condition=condition)
+        t = trace.timer()
+        snap = await self.snapshot(script, turn, run) if condition == "evolution" else None
+        if snap is not None:
+            trace.stage("state", "error" if snap.get("status") == "error" else "ok", trace.since(t), state_turn=snap["turn"],
+                        state_cache=snap.get("cache_status"), computed_steps=snap.get("computed_steps"),
+                        state_trace=snap["update"].get("trace_id"))
         if snap is not None and snap.get("status") == "error":
-            return base | {"status": "error", "error": snap["update"].get("error"), "candidates": []}
+            return base | {"status": "error", "error": snap["update"].get("error"), "candidates": []} | self.explore.finish(trace)
         seen = visible[-1:] if condition == "current_turn" else visible[-CONTEXT_WINDOW:]
         digest = state_digest(snap, assisted) if snap is not None else None
         key = hashlib.sha256(json.dumps([PROMPT_VERSION, EVO_PROMPT_VERSION, "ground-v2", condition, self.explore.client.model, script.id,
@@ -614,12 +643,14 @@ class EvolutionService:
                   "description": "마지막 발화 1개만" if condition == "current_turn" else f"최근 {CONTEXT_WINDOW}턴 + 대화 진화 상태"}
         base |= {"key": key, "input": inputs, "prompt_version": PROMPT_VERSION, "model": self.explore.client.model,
                  "config": self.explore.generation_config() | {"evolution": self.config()}}
-        if (hit := self._get("s:" + key)) is not None:
-            return hit | {"cached": True}
+        if (hit := self.explore.lookup(trace, key, self._get("s:" + key), run)) is not None:
+            return hit
         meaningful = [t for t in seen if len(normalize_topic(t.text)) >= TRIVIAL_CHARS]
         if not meaningful or (snap is not None and not snap["topics"]):
             # too little to build on: no forced suggestion, no model call
-            return base | {"status": "insufficient_context", "candidates": [], "dropped": []}
+            trace.stage("gate:insufficient_context", "skipped", 0.0, reason="no meaningful utterance or no topic in the state: no model call")
+            return base | {"status": "insufficient_context", "candidates": [], "dropped": []} | self.explore.finish(trace)
+        t = trace.timer()
         categories = ", ".join(CATEGORY_KO)
         user = _context(seen, assisted)
         if snap is None:
@@ -628,12 +659,14 @@ class EvolutionService:
             system, schema, model_cls = (STATE_SUGGEST_PROMPT.replace("{categories}", categories), STATE_SUGGESTIONS_SCHEMA,
                                          LLMStateSuggestions)
             user = "<state>\n" + json.dumps(digest, ensure_ascii=False) + "\n</state>\n" + user
+        trace.stage("context", "ok", trace.since(t), sent_turn_ids=[x.id for x in seen], state_ids=None if snap is None else sorted(state_ids(snap)))
         try:
             parsed, ms, stats = await self.explore._call([{"role": "system", "content": system}, {"role": "user", "content": user}],
-                                                         schema, model_cls, **SUGGEST_OPTIONS)
+                                                         schema, model_cls, **SUGGEST_OPTIONS, trace=trace, stage="llm:suggestion", run=run)
         except LLMError as exc:
-            return base | {"status": "error", "error": exc.error_type, "candidates": []}
+            return base | {"status": "error", "error": exc.error_type, "candidates": []} | self.explore.finish(trace)
         self.calls += 1
+        t = trace.timer()
         # evidence: only turns the model was given. Key terms: words of what it was given — for the evolution condition
         # that includes the earlier turns the state summarises (all <= turn) and state labels the reducer marked
         # observed (lexically present in an utterance); inferred labels are not conversation words and stay rejected.
@@ -652,9 +685,12 @@ class EvolutionService:
                 c["state_support"] = "cited" if c["state_refs"] else "none"
         for c in candidates:
             c["condition"] = condition
+        trace.stage("validation:grounding", "ok" if candidates else "none", trace.since(t), proposed=len(parsed.suggestions),
+                    kept=len(candidates), dropped=[d["reason"] for d in dropped],
+                    **({"state_refs_dropped": sum(len(c["state_refs_dropped"]) for c in candidates)} if snap is not None else {}))
         result = base | {"status": "ok" if candidates else "none", "candidates": candidates, "dropped": dropped, "latency_ms": ms,
                          "prompt_tokens": stats.get("prompt_tokens"), "output_tokens": stats.get("output_tokens"),
-                         "context_ids": [t.id for t in seen], "partner": partner}
+                         "context_ids": [t.id for t in seen], "partner": partner} | self.explore.finish(trace)
         self._put("s:" + key, result)
         log.info("explore evolution suggest condition=%s turn=%d candidates=%d ms=%d", condition, turn, len(candidates), ms)
         return result

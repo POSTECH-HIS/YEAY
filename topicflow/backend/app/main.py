@@ -156,7 +156,7 @@ def create_app(
         base = settings.cue_ollama_base_url or settings.ollama_base_url
         model = settings.cue_model or settings.ollama_model
         explore_client = OllamaClient(base, model, settings.explore_timeout_s, max_concurrency=1, keep_alive=settings.cue_keep_alive)
-        explore = ExploreService(explore_client)
+        explore = ExploreService(explore_client, settings.explore_trace_prompts, settings.explore_trace_limit)
         explore_info = {"model": model, "endpoint": base}
     elif explore is not None:
         explore_info = {"model": explore.client.model}

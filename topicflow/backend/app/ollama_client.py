@@ -2,6 +2,7 @@
 
 import asyncio
 import time
+from collections.abc import Callable
 from typing import Any
 
 import httpx
@@ -25,6 +26,12 @@ class LLMBusy(LLMError):
 
 class LLMInvalidOutput(LLMError):
     error_type = "llm_invalid_output"
+
+
+class LLMCancelled(LLMError):
+    """Not sent: the research run that asked for it was cancelled (Explorer Fresh Inference)."""
+
+    error_type = "cancelled"
 
 
 class OllamaClient:
@@ -57,25 +64,28 @@ class OllamaClient:
         return content
 
     async def chat_json_stats(
-        self, messages: list[dict[str, str]], schema: dict[str, Any], options: dict[str, Any] | None = None
+        self, messages: list[dict[str, str]], schema: dict[str, Any], options: dict[str, Any] | None = None,
+        on_request: Callable[[dict[str, Any]], None] | None = None,
     ) -> tuple[str, dict[str, int | None]]:
-        """Like chat_json, plus Ollama's measured counters: prompt/output token counts and durations (ms)."""
+        """Like chat_json, plus Ollama's measured counters: prompt/output token counts and durations (ms).
+        `on_request` receives the exact request body before it is sent (research traces); it holds no credentials
+        (the local Ollama API has none) and no endpoint URL."""
+        body = {
+            "model": self.model,
+            "messages": messages,
+            "format": schema,
+            "stream": False,
+            "keep_alive": self.keep_alive,
+            "options": options or {},
+        }
         try:
             await asyncio.wait_for(self._semaphore.acquire(), timeout=self.timeout_s)
         except TimeoutError:
             raise LLMBusy() from None
         try:
-            response = await self._http.post(
-                "/api/chat",
-                json={
-                    "model": self.model,
-                    "messages": messages,
-                    "format": schema,
-                    "stream": False,
-                    "keep_alive": self.keep_alive,
-                    "options": options or {},
-                },
-            )
+            if on_request is not None:
+                on_request(body)
+            response = await self._http.post("/api/chat", json=body)
         except httpx.TimeoutException:
             raise LLMTimeout() from None
         except httpx.HTTPError:
