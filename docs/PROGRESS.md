@@ -8,7 +8,7 @@ Last updated: 2026-10-18. Status labels: **implemented** (code exists), **auto-t
 - `main` (pushed): text chat for two speakers, in-memory sessions, local Ollama topic recommendations, mobile UI.
 - `feat/youtube-personalization` (pushed, 12 commits ahead of `main`, no PR yet): Takeout extractor, interest
   profiles, personalized mode, optional YouTube search, access token. Not reviewed recently.
-- `feat/live-voice` (current branch, **pushed 2026-10-15**, `1587785` and later; no PR yet):
+- `feat/live-voice` (pushed; scenario-library commits pushed 2026-10-18 up to `cd25490`; no PR yet):
   - Live Voice Lab (mic → WebSocket → VAD → faster-whisper, partial/final), two-speaker diarization,
     Conversational Cue Engine (dashboard + Cue Simulator), topic-recommendation injection fix. Auto-tested.
   - **The user reported on 2026-10-15 that the full system was manually verified to work** (browser, microphone,
@@ -21,8 +21,8 @@ Last updated: 2026-10-18. Status labels: **implemented** (code exists), **auto-t
     (Exploration or Natural, cancellable, JSON/CSV export), explore-v5 prompt. Auto-tested; real model run on all
     six scenarios through the API (EVALUATION §7); browser UI not yet manually verified.
   - 2026-10-15 maintenance pass: behaviour-preserving refactoring and measured optimizations (below).
-- `feat/conversation-evolution` (current branch, off `feat/live-voice` at `cd25490` because the Explorer exists only
-  there; **not pushed**, see Work in Progress):
+- `feat/conversation-evolution` (off `feat/live-voice` at `cd25490` because the Explorer exists only there; pushed
+  2026-10-18):
   - 2026-10-17 **Conversation Evolution & Adaptive Cue Explorer** (`#evolution`, D21): incremental evolution state
     (topics with deepening/returns, connections, speaker interests, questions, possible directions; stable ids;
     observed / inferred / uncertain / suggested), three suggestion input conditions, six views over one state,
@@ -30,7 +30,7 @@ Last updated: 2026-10-18. Status labels: **implemented** (code exists), **auto-t
     (unit + real-model integration), real model run on three scenarios through the API (EVALUATION §8), all six
     views rendered from those real states (server-side rendering); **browser not verified** (no headless browser
     on this server, no person yet).
-- `feat/generation-inspector` (current branch, off `feat/conversation-evolution` at `3b26b90`):
+- `feat/generation-inspector` (current branch, off `feat/conversation-evolution` at `3b26b90`; pushed 2026-10-18):
   - 2026-10-18 **Generation Inspector, information-type strategies, Fresh Inference** (D22, D23): memory-only traces of
     every Explorer generation (exact request bodies captured before sending, attempts, validation, stage timings,
     cache hit/miss) shown in collapsible panels A–E in both Explorers; strategy-v1 (semantic anchor, social action,
@@ -64,14 +64,13 @@ Last updated: 2026-10-18. Status labels: **implemented** (code exists), **auto-t
 
 ## Work in Progress
 
-1. **Nothing of 2026-10-15 (scenario library) or 2026-10-17 (evolution) is pushed**: the VS Code askpass helper did
-   not answer on 2026-10-15 nor on 2026-10-17 (`git ls-remote` timed out). `origin/feat/live-voice` is at `405cf0e`;
-   local `feat/live-voice` is 6 commits ahead; `feat/conversation-evolution` exists only locally. Push both when the
-   VS Code remote session is connected. A PR to `main` is waiting for the user's go-ahead.
+1. **Pushed 2026-10-18** (secret/personal-data scan of all 16 unpushed commits clean): `feat/live-voice` (fast-forward
+   to `cd25490`), `feat/conversation-evolution` and `feat/generation-inspector` (new remote branches, stacked in that
+   order). A PR to `main` is waiting for the user's go-ahead (merge order: live-voice → conversation-evolution →
+   generation-inspector).
 2. Browser check by a person: the Explorer workflow (chooser, upload preview, batch cancel), the Evolution
    Explorer (README §8 manual check 6) and the Generation Inspector / Fresh Inference (README §8 manual check 7).
-3. `feat/generation-inspector` is local only until pushed (stacked on the unpushed `feat/conversation-evolution`;
-   see the push status in the final report of 2026-10-18).
+3. `feat/generation-inspector`: browser check by a person still open (README §8 check 7).
 
 ## Known Issues
 
