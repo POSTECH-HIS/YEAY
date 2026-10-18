@@ -277,3 +277,104 @@ Representations of the selected evolution candidate kept the same suggestion in 
   9.3 ms, other derivations 0.6 ms (Node 22, this server).
 - Browser: not verified — the headless browser cannot start on this server (missing system libraries: glib, nss,
   atk); no system packages were installed.
+
+## 9. Generation Inspector, information-type strategies and Fresh Inference (2026-10-18)
+
+Branch `feat/generation-inspector` (stacked on `feat/conversation-evolution`). Model `qwen2.5:7b-instruct` on the
+private Ollama (GPU 2, :11435), test server on :8001 with `VOICE_ENABLED=false` (GPU 2 had ~3 GB free with the cue
+model loaded). Prompt versions: explore-v5 (suggestions, 7 formats; unchanged), **strategy-v1**, **explain-v1**,
+evo-v1 (unchanged). Scripts in the session scratchpad (not committed): `real_strategies.py`, `fresh_api.py`,
+`cancel_live.py`, `ssr_check.mjs`.
+
+**Audit of the existing behaviour (before this branch)** — what is generated, cached, deterministic:
+
+| Output | How it is produced | Cached? | When inference happens |
+|---|---|---|---|
+| Cue Explorer candidates (≤ 3) | real LLM call (explore-v5), grounding validation | in-memory LRU (256), key = prompt version, model, script id, turn, assisted speaker | only on "후보 만들기" (or a batch); stepping the cursor never calls the model |
+| 7 representation formats | ONE real LLM call for the selected candidate; per-format checks | same LRU, + suggestion | on selecting a candidate |
+| Icon / diagram / pictorial pictures | deterministic SVG from the validated structured output | — | no model call |
+| Evolution state per turn | one LLM call per non-trivial utterance + deterministic reducer; backchannels carried forward | hash chain over turns 1..N (4096) | automatically while the cursor advances ("follow"), or "전체 미리 만들기" |
+| Evolution views, adaptive single cue | pure functions of the snapshots (client) | — | no model call |
+| Natural Mode | the unchanged Cue Engine via the simulator API (2 calls when SUPPORT_NOW) | none | every turn fed while stepping |
+| Batch analysis | sequential calls of the same endpoints | shares the LRU | on "Analyze Scenario" |
+
+- No hard-coded example outputs in the UI: the Scenario Library holds dialogue only (+ navigation metadata), the
+  format examples ("화분") exist only inside prompts, and the frontend contains labels and taxonomy descriptions only
+  (searched).
+- Revisiting a turn: the same request returns the cached result (no model call). It was labelled "캐시" before; now it
+  is labelled *cached* with the original generation time and trace.
+- Future-context leakage: prevented by `Script.upto(turn)`, evidence-id validation (≤ turn) and the prefix hash chain;
+  covered by unit tests, and re-checked on the real stack below (captured prompts contain ids ≤ the turn only).
+- The caches are shared across "runs", so there was no way to re-run a scenario with *new* inference without
+  restarting the backend — that is what Fresh Inference adds (run namespaces), rather than duplicating inference.
+
+**Prompt iteration for strategy-v1** (3 scenarios, A assisted; blind date t8/t20/t33, advisor t10/t22, poster
+t9/t21; stage-1 candidates differ between runs at temperature 0.5, so this is an exploratory comparison):
+
+| Version | Change | Relational outcome | Other |
+|---|---|---|---|
+| 1 | `applicable` before the slots | 10/11 "not applicable" although slots were often sensible; 6/11 concept_link | slot labels cut mid-word by the grammar's `maxLength`; A/B speaker codes in context/scaffold/response |
+| 2 | verdict after the slots; slot limits 30/20 + truncation check; category→structure hints; no A/B | 9/9 ok; question_direction and shared_overlap appear | `options` filled outside action_choice, act ids as options; scaffold "저도" copied from the example in 7/9 |
+| 3 (committed) | per-structure slot lists, unused-slot warning, topic-specific example flagged when copied | 5 ok, 3 invalid (truncated labels) of 8 | scaffolds conversation-specific; complete sentences now caught as invalid |
+
+**Fresh Inference run through the HTTP API** (`fresh_api.py`, one new run per scenario, turns 1–12, assisted A;
+per turn: suggestions → first candidate in the 7 formats → the same candidate as strategies):
+
+| Check | Result |
+|---|---|
+| every step new inference (`cache_status=miss`, `run` = the run id) | 36/36 |
+| revisiting turn 5 inside the run: cache hit, same trace, no model call | 3/3 |
+| a second run of the same turn: new inference, new trace | yes |
+| Cached Replay: second identical request is a hit, same `generated_at`, no model call | yes |
+| captured prompt = request: ids ≤ turn, model and `num_ctx` match, no endpoint/URL in the trace | yes |
+| cancelled run: `error=cancelled`, LLM call counter unchanged | yes |
+| cancel during a 25-turn evolution chain (after 4 s) | the in-flight call (4th) finished, chain stopped at turn 5, request returned after 4.9 s |
+| evolution Fresh run, one utterance at a time: exactly one new state per step | 10/10 (`computed_steps=1`, miss) |
+| same suggestion in the 7-format and strategy results | 34/34 |
+
+Latency (real model, 34 steps with a candidate): suggestions median 851 ms (614–1337), 7 formats 2425 ms
+(1987–2970), strategies 1818 ms (1343–2251); one Fresh step end to end median 5.1 s (0.9 s when no candidate,
+max 5.9 s). Evolution Fresh step (state update + evolution-condition suggestion) 0.7–3.5 s. Explanations
+0.7–1.1 s each.
+
+**Do different suggestions get different structures?** (34 strategies)
+
+| Suggestion category | Relational structure chosen |
+|---|---|
+| follow_up_question (10) | question_direction 7, shared_overlap 3 |
+| topic_transition (4) | topic_bridge 4 |
+| shared_interest (6) | concept_link 3, shared_overlap 3 |
+| show_interest (6) | concept_link 4, shared_overlap 2 |
+| collaboration_opportunity (5) | shared_overlap 2, concept_link 2, question_direction 1 |
+| clarification (3) | concept_link 3 |
+
+Four of seven structures occurred (no perspective_contrast, action_choice or context_reference in these turns).
+Examples (blind date / advisor / poster):
+
+| Suggestion | Anchor | Action | Relational | Scaffold | Ready response |
+|---|---|---|---|---|---|
+| 러닝에 대해 더 자세히 물어본다 | 러닝 | 더 묻기 | question_direction: 러닝 상세 ? | "러닝은 처음엔 어땠어요?" — **invalid** (a full question) | 러닝은 처음엔 어땠어요? |
+| 실패 사례를 공유하며 문제를 논의한다 | 제안 실패 사례 | 경험 공유 | shared_overlap: 제안 실패 ∩ 공통 경험 → 실패 사례 공유 | "제안 실패 사례를" | 제안 실패 사례를 나눠볼까요? |
+| 대화 주제를 다른 관점에서 접근 | 대화 주제 | 화제 전환 | topic_bridge: 대화 타이밍 → 큐 표현 방식 | "큐 표현 방식 말고" | 큐 타이밍에 대해 연구해볼까요? |
+| 로봇 경로 계획과 HCI의 교차점을 묻는다 | 연구 주제 | 생각 묻기 | shared_overlap: 로봇 경로 계획 ∩ HCI → 교차점 | invalid (full question) | 로봇 경로 계획과 HCI의 교차점에 대해 궁금합니다. |
+
+**Failures seen (not fixed; shown in the UI as invalid / warnings)**
+- Scaffolds: 18/34 invalid — the model often writes the whole question instead of an opening.
+- Relational: 7/34 invalid (labels truncated by the schema limit or missing slots); 13 with labels > 12 characters
+  (hard to glance); unused slots still filled in ~10; the `center` of question_direction is often a sentence.
+- The social action does not match the suggestion category in 9/34 (e.g. "경험 공유" for show_interest).
+- Ready-to-say responses sometimes invent the user's experience ("러닝해 보니, 처음엔 힘들었지만…") — a property of
+  the baseline the inspector now makes visible (agency note in the taxonomy).
+- The model's own `applicable` verdict is not informative (v1: almost always false, v3: almost always true);
+  deterministic checks are the transparent signal.
+- Model explanations are plausible but shallow and sometimes cite an early utterance; they are post-hoc text, labelled
+  as such, not evidence of how the output was produced.
+
+**Rendering (no browser on this server)**: server-side rendering (Vite SSR + `react-dom/server`) of the strategies,
+per-format details, comparison table and Generation Inspector for all 34 real results: 0 errors, median 3.8 ms per
+case (max 33 ms, first case); RunPanel (cached / fresh states) and the adaptive cue with a real snapshot rendered.
+Browser interaction (copy buttons, lazy trace loading, timers, progressive disclosure clicks) is **not verified**.
+
+**Regression**: Cue Engine integration 2/2 and evolution integration 1/1 (real model); `app.cue.evaluate` (8 scenarios)
+display latency 1.6–2.1 s (documented 1.5–2.1 s), same kinds of cues, repetition scenario still one cue. Test server
+log: no Hangul / conversation text (explore lines carry turn numbers, counts and latencies).

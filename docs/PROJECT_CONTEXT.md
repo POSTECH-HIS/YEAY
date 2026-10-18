@@ -1,6 +1,6 @@
 # TopicFlow — project context
 
-Last reviewed: 2026-10-17 (Conversation Evolution Explorer, `feat/conversation-evolution`). Code is the source of truth. Design details:
+Last reviewed: 2026-10-18 (Generation Inspector, information-type strategies, Fresh Inference; `feat/generation-inspector`). Code is the source of truth. Design details:
 `docs/LIVE_VOICE.md`; measurements: `docs/EVALUATION.md`.
 
 ## Research goals
@@ -33,6 +33,7 @@ MacBook Chrome ──SSH -L 8000:127.0.0.1:8000──▶ GPU server, FastAPI on 
   Cue Simulator: typed A/B turns ──HTTP /api/cue/sessions──▶ same Cue Engine (CueEngine.ingest, same UtteranceEvent)
   Cue Engine LLM: private Ollama 127.0.0.1:11435 on GPU 2 (scripts/run_cue_llm.sh), qwen2.5:7b-instruct
   Cue Explorer (#explore) / Evolution Explorer (#evolution): /api/explore ──▶ own client (single slot) on the same LLM
+        └─ every model request captured into memory-only traces (Generation Inspector); optional `run` = Fresh Inference namespace
 ```
 
 ### Main components (`topicflow/`)
@@ -44,8 +45,8 @@ MacBook Chrome ──SSH -L 8000:127.0.0.1:8000──▶ GPU server, FastAPI on 
 | Live Voice | `backend/app/voice/` | `protocol.py` (WS protocol v1, `UtteranceEvent`), `routes.py`, `session.py`, `vad.py`, `stt.py`, `scheduler.py`, `store.py`, `bus.py`, `service.py`, `diagnose.py` |
 | Diarization | `backend/app/voice/diarization.py`, `backend/diar/sortformer_worker.py`, `app/voice/diar_eval.py` | Worker process manager, speaker timeline, A/B identity manager, evaluation tool |
 | Cue Engine | `backend/app/cue/` | `state.py` (conversation state + evidence), `llm.py` (prompts, validation, visual graph), `engine.py` (gates, two-stage decision, lifecycle, staleness), `routes.py` (status, simulator, controls), `evaluate.py` (real-model scenario replay), `scenarios/` |
-| Explorer | `backend/app/explore/` | `script.py` (one parser), `library.py` + `scenarios/`, `service.py` (suggestions, representations), `evolution.py` (evolution state reducer, condition suggestions), `routes.py` |
-| Frontend | `frontend/src/` | `hooks/useConversation.ts`, `hooks/useLiveVoice.ts`, `audio/` (resampler, worklet, mic), `voice/liveVoiceClient.ts`, `voice/chatForwarder.ts`, `voice/cueModel.ts`, `voice/cueLayout.ts`, `components/LiveVoiceLab.tsx`, `components/CuePanel.tsx`, `components/CueView.tsx`, `components/CueSimulator.tsx`, `hooks/useCueSimulator.ts`, `components/explore/` (`ExplorerView`, `EvolutionView`, `EvolutionViews`), `explore/evolution.ts` (pure view derivations), `hooks/useExplorer.ts`, `hooks/useEvolution.ts` |
+| Explorer | `backend/app/explore/` | `script.py` (one parser), `library.py` + `scenarios/`, `service.py` (suggestions, representations, information-type strategies, explanations), `evolution.py` (evolution state reducer, condition suggestions), `trace.py` (execution traces, bounded trace store, run registry), `routes.py` |
+| Frontend | `frontend/src/` | `hooks/useConversation.ts`, `hooks/useLiveVoice.ts`, `audio/` (resampler, worklet, mic), `voice/liveVoiceClient.ts`, `voice/chatForwarder.ts`, `voice/cueModel.ts`, `voice/cueLayout.ts`, `components/LiveVoiceLab.tsx`, `components/CuePanel.tsx`, `components/CueView.tsx`, `components/CueSimulator.tsx`, `hooks/useCueSimulator.ts`, `components/explore/` (`ExplorerView`, `EvolutionView`, `EvolutionViews`, `Inspector`, `StrategyFormats`, `Comparison`, `RunPanel`), `explore/evolution.ts` (pure view derivations), `explore/taxonomy.ts` (cue design space), `explore/relationalLayout.ts`, `explore/inspect.ts`, `explore/runner.ts` (Fresh Inference state machine), `explore/runRecord.ts` (run export), `hooks/useExplorer.ts`, `hooks/useEvolution.ts`, `hooks/useRunner.ts` |
 | Scripts | `scripts/` | `fetch_voice_fixtures.py` (STT test audio), `fetch_diar_eval.py` (diarization eval set), `ui_smoke.py` |
 
 ### Data flow and time bases (Live Voice)
@@ -67,6 +68,7 @@ MacBook Chrome ──SSH -L 8000:127.0.0.1:8000──▶ GPU server, FastAPI on 
 | VAD | Silero VAD v6 (ONNX, bundled with faster-whisper) | CPU | 32 ms windows, streaming state per session |
 | Diarization | `nvidia/diar_streaming_sortformer_4spk-v2.1` (NeMo 3.0.0) | GPU 2, worker venv | chunk 6 + right context 7 frames (1.04 s input latency) |
 | Voice similarity | `nvidia/speakerverification_en_titanet_large` | same worker | centroids per model speaker; only similarities leave the worker |
+| Explorer (suggestions, 7 formats, strategies, explanations, evolution) | `qwen2.5:7b-instruct` | same private instance, own client | explore-v5, strategy-v1, explain-v1, evo-v1; median 0.85 / 2.4 / 1.8 / ~0.9 s per call (EVALUATION §9) |
 | Conversational cues | `qwen2.5:7b-instruct` (same model files) | private Ollama on GPU 2 (:11435) | two calls per cue (decision ~0.6–1.2 s, content ~0.6–1.1 s); warmed at backend start, kept resident with `CUE_KEEP_ALIVE=-1`; falls back to the system service if `CUE_OLLAMA_BASE_URL` is unset |
 
 ## Development environment
@@ -138,6 +140,18 @@ Full setup (venvs, CUDA wheels, diarization env, eval data) is in `topicflow/REA
   (`{script, turn, assisted_speaker, condition: current_turn|window|evolution}` → candidates with the condition's
   `input` description; evolution candidates carry `state_refs`; `insufficient_context` without a model call).
   `GET /api/explore/status` adds `evolution` (config + call counter).
+- Generation Inspector / strategies / Fresh Inference (same router and access rules): every explore and evolution
+  request accepts an optional `run` (`[A-Za-z0-9_-]{1,40}`): an isolated cache namespace (evolution chains start from
+  the empty state). Results carry `trace_id`, `trace` (executed stages with ms/status, per-call attempt counts),
+  `cache_status` (`hit|miss`), `generated_at`, `run`; a hit adds `request_trace` (the lookup) and keeps the original
+  trace; evolution snapshots carry these inside `update` plus top-level `cache_status`/`run`.
+  `POST /api/explore/strategies` (body as representations → `strategies`: semantic_anchor, social_action, relational
+  {structure, slots, structure_reason}, scaffold, ready_response, progressive {levels}); `POST /api/explore/explain`
+  (`+ target`: `suggestion` or a format key; 409 until that format was generated; result `kind:
+  model_generated_explanation` + disclaimer); `GET /api/explore/traces/{id}` (full trace: exact request bodies, raw
+  outputs, validation; 404 when evicted), `DELETE /api/explore/traces`; `POST /api/explore/runs/{run}/cancel`,
+  `GET /api/explore/runs/{run}`. Status adds `traces`, `social_acts`, `relational_structures`,
+  `strategy_prompt_version`.
 - Downstream (cue engine) interface: `app.state.voice.bus.subscribe(async handler(UtteranceEvent))` and
   `bus.subscribe_revisions(...)`. `UtteranceEvent` = session_id, utterance_id, text, language, source
   (`asr`|`text`), speaker, speaker_status, speaker_confidence, audio_start_ms, audio_end_ms, event_time.
@@ -156,6 +170,9 @@ Full setup (venvs, CUDA wheels, diarization env, eval data) is in `topicflow/REA
   out of git.
 - Evolution Explorer: states and condition suggestions are in-memory caches only (never written to disk); logs carry
   turn numbers and latencies, no text.
+- Generation traces (Explorer): the exact prompts (conversation text) and raw outputs, in a bounded in-memory LRU only
+  (default 600 traces; `EXPLORE_TRACE_PROMPTS=false` drops prompts), never on disk or in logs; no endpoint URL or
+  credentials in them; clearable from the API. Run exports (with prompts only when ticked) are browser downloads.
 - Speaker embeddings exist only inside the diarization worker's memory for one session.
 - Limits: 1 s per frame, 5 s inbound queue, 4 voice sessions, 2 h per session, 8 s diarization backlog;
   chat: 500 chars/turn, 16 KB bodies, 100 sessions.

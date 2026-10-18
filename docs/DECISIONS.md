@@ -222,3 +222,54 @@ decision was made; code is the source of truth if this log and the code disagree
   observed state labels (the state summarises turns outside the 16-turn window).
 - **Revisit:** if topic boundaries need to be stable across runs (temperature 0, or a two-pass merge), when a larger
   model is evaluated, or before any participant-facing use of the visualizations.
+
+### D22 · 2026-10-18 · Generation Inspector from captured requests; Fresh Inference as cache namespaces, not a second pipeline
+- **Decision:** every Explorer generation records a trace: the stages that actually ran (cache lookup, context
+  selection, model call(s) with attempts and retries, validation, deterministic merge/composition) with durations, and
+  each model request exactly as sent — captured by `OllamaClient.chat_json_stats(on_request=…)` just before the POST,
+  plus the raw output and schema-validation result per attempt. Traces live in a bounded in-memory LRU
+  (`EXPLORE_TRACE_LIMIT`, default 600) and are fetched by id (`GET /api/explore/traces/{id}`, Origin-checked);
+  `EXPLORE_TRACE_PROMPTS=false` keeps stages and timings without prompts. Results carry `trace_id`, a stage summary,
+  `cache_status`, `generated_at` and `run`; a cache hit keeps the original trace and adds `request_trace`.
+  **Fresh Inference** is an optional `run` id on every explore/evolution request: it namespaces the server caches
+  (evolution chains start from the empty state), and `POST /api/explore/runs/{run}/cancel` stops further model calls
+  (checked before every attempt and between evolution chain steps). The browser runner reveals one utterance per step
+  (manual or timed; the interval starts after a step finishes; no queue), aborts the in-flight fetch on cancel and drops
+  late results. Cached Replay is the unchanged default.
+- **Rationale:** showing a reconstructed prompt would misrepresent what the model saw; capturing the body at the
+  client boundary guarantees correspondence. The existing pipeline already did genuine incremental inference (audit in
+  EVALUATION §9); the only missing piece for "new inference on the same script" was cache isolation, so a run id is the
+  minimal, honest change (no duplicate pipeline, no fake re-generation).
+- **Alternatives:** disabling caches globally (slows ordinary exploration, changes behaviour for everyone); persisting
+  traces to disk or SQLite (conversation text at rest; not needed for in-session inspection); streaming traces over a
+  WebSocket (more surface, same information).
+- **Consequences:** traces contain conversation text in memory (bounded, cleared on restart or `DELETE
+  /api/explore/traces`); exports with prompts happen only on explicit request in the browser. Cancel cannot interrupt
+  a request Ollama is already running (it finishes; nothing after it is sent). Each fresh run adds cache entries (LRU
+  bounded). Live microphone input stays in the Live Voice Lab (UtteranceBus → Cue Engine already runs in real time);
+  the Explorer only links to it.
+- **Revisit:** if studies need persisted traces (consent + retention plan first), or if Ollama request cancellation
+  becomes available.
+
+### D23 · 2026-10-18 · Information-type strategies: one suggestion, a separate call, deterministic rendering per structure
+- **Decision:** a second representation call (`strategy-v1`, `POST /api/explore/strategies`) renders the SAME selected
+  suggestion as strategies that differ in the kind of information they carry: semantic anchor (concept only), social
+  action (1–2 acts from a fixed vocabulary, no topic), relational structure (the model picks one of seven typed
+  structures — concept link, shared overlap, question direction, perspective contrast, action choice, topic bridge,
+  context reference — and fills that structure's slots; the frontend draws each structure with its own SVG layout),
+  utterance scaffold (an unfinished opening, validated not to be a sentence), ready-to-say response (comparison
+  baseline, marked as such) and progressive disclosure (an interaction strategy composed deterministically: anchor →
+  context line + action → the suggestion). The original seven formats (explore-v5) are unchanged. The design space is
+  described in `frontend/src/explore/taxonomy.ts` (cue-taxonomy-v1) as categorical design dimensions, never scores.
+  Model explanations (`explain-v1`) are on demand and labelled as post-hoc text, separate from the trace.
+- **Rationale:** the short-text formats were mostly shorter versions of the same sentence; the research question needs
+  formats that change the *type* of information (concept vs action vs relation vs words). A separate call keeps
+  explore-v5 results reproducible and both calls receive the identical `<suggestion>` block (tested), so differences are
+  representational. Structure choice by the model + deterministic layout separates meaning, structure and rendering.
+- **Alternatives:** extending the explore-v5 schema (longer output, changes existing results); a fixed category →
+  structure mapping (simpler, but a category does not determine the relation; used only as a prompt hint); a graph
+  library or image model (heavier; generic graphs were the problem).
+- **Consequences:** one extra call per selected suggestion (~1.8 s median). The 7B model produces many invalid
+  scaffolds (complete questions) and long or truncated slot labels; these are shown as invalid / warnings, never
+  rewritten (EVALUATION §9). Whether any strategy is more usable or agency-preserving is untested (needs participants).
+- **Revisit:** after participant studies, or with a larger model (scaffold and slot-length compliance).

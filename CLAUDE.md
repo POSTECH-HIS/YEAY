@@ -51,6 +51,9 @@ conversation (Korean first). Code lives in `topicflow/`; this file is at the git
 - No user authentication exists: services bind to `127.0.0.1`; access is via SSH local port forwarding only.
   No `0.0.0.0`, no public tunnels, no exposing Vite/FastAPI/Ollama/WebSocket without explicit approval.
   Origin checks are not authentication. Keep WebSocket/audio resource limits.
+- Explorer generation traces hold exact prompts (conversation text): keep them memory-only and bounded
+  (`EXPLORE_TRACE_LIMIT`), never log or persist them, never put endpoint URLs or credentials in them; exports only on
+  explicit request in the browser.
 - Conversation data is sensitive: STT, diarization and LLM inference stay local (no external AI APIs for audio or
   transcripts); no raw audio stored by default; never log transcript text; speaker embeddings stay in memory,
   per session, never persisted or used across sessions; microphone starts only by explicit user action.
@@ -68,6 +71,8 @@ conversation (Korean first). Code lives in `topicflow/`; this file is at the git
 - GPUs (3 visible): 0 nearly full (other jobs, also the system Ollama service — leave it alone), 1 = STT
   (`STT_DEVICE_INDEX=1`), 2 = diarization (`DIAR_DEVICE_INDEX=2`) + the Cue Engine's private Ollama
   (`topicflow/scripts/run_cue_llm.sh`, 127.0.0.1:11435, `CUE_OLLAMA_BASE_URL`). Check `nvidia-smi` first.
+- Explorer-only real-stack checks can run the test server with `VOICE_ENABLED=false` when GPU 2 is tight (cue model
+  + other jobs); Live Voice changes still need the full stack.
 - A backend on `:8000` is usually the user's own running instance — do not kill or restart it; run test servers
   on another port (e.g. `TOPICFLOW_PORT=8001`).
 - The shell is zsh: unquoted `$VAR` is not word-split (use `${=VAR}`); avoid `pkill -f` patterns that match the

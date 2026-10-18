@@ -1,6 +1,6 @@
 # TopicFlow — progress
 
-Last updated: 2026-10-17. Status labels: **implemented** (code exists), **auto-tested** (automated tests pass),
+Last updated: 2026-10-18. Status labels: **implemented** (code exists), **auto-tested** (automated tests pass),
 **manual** (verified by a person in the browser), **unverified**. Measurements: `docs/EVALUATION.md`.
 
 ## Current State
@@ -30,6 +30,16 @@ Last updated: 2026-10-17. Status labels: **implemented** (code exists), **auto-t
     (unit + real-model integration), real model run on three scenarios through the API (EVALUATION §8), all six
     views rendered from those real states (server-side rendering); **browser not verified** (no headless browser
     on this server, no person yet).
+- `feat/generation-inspector` (current branch, off `feat/conversation-evolution` at `3b26b90`):
+  - 2026-10-18 **Generation Inspector, information-type strategies, Fresh Inference** (D22, D23): memory-only traces of
+    every Explorer generation (exact request bodies captured before sending, attempts, validation, stage timings,
+    cache hit/miss) shown in collapsible panels A–E in both Explorers; strategy-v1 (semantic anchor, social action,
+    relational structures drawn per structure, scaffold, ready-to-say baseline, progressive disclosure) for the same
+    suggestion; comparison table on design dimensions + annotations; on-demand model explanations (explain-v1,
+    labelled); Fresh Inference / Live Scenario Replay (run namespaces, one utterance per step, manual/timed,
+    pause/resume, cancel, run export); adaptive-cue redirect phase + per-transition evidence. Implemented,
+    auto-tested, real-stack checked through the API on three scenarios (EVALUATION §9), components rendered with real
+    results (SSR); **browser not verified**.
 
 ## Recently Completed
 
@@ -50,6 +60,7 @@ Last updated: 2026-10-17. Status labels: **implemented** (code exists), **auto-t
 | 2026-10-15 | Explorer: scenario library + txt/json/csv import; chooser, preview, playback, batch analysis; six scenarios; explore-v5 | `0e4d9f8`, `134ffcf`, `d351961`, `70775ba` |
 | 2026-10-15 | docs: README restructured; `docs/EVALUATION.md`, `docs/LIVE_VOICE.md` | see `git log` |
 | 2026-10-17 | Evolution Explorer: candidate-validation refactor, evolution model + conditions, grounding fix, window tag, UI (six views), real-model integration test, docs | `abf0568`, `931f1df`, `9320fe2`, `fde3f80`, `2f37ae2`, `166ffa7`, docs commit |
+| 2026-10-18 | Generation Inspector + strategies + Fresh Inference: backend (traces, runs, strategy-v1, explain-v1), UI, docs | `b529887`, `b5bcc6d`, docs commit |
 
 ## Work in Progress
 
@@ -57,8 +68,10 @@ Last updated: 2026-10-17. Status labels: **implemented** (code exists), **auto-t
    not answer on 2026-10-15 nor on 2026-10-17 (`git ls-remote` timed out). `origin/feat/live-voice` is at `405cf0e`;
    local `feat/live-voice` is 6 commits ahead; `feat/conversation-evolution` exists only locally. Push both when the
    VS Code remote session is connected. A PR to `main` is waiting for the user's go-ahead.
-2. Browser check by a person: the Explorer workflow (chooser, upload preview, batch cancel) and the Evolution
-   Explorer (README §8 manual check 6).
+2. Browser check by a person: the Explorer workflow (chooser, upload preview, batch cancel), the Evolution
+   Explorer (README §8 manual check 6) and the Generation Inspector / Fresh Inference (README §8 manual check 7).
+3. `feat/generation-inspector` is local only until pushed (stacked on the unpushed `feat/conversation-evolution`;
+   see the push status in the final report of 2026-10-18).
 
 ## Known Issues
 
@@ -91,10 +104,23 @@ Last updated: 2026-10-17. Status labels: **implemented** (code exists), **auto-t
   generic; one model call per utterance (~1.5–1.9 s median) so a 500-turn script takes minutes to build; the single-cue
   lifecycle in Exploration Mode is a simulation, not an evaluated policy; no evidence yet that state-based suggestions
   are better than window-based ones.
+- Information-type strategies (strategy-v1, real model, EVALUATION §9): scaffolds are often complete questions
+  (18/34 invalid); relational slot labels are often long (> 12 chars) or truncated by the schema limit (7/34 invalid);
+  unused slots still filled; the social action mismatches the category in 9/34; only 4 of 7 structures occurred;
+  ready-to-say responses can invent the user's experience; the model's `applicable` verdict is not informative.
+  All of this is shown in the UI as invalid/warnings, not corrected.
+- Fresh Inference: cancel cannot stop a request Ollama is already running (it finishes; nothing after it is sent);
+  a step with representations takes ~5 s, so timed playback is slower than natural speech; traces are evicted after
+  600 generations (LRU) — the inspector then says so.
+- Model explanations (explain-v1) are post-hoc, plausible but shallow; not evidence of how outputs were produced.
 - Lint: one pre-existing `react(set-state-in-effect)` warning in `useLiveVoice.ts` (initial status load).
 - Stray git-ignored leftovers (deletion needs approval): `topicflow/frontend/backend/.venv`, `topicflow/tools/__pycache__`.
 
 ## Next Steps
+
+0. Generation Inspector: browser check by a person (copy buttons, lazy trace loading, timed Fresh playback, cancel,
+    progressive disclosure); then decide which strategies to take into a participant study (and whether scaffolds
+    need a larger model or a stricter prompt).
 
 0. Evolution Explorer: browser check by a person; then decide which views are worth keeping, and whether topic
    stability across runs matters (temperature 0 or a merge pass) before using it for study material.
@@ -106,6 +132,20 @@ Last updated: 2026-10-17. Status labels: **implemented** (code exists), **auto-t
    (e.g. qwen2.5:14b on GPU 1 — check STT contention); partial-transcript early intervention.
 4. Optional: dedicated recommender instance (or aligned `num_ctx`) with quality re-check; split mixed-speaker
    utterances with word timestamps.
+
+## Verification (2026-10-18, Generation Inspector / strategies / Fresh Inference)
+
+| What | Result | Kind |
+|---|---|---|
+| Backend unit tests | 182 passed (+19 inspector: exact request capture, prompt/input correspondence, retries, prompt capture off, bounded store, cache-hit labelling, fresh-run isolation, fresh evolution from a clean state, cancellation before and during a chain, same suggestion block in both representation calls, strategy validation, relational slot rules, explanations on demand, no text in logs, API) | auto |
+| Frontend tests, `tsc -b`, lint, build | 62 passed (+11: scheduler no-backlog / pacing / pause / cancel / stale results, run ids, status labels, pipeline rows, evidence without future turns, relational layouts per structure, taxonomy, run export, adaptive-cue redirect + evidence); type-check clean; 1 pre-existing lint warning; main bundle unchanged (294 kB), Explorer chunks lazy | auto |
+| Integration (real model) | Cue Engine 2/2, evolution 1/1 | auto |
+| `app.cue.evaluate` (8 scenarios) | display latency 1.6–2.1 s (documented 1.5–2.1 s), same kinds of cues, repetition still one cue | scripted + human reading |
+| Real-stack API run (:8001, three scenarios, 36 Fresh steps + 10 evolution steps) | all isolation / cache-label / cancel / prompt-range checks passed (EVALUATION §9); step median 5.1 s | scripted |
+| Strategies on the real model | 34 suggestions read by hand; structures follow meaning (follow-up → question direction 7/10, transition → topic bridge 4/4); failures listed under Known Issues | human reading |
+| Components with real results (SSR) | 34 cases, 0 errors, median 3.8 ms | scripted |
+| Security | secret scan of staged diffs clean; no conversation text in the test server log; traces contain no endpoint URL; no `innerHTML`; no new dependencies | auto |
+| Browser | not verified (headless Chromium still lacks system libraries; none installed) | unverified |
 
 ## Verification (2026-10-17, Evolution Explorer)
 
