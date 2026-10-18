@@ -2,7 +2,7 @@
 // the six views. Every view is a function of the SAME snapshots (state after turn 1..N), so switching or comparing
 // views never asks the model again. Layouts are keyed by stable ids and first-appearance order (no re-layout per turn).
 
-import type { Candidate, Speaker } from './types.ts'
+import type { Candidate, Provenance, Speaker, TraceSummary } from './types.ts'
 
 export type TopicStatus = 'active' | 'context' | 'recent' | 'dormant'
 export type Support = 'observed' | 'inferred'
@@ -116,10 +116,25 @@ export interface Snapshot {
     output_tokens?: number
     question_heuristic?: boolean
     error?: string
+    // provenance of the step that produced this snapshot (backend trace store)
+    trace_id?: string
+    trace?: TraceSummary
+    generated_at?: string
+    run?: string | null
   }
   cached: boolean
+  cache_status?: 'hit' | 'miss'
+  run?: string | null
   computed_steps: number
   config?: Record<string, unknown>
+}
+
+/** The step that produced a snapshot, as a Provenance record for the Generation Inspector. */
+export function snapshotProvenance(s: Snapshot | null | undefined): (Provenance & { status: string; latency_ms?: number }) | null {
+  if (!s) return null
+  return { trace_id: s.update.trace_id, trace: s.update.trace, generated_at: s.update.generated_at, run: s.run ?? s.update.run ?? null,
+           cache_status: s.cache_status ?? (s.cached ? 'hit' : 'miss'), status: s.status, latency_ms: s.update.latency_ms,
+           ...(s.update.error ? { error: s.update.error } : {}) } as Provenance & { status: string; latency_ms?: number }
 }
 
 export type ViewKey = 'trail' | 'branches' | 'interests' | 'river' | 'actions' | 'cue'
@@ -157,7 +172,10 @@ export interface ConditionResult {
   cached: boolean
   model?: string
   prompt_version?: string
+  context_ids?: string[]
 }
+
+export type ConditionWithProvenance = ConditionResult & Provenance
 
 export const CONDITIONS: { key: Condition; label: string; detail: string }[] = [
   { key: 'current_turn', label: '마지막 발화만', detail: '현재 턴 하나만 모델에 전달' },
@@ -359,7 +377,7 @@ export function actionOptions(s: Snapshot, assisted: Speaker, candidates: StateC
 
 // ---------------------------------------------------------------- View F: adaptive single cue
 
-export type CuePhase = 'none' | 'appear' | 'remain' | 'specific' | 'replaced' | 'expired' | 'dismissed'
+export type CuePhase = 'none' | 'appear' | 'remain' | 'specific' | 'redirect' | 'replaced' | 'expired' | 'dismissed'
 
 export interface CueItem {
   key: string
@@ -370,6 +388,7 @@ export interface CueItem {
   actionText: string // action-based variant
   refs: string[] // topic ids it depends on
   born: number
+  kind?: Direction['kind'] // action direction (direction cues)
 }
 
 export interface CueStep {
@@ -378,6 +397,7 @@ export interface CueStep {
   cue: CueItem | null
   level: 'short' | 'specific'
   reason: string
+  evidence: string[] // state ids and utterance ids behind this transition (what caused it), [] when nothing changed
 }
 
 export interface Pin {
@@ -403,6 +423,7 @@ function directionCue(s: Snapshot, d: Direction): CueItem {
   return {
     key: d.id, source: 'direction', short: d.label, specific: d.label, topicText: topics.join(' · ') || d.label,
     actionText: `${DIRECTION_KO[d.kind]}: ${d.label}`, refs: d.topics.length ? d.topics : s.active_topic ? [s.active_topic] : [], born: s.turn,
+    kind: d.kind,
   }
 }
 
@@ -429,6 +450,9 @@ export function cueTimeline(history: Snapshot[], pins: Pin[], dismissed: Set<num
     const live = (ids: string[]) => ids.some((id) => ['active', 'context'].includes(tm.get(id)?.status ?? ''))
     let phase: CuePhase = cue ? 'remain' : 'none'
     let reason = ''
+    let evidence: string[] = []
+    const here = `t${s.turn}`
+    const mentioned = (ids: string[]) => ids.filter((id) => tm.get(id)?.mentions.includes(s.turn))
     if (dismissed.has(s.turn) && cue) {
       cue = null
       phase = 'dismissed'
@@ -439,6 +463,7 @@ export function cueTimeline(history: Snapshot[], pins: Pin[], dismissed: Set<num
       cue = { key: pin.key, source: 'pin', short: pin.short, specific: pin.specific, topicText: pin.topicText, actionText: pin.actionText, refs: pin.refs, born: s.turn }
       level = 'short'
       lastSupported = s.turn
+      evidence = [...pin.refs, here]
     } else {
       const best = policy.autoDirections ? bestDirection(s) : null
       if (cue && live(cue.refs)) lastSupported = s.turn
@@ -446,15 +471,22 @@ export function cueTimeline(history: Snapshot[], pins: Pin[], dismissed: Set<num
       if (cue && policy.dynamic && cue.refs.length && age >= 2 && !live(cue.refs)) {
         phase = 'expired'
         reason = '근거 주제가 더 이상 이야기되지 않음'
+        evidence = [...cue.refs, ...(s.active_topic ? [s.active_topic] : []), here]
         cue = null
       } else if (cue && age >= policy.maxAge) {
         phase = 'expired'
         reason = `${policy.maxAge}턴 동안 다시 지지되지 않음`
+        evidence = [...cue.refs]
         cue = null
       } else if (best && (!cue || (cue.source === 'direction' && cue.key !== best.id))) {
-        phase = cue ? 'replaced' : 'appear'
-        reason = `방향 ${best.id}가 ${best.streak}번 연속 제안됨`
-        cue = directionCue(s, best)
+        const prev: CueItem | null = cue
+        const next = directionCue(s, best)
+        // same topics, different kind of action (e.g. deepen -> connect): the cue changes direction, not subject
+        const redirect = !!prev && prev.kind !== undefined && prev.kind !== next.kind && next.refs.some((r) => prev.refs.includes(r))
+        phase = !prev ? 'appear' : redirect ? 'redirect' : 'replaced'
+        reason = redirect && prev ? `행동 방향이 바뀜: ${DIRECTION_KO[prev.kind!]} → ${DIRECTION_KO[next.kind!]} (방향 ${best.id})` : `방향 ${best.id}가 ${best.streak}번 연속 제안됨`
+        evidence = [best.id, ...best.topics, here]
+        cue = next
         level = 'short'
         lastSupported = s.turn
       } else if (cue && policy.dynamic && level === 'short') {
@@ -467,10 +499,13 @@ export function cueTimeline(history: Snapshot[], pins: Pin[], dismissed: Set<num
           level = 'specific'
           if (refined && d) cue = { ...c, specific: d.label }
           reason = refined ? '방향이 더 구체적으로 다듬어짐' : deeper ? '대화가 이 주제로 더 깊어짐' : '주제가 이어져 구체적인 문구로 확장'
+          const t = s.transitions.find((x) => x.turn === s.turn && x.kind === 'deepen' && c.refs.includes(x.from))
+          evidence = refined && d ? [d.id, here] : deeper && t ? [t.id, t.to, here] : [...mentioned(c.refs), here]
         }
       }
+      if (phase === 'remain' && cue) evidence = mentioned(cue.refs).length ? [...mentioned(cue.refs), here] : [] // persists because its topic was talked about now
     }
-    steps.push({ turn: s.turn, phase, cue, level, reason })
+    steps.push({ turn: s.turn, phase, cue, level, reason, evidence })
   }
   return steps
 }

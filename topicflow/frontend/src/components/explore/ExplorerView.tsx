@@ -1,14 +1,25 @@
 // Social Cue Representation Explorer (#explore). Researcher-driven, offline exploration of how ONE social
 // suggestion looks in different cue formats. Not a real-time intervention recommendation; it never touches the
 // production Cue Engine except in Natural Mode, which only replays turns through the unchanged engine.
-// Workflow: choose a scenario -> replay -> generate social suggestions -> compare representations (+ batch).
+// Workflow: choose a scenario -> replay (Cached Replay or Fresh Inference) -> generate social suggestions -> compare
+// representations of ONE suggestion (original seven formats + information-type strategies) -> inspect how each result
+// was generated (Generation Inspector) (+ batch).
 
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { useExplorer } from '../../hooks/useExplorer'
-import { ANNOTATION_TAGS, FORMATS, sourceLabel, type AnnotationTag, type FormatAnnotation, type FormatKey, type RepresentResult, type Speaker } from '../../explore/types'
+import { useRunner, type StepContext } from '../../hooks/useRunner'
+import { exportRun } from '../../explore/exportRun'
+import { DETERMINISTIC, resultStatus } from '../../explore/inspect'
+import { IDLE } from '../../explore/runner'
+import { complexityText } from '../../explore/taxonomy'
+import { FORMATS, STRATEGY_FORMATS, sourceLabel, type AnyFormatKey, type Candidate, type ExplainResult, type FormatAnnotation, type FormatKey, type RepresentResult, type Speaker, type StrategyResult } from '../../explore/types'
 import { BatchPanel } from './BatchPanel'
+import { AnnotationBox, Comparison } from './Comparison'
 import { FormatView } from './CueFormats'
+import { EvidencePanel, ExplanationBox, FormatDetails, GenerationInspector, StatusBadge } from './Inspector'
+import { RunPanel, type ReplayMode } from './RunPanel'
 import { ScriptLoader } from './ScriptLoader'
+import { StrategyView } from './StrategyFormats'
 
 const DECISION_KO: Record<string, string> = {
   NO_SUPPORT_NEEDED: '지원 불필요',
@@ -21,12 +32,6 @@ function yesNo(v: boolean | null | undefined): string {
   return v === true ? '예' : v === false ? '아니오' : '—'
 }
 
-function complexityText(c: Record<string, number> | undefined): string {
-  if (!c) return '—'
-  const names: Record<string, string> = { chars: '글자', words: '어절', icons: '아이콘', nodes: '노드', edges: '연결', elements: '요소' }
-  return Object.entries(c).map(([k, v]) => `${names[k] ?? k} ${v}`).join(' · ')
-}
-
 /** Time from the response arriving to this cell being laid out (written to the DOM directly, no re-render). */
 function RenderTime({ receivedAt }: { receivedAt?: number }) {
   const ref = useRef<HTMLSpanElement>(null)
@@ -36,36 +41,30 @@ function RenderTime({ receivedAt }: { receivedAt?: number }) {
   return <span ref={ref}>—</span>
 }
 
-function AnnotationBox({ value, onChange }: { value: FormatAnnotation | undefined; onChange: (a: FormatAnnotation) => void }) {
-  const a = value ?? { tags: [], note: '' }
-  const toggle = (t: AnnotationTag) => onChange({ ...a, tags: a.tags.includes(t) ? a.tags.filter((x) => x !== t) : [...a.tags, t] })
-  return (
-    <div className="xg-annot">
-      {ANNOTATION_TAGS.map(([t, label]) => (
-        <label key={t} className={`xg-tag${a.tags.includes(t) ? ' is-on' : ''}`}>
-          <input type="checkbox" checked={a.tags.includes(t)} onChange={() => toggle(t)} />
-          {label}
-        </label>
-      ))}
-      <input className="xg-note" value={a.note} placeholder="연구자 메모" maxLength={300} onChange={(e) => onChange({ ...a, note: e.target.value })} />
-    </div>
-  )
+interface DetailProps {
+  suggestion: Candidate | null
+  explanationFor: (k: AnyFormatKey) => ExplainResult | null
+  explaining: string | null
+  onExplain: (k: AnyFormatKey) => void
 }
 
-function Gallery({ rep, assisted, inspect, annotations, onAnnotate }: {
+function Gallery({ rep, assisted, inspect, annotations, onAnnotate, details, run }: {
   rep: RepresentResult
   assisted: Speaker
   inspect: boolean
-  annotations: Partial<Record<FormatKey, FormatAnnotation>>
-  onAnnotate: (k: FormatKey, a: FormatAnnotation) => void
+  annotations: Partial<Record<AnyFormatKey, FormatAnnotation>>
+  onAnnotate: (k: AnyFormatKey, a: FormatAnnotation) => void
+  details: DetailProps
+  run: string | null
 }) {
+  const visual = new Set<FormatKey>(['icon_only', 'icon_label', 'diagram', 'pictorial'])
   return (
     <div className="xg-grid">
       {FORMATS.map(({ key, label }) => {
         const f = rep.representations[key] as { status: string; complexity?: Record<string, number>; warnings: string[]; model_limitation?: string; topic_kept: boolean | null; action_kept: boolean | null }
         return (
           <section key={key} className={`xg-cell xg-cell--${f.status}`} aria-label={label}>
-            <h3>{label}</h3>
+            <h3>{label} <StatusBadge status={visual.has(key) ? DETERMINISTIC : resultStatus(rep, run)} /></h3>
             <div className="xg-cue">
               <FormatView k={key} reps={rep.representations} assisted={assisted} />
             </div>
@@ -90,6 +89,8 @@ function Gallery({ rep, assisted, inspect, annotations, onAnnotate }: {
               </ul>
             )}
             {inspect && <AnnotationBox value={annotations[key]} onChange={(a) => onAnnotate(key, a)} />}
+            <FormatDetails k={key} data={f as unknown as Record<string, unknown>} suggestion={details.suggestion} explanation={details.explanationFor(key)}
+              explaining={details.explaining === key} onExplain={() => details.onExplain(key)} />
           </section>
         )
       })}
@@ -97,8 +98,51 @@ function Gallery({ rep, assisted, inspect, annotations, onAnnotate }: {
   )
 }
 
-function GlancePreview({ rep, assisted }: { rep: RepresentResult; assisted: Speaker }) {
-  const [k, setK] = useState<FormatKey>('keyword')
+/** The same suggestion as information-type strategies (strategy-v1): what kind of information, not how much. */
+function StrategyGallery({ st, inspect, annotations, onAnnotate, details, run }: {
+  st: StrategyResult
+  inspect: boolean
+  annotations: Partial<Record<AnyFormatKey, FormatAnnotation>>
+  onAnnotate: (k: AnyFormatKey, a: FormatAnnotation) => void
+  details: DetailProps
+  run: string | null
+}) {
+  return (
+    <div className="xg-grid">
+      {STRATEGY_FORMATS.map(({ key, label }) => {
+        const f = st.strategies[key] as { status: string; complexity?: Record<string, number>; warnings: string[]; model_limitation?: string; topic_kept: boolean | null; action_kept: boolean | null; structure_reason?: string }
+        return (
+          <section key={key} className={`xg-cell xg-cell--${f.status}`} aria-label={label}>
+            <h3>{label} <StatusBadge status={key === 'relational' || key === 'progressive' ? DETERMINISTIC : resultStatus(st, run)} /></h3>
+            <div className="xg-cue"><StrategyView k={key} st={st.strategies} /></div>
+            <dl className="xg-meta">
+              <dt>복잡도</dt>
+              <dd>{complexityText(f.complexity)}</dd>
+              <dt>생성 / 렌더</dt>
+              <dd>{st.cached ? '캐시' : `${st.latency_ms ?? '—'} ms (6전략 한 번에)`} / <RenderTime receivedAt={st.received_at} /></dd>
+              <dt title="키워드 일치 휴리스틱입니다. 이해 여부의 판정이 아닙니다.">개념 / 행동 유지*</dt>
+              <dd>{yesNo(f.topic_kept)} / {yesNo(f.action_kept)}</dd>
+              {f.structure_reason && <><dt>구조 선택 이유 (모델)</dt><dd>{f.structure_reason}</dd></>}
+            </dl>
+            {(f.warnings.length > 0 || f.model_limitation) && (
+              <ul className="xg-warn">
+                {f.warnings.map((w) => <li key={w}>⚠ {w}</li>)}
+                {f.model_limitation && <li className="xg-warn--model">모델 메모: {f.model_limitation}</li>}
+              </ul>
+            )}
+            {inspect && <AnnotationBox value={annotations[key]} onChange={(a) => onAnnotate(key, a)} />}
+            <FormatDetails k={key} data={f as unknown as Record<string, unknown>} suggestion={details.suggestion} explanation={details.explanationFor(key)}
+              explaining={details.explaining === key} onExplain={() => details.onExplain(key)} />
+          </section>
+        )
+      })}
+    </div>
+  )
+}
+
+function GlancePreview({ rep, st, assisted }: { rep: RepresentResult; st: StrategyResult | null; assisted: Speaker }) {
+  const [k, setK] = useState<AnyFormatKey>('keyword')
+  const strategy = STRATEGY_FORMATS.find((f) => f.key === k)
   return (
     <section className="lab-panel xp" aria-label="참가자 화면 미리보기">
       <div className="lab-panel__bar">
@@ -106,14 +150,14 @@ function GlancePreview({ rep, assisted }: { rep: RepresentResult; assisted: Spea
         <span className="hint">단서만 보입니다 (설명·근거 없음)</span>
       </div>
       <div className="xp__switch" role="group">
-        {FORMATS.map(({ key, label }) => (
+        {[...FORMATS, ...(st?.status === 'ok' ? STRATEGY_FORMATS : [])].map(({ key, label }) => (
           <button key={key} type="button" className={`seg__btn${k === key ? ' is-active' : ''}`} onClick={() => setK(key)}>
             {label.split('. ')[1]}
           </button>
         ))}
       </div>
       <div className="xp__frame">
-        <FormatView k={k} reps={rep.representations} assisted={assisted} />
+        {strategy && st?.status === 'ok' ? <StrategyView k={strategy.key} st={st.strategies} /> : <FormatView k={k as FormatKey} reps={rep.representations} assisted={assisted} />}
       </div>
     </section>
   )
@@ -121,6 +165,51 @@ function GlancePreview({ rep, assisted }: { rep: RepresentResult; assisted: Spea
 
 export function ExplorerView() {
   const x = useExplorer()
+  const [replayMode, setReplayMode] = useState<ReplayMode>('cached')
+  const { generateAt, selectAt, reveal, setRun } = x
+  // Fresh Inference step: reveal exactly one utterance, then new inference for it (suggestions -> first candidate in
+  // the seven formats -> the same candidate as strategies). Errors fail the step (the runner pauses for inspection).
+  const pipeline = useCallback(async (t: number, { runId, signal, stage }: StepContext) => {
+    reveal(t)
+    const t0 = performance.now()
+    const sg = await generateAt(t, { run: runId, signal })
+    if (!sg) throw new Error('superseded')
+    stage({ name: 'llm:suggestion', status: sg.status, ms: sg.latency_ms ?? null, wall_ms: Math.round(performance.now() - t0), cache_status: sg.cache_status,
+            trace_id: sg.trace_id, generated_at: sg.generated_at, detail: `후보 ${sg.candidates.length}개` })
+    if (sg.status === 'error') throw new Error(sg.error ?? 'error')
+    if (!sg.candidates.length) return // no grounded suggestion: a valid outcome, nothing to represent
+    const r = await selectAt(sg.candidates[0], t, { run: runId, signal })
+    if (!r) throw new Error('superseded')
+    for (const [name, res] of [['llm:representation', r.represent], ['llm:strategies', r.strategies]] as const) {
+      if (!res) continue
+      stage({ name, status: res.status, ms: res.latency_ms ?? null, cache_status: res.cache_status, trace_id: res.trace_id, generated_at: res.generated_at, detail: res.error })
+      if (res.status === 'error') throw new Error(res.error ?? 'error')
+    }
+  }, [reveal, generateAt, selectAt])
+  const runner = useRunner(x.total, pipeline, setRun)
+  const changeReplayMode = (m: ReplayMode) => {
+    runner.reset()
+    setRun(null)
+    setReplayMode(m)
+    if (m === 'fresh') x.setMode('explore')
+  }
+  /** A run belongs to one script and one assisted speaker: changing either ends it. */
+  const endRun = () => {
+    if (runner.state.runId) {
+      runner.reset()
+      setRun(null)
+    }
+  }
+  const fresh = replayMode === 'fresh'
+  const runActive = fresh && runner.state.runId !== null
+  const doExport = (prompts: boolean) => {
+    if (!s) return
+    const revealed = Math.max(x.turn, ...[...x.turnResults.keys()])
+    const scenario = x.library.find((m) => m.id === s.scenario_id)
+    void exportRun({ explorer: 'cue', script: s, scenarioChecksum: scenario?.checksum ?? null, assisted: x.assisted, mode: replayMode,
+                     run: fresh ? runner.state : { ...IDLE, turn: revealed, total: x.total }, results: x.turnResults }, prompts)
+  }
+  const details: DetailProps = { suggestion: x.selected, explanationFor: x.explanationFor, explaining: x.explaining, onExplain: (k) => void x.explain(k) }
   const [inspect, setInspect] = useState(true)
   const [batchRunning, setBatchRunning] = useState(false)
   const [loaderOpen, setLoaderOpen] = useState(true)
@@ -132,6 +221,7 @@ export function ExplorerView() {
   const textOf = (id: string) => s?.turns.find((t) => t.id === id)?.text ?? ''
   const current = s && x.turn > 0 ? s.turns[x.turn - 1] : null
   const ctxWindow = x.suggest?.config?.context_window_turns ?? 16
+  const inContext = new Set(x.suggest?.context_ids ?? [])
   const [loadedKey, setLoadedKey] = useState<string | null>(null)
   if (s && loadedKey !== `${s.id}:${s.source}`) {
     setLoadedKey(`${s.id}:${s.source}`) // a newly loaded script: collapse the chooser (state adjusted during render)
@@ -172,10 +262,10 @@ export function ExplorerView() {
             current={s}
             preview={x.preview}
             disabled={batchRunning}
-            onScenario={(id) => void x.loadScenario(id)}
-            onServer={(name) => void x.loadScript(name)}
+            onScenario={(id) => { endRun(); void x.loadScenario(id) }}
+            onServer={(name) => { endRun(); void x.loadScript(name) }}
             onParse={(text, name, format, source) => void x.parsePreview(text, name, format, source)}
-            onConfirm={x.confirmPreview}
+            onConfirm={() => { endRun(); x.confirmPreview() }}
             onDiscard={x.discardPreview}
             onError={x.showError}
           />
@@ -189,7 +279,7 @@ export function ExplorerView() {
             <h2>② 대화 재생</h2>
             <label className="hint">
               지원 대상{' '}
-              <select value={x.assisted} onChange={(e) => x.setAssisted(e.target.value as Speaker)} disabled={batchRunning}>
+              <select value={x.assisted} onChange={(e) => { endRun(); x.setAssisted(e.target.value as Speaker) }} disabled={batchRunning}>
                 <option value="A">A</option>
                 <option value="B">B</option>
               </select>
@@ -198,19 +288,23 @@ export function ExplorerView() {
           {!s && <p className="empty">위에서 대화를 고르세요.</p>}
           {s && (
             <>
+              <RunPanel mode={replayMode} onMode={changeReplayMode} runner={runner} total={x.total} onExport={doExport} perTurn="사회적 제안 → 첫 제안의 7형식 → 같은 제안의 정보 유형 전략" />
+              {fresh && <p className="hint">Fresh 실행 중에는 공개된 턴까지만 되돌아가 볼 수 있어요 (다시 보기는 이 실행에서 만든 결과를 보여 주며 모델을 다시 부르지 않음).</p>}
               <div className="lab-row xe-replay">
-                <button type="button" className="btn btn--small btn--ghost" onClick={x.reset} title="턴 0으로 돌아가고 Natural Mode 상태도 초기화">초기화</button>
+                {!fresh && <button type="button" className="btn btn--small btn--ghost" onClick={x.reset} title="턴 0으로 돌아가고 Natural Mode 상태도 초기화">초기화</button>}
                 <button type="button" className="btn btn--small" onClick={() => x.setTurn(1)} disabled={x.turn === 1}>시작</button>
                 <button type="button" className="btn btn--small" onClick={() => x.setTurn(x.turn - 1)} disabled={x.turn <= 0}>◀ 이전</button>
-                <button type="button" className="btn btn--small" onClick={() => x.setTurn(x.turn + 1)} disabled={x.turn >= x.total}>다음 ▶</button>
-                {x.playing ? (
+                <button type="button" className="btn btn--small" onClick={() => x.setTurn(x.turn + 1)} disabled={x.turn >= x.total || (fresh && x.turn >= runner.state.turn)}>다음 ▶</button>
+                {!fresh && (x.playing ? (
                   <button type="button" className="btn btn--small btn--danger" onClick={() => x.setPlaying(false)}>■ 일시정지</button>
                 ) : (
                   <button type="button" className="btn btn--small" onClick={() => x.setPlaying(true)} disabled={x.turn >= x.total}>▶ 자동 재생</button>
+                ))}
+                {!fresh && (
+                  <label className="hint">
+                    간격 <input type="number" min={1} max={30} value={x.gapS} onChange={(e) => x.setGapS(Number(e.target.value))} style={{ width: 48 }} /> s
+                  </label>
                 )}
-                <label className="hint">
-                  간격 <input type="number" min={1} max={30} value={x.gapS} onChange={(e) => x.setGapS(Number(e.target.value))} style={{ width: 48 }} /> s
-                </label>
                 <label className="hint">
                   턴으로 이동 <input type="number" min={0} max={x.total} value={x.turn} onChange={(e) => x.setTurn(Number(e.target.value))} style={{ width: 56 }} /> / {x.total}
                 </label>
@@ -232,7 +326,7 @@ export function ExplorerView() {
                   <button
                     key={t.id}
                     type="button"
-                    className={`utt utt--final utt--spk-${t.speaker} xe-turn${evidence.has(t.id) ? ' utt--evidence' : ''}${t.index === x.turn ? ' is-current' : ''}`}
+                    className={`utt utt--final utt--spk-${t.speaker} xe-turn${evidence.has(t.id) ? ' utt--evidence' : ''}${inContext.has(t.id) ? ' utt--ctx' : ''}${t.index === x.turn ? ' is-current' : ''}`}
                     onClick={() => x.setTurn(t.index)}
                     title="이 턴으로 이동"
                   >
@@ -253,7 +347,7 @@ export function ExplorerView() {
           <div className="lab-panel__bar">
             <h2>③ {x.turn ? `턴 ${x.turn} 시점의 사회적 제안` : '사회적 제안 (시점을 고르세요)'}</h2>
             <span className="seg" role="group" aria-label="모드">
-              <button type="button" className={`seg__btn${x.mode === 'natural' ? ' is-active' : ''}`} onClick={() => x.setMode('natural')}>Natural Mode</button>
+              <button type="button" className={`seg__btn${x.mode === 'natural' ? ' is-active' : ''}`} onClick={() => x.setMode('natural')} disabled={fresh} title={fresh ? 'Fresh 실행은 Exploration Mode에서만' : undefined}>Natural Mode</button>
               <button type="button" className={`seg__btn${x.mode === 'explore' ? ' is-active' : ''}`} onClick={() => x.setMode('explore')}>Exploration Mode</button>
             </span>
             {x.busy && <span className="pill pill--warn">{x.busy}</span>}
@@ -279,19 +373,21 @@ export function ExplorerView() {
           ) : (
             <>
               <p className="hint">Exploration Mode는 개입 판단을 건너뛰고 지금 시점에서 가능한 사회적 행동 후보를 모읍니다(최대 3개, 근거가 없으면 더 적거나 0개). 단서 엔진 통계에는 섞이지 않아요.</p>
-              <button type="button" className="btn btn--primary btn--small" onClick={() => void x.generate()} disabled={!s || x.turn < 1 || !!x.busy || batchRunning}>
+              <button type="button" className="btn btn--primary btn--small" onClick={() => void x.generate()} disabled={!s || x.turn < 1 || !!x.busy || batchRunning || runActive}
+                title={runActive ? 'Fresh 실행이 각 턴의 추론을 실행합니다' : undefined}>
                 후보 사회적 제안 만들기
               </button>
               {x.suggest && (
                 <div className="xe-cands">
                   <p className="hint">
+                    <StatusBadge status={resultStatus(x.suggest, x.run)} />{' '}
                     {x.suggest.status === 'none' && '이 시점에는 근거 있는 제안이 없다고 판단했어요. '}
                     {x.suggest.status === 'error' && `생성 오류: ${x.suggest.error}. `}
                     {x.suggest.cached ? '캐시된 결과' : `${x.suggest.latency_ms} ms`} · 모델이 본 발화 {x.suggest.context_ids.length}개
                     {x.suggest.dropped?.length ? ` · 버린 후보 ${x.suggest.dropped.length}개 (${x.suggest.dropped.map((d) => d.reason).join(', ')})` : ''}
                   </p>
                   {x.suggest.candidates.map((c) => (
-                    <button key={c.id} type="button" className={`xe-cand${x.selected?.id === c.id ? ' is-selected' : ''}`} onClick={() => void x.select(c)} disabled={!!x.busy || batchRunning}>
+                    <button key={c.id} type="button" className={`xe-cand${x.selected?.id === c.id ? ' is-selected' : ''}`} onClick={() => void x.select(c)} disabled={!!x.busy || batchRunning || runner.state.phase === 'processing'}>
                       <span className="cue-chip cue-chip--cat">{c.category_ko}</span>
                       <span className="xe-cand__action">{c.action}</span>
                       {inspect && (
@@ -309,7 +405,7 @@ export function ExplorerView() {
 
         {/* right: preview + collection */}
         <div className="lab-side">
-          {x.represent?.status === 'ok' && <GlancePreview rep={x.represent} assisted={x.assisted} />}
+          {x.represent?.status === 'ok' && <GlancePreview rep={x.represent} st={x.strategies} assisted={x.assisted} />}
           <section className="lab-panel" aria-label="예시 모음">
             <h2>예시 모음 ({x.collection.length})</h2>
             <p className="hint">연구자 관찰용입니다. 내보낸 JSON에는 대화 내용이 들어 있으니 git에 올리지 마세요.</p>
@@ -336,10 +432,27 @@ export function ExplorerView() {
         </div>
       </div>
 
+      {x.mode === 'explore' && s && x.turn > 0 && (x.suggest || x.busy) && (
+        <GenerationInspector
+          status={<StatusBadge status={resultStatus(x.strategies ?? x.represent ?? x.suggest, x.run)} busy={!!x.busy} />}
+          parts={[
+            { part: '사회적 제안', result: x.suggest },
+            { part: '표현 7형식', result: x.represent },
+            { part: '정보 유형 전략', result: x.strategies },
+            { part: '모델 설명 (제안)', result: x.explanationFor('suggestion') },
+          ]}
+          renderRow={x.represent?.received_at !== undefined ? <tr><td>화면</td><td>브라우저 렌더링</td><td>ok</td><td><RenderTime receivedAt={x.represent.received_at} /></td><td className="gi-pipe__detail">7형식 응답 도착 → 레이아웃 (이 브라우저에서 측정)</td></tr> : undefined}
+          evidence={<EvidencePanel turns={s.turns} turn={x.turn} assisted={x.assisted} contextIds={x.suggest?.context_ids ?? []} candidate={x.selected} />}
+          explanation={x.selected
+            ? <ExplanationBox result={x.explanationFor('suggestion')} busy={x.explaining === 'suggestion'} onRequest={() => void x.explain('suggestion')} label="선택한 제안에 대한 모델 설명 요청" />
+            : <p className="hint">제안을 하나 고르면 그 제안에 대한 설명을 요청할 수 있어요. 각 표현의 설명은 표현 카드의 "표현 상세"에서 요청합니다.</p>}
+        />
+      )}
+
       {x.mode === 'explore' && x.selected && (
         <section className="lab-panel" aria-label="표현 갤러리">
           <div className="lab-panel__bar">
-            <h2>④ 표현 비교 — 같은 제안, 일곱 가지 표현</h2>
+            <h2>④ 표현 비교 — 같은 제안, 일곱 가지 표현 (기존 형식)</h2>
             <label className="lab-check lab-check--inline">
               <input type="checkbox" checked={inspect} onChange={(e) => setInspect(e.target.checked)} /> 연구자 상세 (제안·근거·메모)
             </label>
@@ -359,8 +472,30 @@ export function ExplorerView() {
           )}
           {!x.represent && <p className="hint">{x.busy ?? '표현을 기다리는 중'}</p>}
           {x.represent?.status === 'error' && <p className="alert">표현 생성 오류: {x.represent.error}</p>}
-          {x.represent?.status === 'ok' && <Gallery rep={x.represent} assisted={x.assisted} inspect={inspect} annotations={x.annotations} onAnnotate={x.annotate} />}
+          {x.represent?.status === 'ok' && <Gallery rep={x.represent} assisted={x.assisted} inspect={inspect} annotations={x.annotations} onAnnotate={x.annotate} details={details} run={x.run} />}
           <p className="hint">* 개념/행동 유형 유지는 키워드 일치로 본 휴리스틱입니다. 참가자가 이해하는지에 대한 판정이 아니며, 어느 형식이 더 낫다는 평가도 아닙니다.</p>
+        </section>
+      )}
+
+      {x.mode === 'explore' && x.selected && (
+        <section className="lab-panel" aria-label="정보 유형 전략">
+          <div className="lab-panel__bar">
+            <h2>⑤ 정보 유형 전략 — 같은 제안을 다른 종류의 정보로</h2>
+            {x.strategies && x.represent && <span className="hint">{JSON.stringify(x.strategies.suggestion) === JSON.stringify(x.represent.suggestion) ? '✓ ④와 같은 제안' : '⚠ ④와 다른 제안'}</span>}
+          </div>
+          <p className="hint">길이가 아니라 전달하는 정보의 종류가 다릅니다: 개념만(G), 행동만(H), 관계의 모양(I), 말의 첫머리(J), 그대로 말할 문장(K, 비교 기준), 단계적 펼침(L, 상호작용 전략). 제안을 충실히 담지 못하면 바꾸지 않고 한계로 표시해요.</p>
+          {!x.strategies && <p className="hint">{x.busy ?? (x.represent ? '전략을 기다리는 중' : '④ 다음에 생성돼요')}</p>}
+          {x.strategies?.status === 'error' && <p className="alert">전략 생성 오류: {x.strategies.error}</p>}
+          {x.strategies?.status === 'ok' && <StrategyGallery st={x.strategies} inspect={inspect} annotations={x.annotations} onAnnotate={x.annotate} details={details} run={x.run} />}
+        </section>
+      )}
+
+      {x.mode === 'explore' && x.selected && (x.represent?.status === 'ok' || x.strategies?.status === 'ok') && (
+        <section className="lab-panel" aria-label="표현 비교표">
+          <details className="gi-sec">
+            <summary><b>⑥ 표현 비교표 — 설계 차원과 연구자 주석</b></summary>
+            <Comparison rep={x.represent} strat={x.strategies} assisted={x.assisted} annotations={x.annotations} onAnnotate={x.annotate} />
+          </details>
         </section>
       )}
 

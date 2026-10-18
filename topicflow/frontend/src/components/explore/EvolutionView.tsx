@@ -5,17 +5,25 @@
 // same snapshots; switching or comparing views never calls the model. Reuses the Explorer's script loading, replay
 // cursor, Natural Mode (unchanged Cue Engine) and representation endpoint (useExplorer).
 
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useEvolution } from '../../hooks/useEvolution'
 import { useExplorer } from '../../hooks/useExplorer'
+import { useRunner, type StepContext } from '../../hooks/useRunner'
 import {
-  CONDITIONS, DEFAULT_POLICY, DIRECTION_KO, KIND_KO, STATUS_KO, VIEWS, cueTimeline, diffSnapshots, sameSuggestion, suggestionTopics, topicLabel,
+  CONDITIONS, DEFAULT_POLICY, DIRECTION_KO, KIND_KO, STATUS_KO, VIEWS, cueTimeline, diffSnapshots, sameSuggestion, snapshotProvenance, suggestionTopics, topicLabel,
   type CueVariant, type Pin, type Snapshot, type StateCandidate, type ViewKey,
 } from '../../explore/evolution'
-import { sourceLabel, type FormatKey, type Speaker } from '../../explore/types'
+import { exportRun } from '../../explore/exportRun'
+import { DETERMINISTIC, resultStatus } from '../../explore/inspect'
+import { IDLE } from '../../explore/runner'
+import type { TurnResults } from '../../explore/runRecord'
+import { STRATEGY_FORMATS, sourceLabel, type FormatKey, type Speaker } from '../../explore/types'
 import { FormatView } from './CueFormats'
 import { ActionView, BranchView, CueView, InterestView, RiverView, TrailView } from './EvolutionViews'
+import { EvidencePanel, ExplanationBox, FormatDetails, GenerationInspector, StatusBadge } from './Inspector'
+import { RunPanel, type ReplayMode } from './RunPanel'
 import { ScriptLoader } from './ScriptLoader'
+import { StrategyView } from './StrategyFormats'
 
 const EVENT_KO: Record<string, string> = {
   topic_new: '새 주제', topic_shift: '주제 전환', topic_deepened: '주제 심화', topic_returned: '예전 주제로 복귀', topic_faded: '주제가 잠잠해짐',
@@ -116,8 +124,64 @@ function Diagnostics({ s, prev }: { s: Snapshot; prev: Snapshot | null }) {
 
 export function EvolutionView() {
   const x = useExplorer()
-  const evo = useEvolution(x.script, x.turn, x.assisted)
+  const evo = useEvolution(x.script, x.turn, x.assisted, x.run)
   const s = x.script
+  const [replayMode, setReplayMode] = useState<ReplayMode>('cached')
+  const { reveal, selectAt, setRun } = x
+  const { build, suggest } = evo
+  // Fresh Inference step: reveal one utterance -> new state update for it (clean state, isolated namespace) -> social
+  // suggestions under the evolution condition -> first candidate in the seven formats and the strategies.
+  const pipeline = useCallback(async (t: number, { runId, signal, stage }: StepContext) => {
+    reveal(t)
+    const snap = await build(t, { signal })
+    if (!snap) throw new Error('superseded')
+    const u = snap.update
+    stage({ name: u.source === 'carry_forward' ? 'skip:carry_forward' : 'llm:state_update', status: snap.status === 'error' ? 'error' : u.source === 'carry_forward' ? 'skipped' : 'ok',
+            ms: u.latency_ms ?? null, cache_status: snap.cache_status, trace_id: u.trace_id, generated_at: u.generated_at, detail: `${u.source} · 변화 ${snap.events.length}` })
+    if (snap.status === 'error') throw new Error(u.error ?? 'error')
+    const cond = await suggest('evolution', { turn: t, signal })
+    if (!cond) throw new Error('superseded')
+    stage({ name: 'llm:suggestion', status: cond.status, ms: cond.latency_ms ?? null, cache_status: cond.cache_status, trace_id: cond.trace_id, generated_at: cond.generated_at,
+            detail: `상태 조건 · 후보 ${cond.candidates.length}` })
+    if (cond.status === 'error') throw new Error(cond.error ?? 'error')
+    if (!cond.candidates.length) return
+    const r = await selectAt(cond.candidates[0], t, { run: runId, signal })
+    if (!r) throw new Error('superseded')
+    for (const [name, res] of [['llm:representation', r.represent], ['llm:strategies', r.strategies]] as const) {
+      if (!res) continue
+      stage({ name, status: res.status, ms: res.latency_ms ?? null, cache_status: res.cache_status, trace_id: res.trace_id, generated_at: res.generated_at, detail: res.error })
+      if (res.status === 'error') throw new Error(res.error ?? 'error')
+    }
+  }, [reveal, build, suggest, selectAt])
+  const runner = useRunner(x.total, pipeline, setRun)
+  const fresh = replayMode === 'fresh'
+  const endRun = () => {
+    if (runner.state.runId) {
+      runner.reset()
+      setRun(null)
+    }
+  }
+  const changeReplayMode = (m: ReplayMode) => {
+    runner.reset()
+    setRun(null)
+    setReplayMode(m)
+    if (m === 'fresh') x.setMode('explore')
+  }
+  const turnResults = (): Map<number, TurnResults> => {
+    const out = new Map<number, TurnResults>()
+    const turns = new Set([...evo.snapshots.keys(), ...x.turnResults.keys()])
+    for (const t of [...turns].sort((a, b) => a - b)) {
+      out.set(t, { ...(x.turnResults.get(t) ?? {}), state: evo.snapshots.get(t) ?? null, suggest: evo.conditions.get(`${t}:${x.assisted}:evolution`) ?? x.turnResults.get(t)?.suggest ?? null })
+    }
+    return out
+  }
+  const doExport = (prompts: boolean) => {
+    if (!s) return
+    const results = turnResults()
+    const scenario = x.library.find((m) => m.id === s.scenario_id)
+    void exportRun({ explorer: 'evolution', script: s, scenarioChecksum: scenario?.checksum ?? null, assisted: x.assisted, mode: replayMode,
+                     run: fresh ? runner.state : { ...IDLE, turn: Math.max(x.turn, ...results.keys()), total: x.total }, results }, prompts)
+  }
   const [view, setView] = useState<ViewKey>('trail')
   const [compare, setCompare] = useState<ViewKey[]>([])
   const [selected, setSelected] = useState<string | null>(null)
@@ -174,11 +238,11 @@ export function EvolutionView() {
       case 'cue': return (
         <>
           <CueView steps={steps} s={cur} variant={variant} expanded={expanded} onDismiss={() => setDismissed((d) => new Set(d).add(x.turn))}
-            natural={x.mode === 'natural' ? naturalCue : undefined} />
+            natural={x.mode === 'natural' ? naturalCue : undefined} onEvidence={setSelected} />
           <div className="lab-row ev-cue__opts">
             <span className="seg" role="group" aria-label="단서 출처">
               <button type="button" className={`seg__btn${x.mode === 'explore' ? ' is-active' : ''}`} onClick={() => x.setMode('explore')}>탐색(시뮬레이션)</button>
-              <button type="button" className={`seg__btn${x.mode === 'natural' ? ' is-active' : ''}`} onClick={() => x.setMode('natural')}>Natural Mode (실제 엔진)</button>
+              <button type="button" className={`seg__btn${x.mode === 'natural' ? ' is-active' : ''}`} onClick={() => x.setMode('natural')} disabled={fresh}>Natural Mode (실제 엔진)</button>
             </span>
             <label className="lab-check lab-check--inline"><input type="checkbox" checked={dynamic} onChange={(e) => setDynamic(e.target.checked)} /> 동적(구체화·만료)</label>
             <label className="lab-check lab-check--inline"><input type="checkbox" checked={expanded} onChange={(e) => setExpanded(e.target.checked)} /> 확장 맥락</label>
@@ -230,28 +294,30 @@ export function EvolutionView() {
         </div>
         {(loaderOpen || !s || x.preview) && (
           <ScriptLoader library={x.library} scripts={x.scripts} current={s} preview={x.preview} disabled={false}
-            onScenario={(id) => void x.loadScenario(id)} onServer={(name) => void x.loadScript(name)}
+            onScenario={(id) => { endRun(); void x.loadScenario(id) }} onServer={(name) => { endRun(); void x.loadScript(name) }}
             onParse={(text, name, format, source) => void x.parsePreview(text, name, format, source)}
-            onConfirm={x.confirmPreview} onDiscard={x.discardPreview} onError={x.showError} />
+            onConfirm={() => { endRun(); x.confirmPreview() }} onDiscard={x.discardPreview} onError={x.showError} />
         )}
       </section>
 
       {s && (
         <section className="lab-panel" aria-label="재생">
+          <RunPanel mode={replayMode} onMode={changeReplayMode} runner={runner} total={x.total} onExport={doExport}
+            perTurn="대화 상태 갱신 → 상태 조건 사회적 제안 → 첫 제안의 7형식과 정보 유형 전략" />
           <div className="lab-row xe-replay">
             <b>② 재생</b>
-            <button type="button" className="btn btn--small btn--ghost" onClick={x.reset}>초기화</button>
+            {!fresh && <button type="button" className="btn btn--small btn--ghost" onClick={x.reset}>초기화</button>}
             <button type="button" className="btn btn--small" onClick={() => go(x.turn - 1)} disabled={x.turn <= 0}>◀ 이전</button>
-            <button type="button" className="btn btn--small" onClick={() => go(x.turn + 1)} disabled={x.turn >= x.total}>다음 ▶</button>
-            {x.playing
+            <button type="button" className="btn btn--small" onClick={() => go(x.turn + 1)} disabled={x.turn >= x.total || (fresh && x.turn >= runner.state.turn)}>다음 ▶</button>
+            {!fresh && (x.playing
               ? <button type="button" className="btn btn--small btn--danger" onClick={() => x.setPlaying(false)}>■ 일시정지</button>
-              : <button type="button" className="btn btn--small" onClick={() => x.setPlaying(true)} disabled={x.turn >= x.total}>▶ 자동 재생</button>}
-            <label className="hint">간격 <input type="number" min={1} max={30} value={x.gapS} onChange={(e) => x.setGapS(Number(e.target.value))} style={{ width: 48 }} /> s</label>
+              : <button type="button" className="btn btn--small" onClick={() => x.setPlaying(true)} disabled={x.turn >= x.total}>▶ 자동 재생</button>)}
+            {!fresh && <label className="hint">간격 <input type="number" min={1} max={30} value={x.gapS} onChange={(e) => x.setGapS(Number(e.target.value))} style={{ width: 48 }} /> s</label>}
             <label className="hint">턴 <input type="number" min={0} max={x.total} value={x.turn} onChange={(e) => go(Number(e.target.value))} style={{ width: 56 }} /> / {x.total}</label>
             <input type="range" min={0} max={x.total} value={x.turn} onChange={(e) => go(Number(e.target.value))} aria-label="턴으로 이동" className="ev-range" />
-            <label className="hint">지원 대상 <select value={x.assisted} onChange={(e) => x.setAssisted(e.target.value as Speaker)}><option value="A">A</option><option value="B">B</option></select></label>
+            <label className="hint">지원 대상 <select value={x.assisted} onChange={(e) => { endRun(); x.setAssisted(e.target.value as Speaker) }}><option value="A">A</option><option value="B">B</option></select></label>
           </div>
-          <div className="lab-row">
+          {!fresh && <div className="lab-row">
             <span className="hint">상태: t1–t{evo.known} 준비됨{evo.progress ? ` · 만드는 중 ${evo.progress.done}/${evo.progress.target}` : ''}</span>
             <label className="lab-check lab-check--inline"><input type="checkbox" checked={evo.follow} onChange={(e) => evo.setFollow(e.target.checked)} /> 재생 위치까지 자동으로 만들기</label>
             {evo.progress
@@ -261,7 +327,8 @@ export function EvolutionView() {
                   <button type="button" className="btn btn--small btn--ghost" onClick={() => void evo.build(x.total)} disabled={evo.known >= x.total}>전체 미리 만들기</button>
                 </>}
             <label className="lab-check lab-check--inline"><input type="checkbox" checked={still} onChange={(e) => setStill(e.target.checked)} /> 움직임 줄이기</label>
-          </div>
+          </div>}
+          {fresh && <p className="hint">상태: t1–t{evo.known} (이 실행에서 새로 만듦){evo.progress ? ` · 만드는 중 ${evo.progress.done}/${evo.progress.target}` : ''} · 상태 출처 <StatusBadge status={resultStatus(snapshotProvenance(cur), x.run)} /></p>}
         </section>
       )}
 
@@ -342,7 +409,7 @@ export function EvolutionView() {
                 <div key={c.key} className="ev-cond">
                   <div className="lab-row">
                     <b>{c.label}</b>
-                    <button type="button" className="btn btn--small" disabled={x.turn < 1 || !!evo.pending || !!r} onClick={() => void evo.suggest(c.key)}>
+                    <button type="button" className="btn btn--small" disabled={x.turn < 1 || !!evo.pending || !!r || runner.state.phase === 'processing'} onClick={() => void evo.suggest(c.key)}>
                       {evo.pending === c.key ? '생성 중…' : r ? '생성됨' : '생성'}
                     </button>
                   </div>
@@ -350,6 +417,7 @@ export function EvolutionView() {
                   {r && (
                     <>
                       <p className="hint">
+                        <StatusBadge status={resultStatus(r, x.run)} />{' '}
                         입력: {r.input.turn_ids.length ? `${r.input.turn_ids[0]}–${r.input.turn_ids[r.input.turn_ids.length - 1]}` : '—'}
                         {r.input.state ? ` + 상태 t${r.input.state.turn} (${r.input.state.ids.length} id)` : ''} · {r.cached ? '캐시' : `${r.latency_ms ?? '—'} ms`}
                         {r.status === 'insufficient_context' && ' · 맥락 부족: 제안하지 않음'}
@@ -393,9 +461,32 @@ export function EvolutionView() {
                   <p className="hint">{consistent ? '✓ 모든 형식이 같은 제안에서 만들어졌어요.' : '⚠ 표현이 다른 제안에 대한 것입니다.'} {rep.cached ? '(캐시)' : `${rep.latency_ms} ms`}</p>
                   <div className="ev-formats">
                     {(['keyword', 'short_text', 'full_sentence', 'icon_label', 'diagram'] as FormatKey[]).map((k) => (
-                      <div key={k} className="ev-format"><span className="hint">{k}</span><FormatView k={k} reps={rep.representations} assisted={x.assisted} /></div>
+                      <div key={k} className="ev-format">
+                        <span className="hint">{k} <StatusBadge status={k === 'diagram' || k === 'icon_label' ? DETERMINISTIC : resultStatus(rep, x.run)} /></span>
+                        <FormatView k={k} reps={rep.representations} assisted={x.assisted} />
+                        <FormatDetails k={k} data={rep.representations[k] as unknown as Record<string, unknown>} suggestion={x.selected} explanation={x.explanationFor(k)}
+                          explaining={x.explaining === k} onExplain={() => void x.explain(k)} />
+                      </div>
                     ))}
                   </div>
+                  {x.strategies?.status === 'ok' && (
+                    <>
+                      <p className="hint">
+                        정보 유형 전략 (같은 제안 {sameSuggestion(x.selected, x.strategies.suggestion) ? '✓' : '⚠ 다름'}) · {x.strategies.cached ? '캐시' : `${x.strategies.latency_ms} ms`} <StatusBadge status={resultStatus(x.strategies, x.run)} />
+                      </p>
+                      <div className="ev-formats">
+                        {STRATEGY_FORMATS.map(({ key, label }) => (
+                          <div key={key} className="ev-format">
+                            <span className="hint">{label}</span>
+                            <StrategyView k={key} st={x.strategies!.strategies} />
+                            <FormatDetails k={key} data={x.strategies!.strategies[key] as unknown as Record<string, unknown>} suggestion={x.selected} explanation={x.explanationFor(key)}
+                              explaining={x.explaining === key} onExplain={() => void x.explain(key)} />
+                          </div>
+                        ))}
+                      </div>
+                    </>
+                  )}
+                  {x.strategies?.status === 'error' && <p className="alert">전략 생성 오류: {x.strategies.error}</p>}
                   <button type="button" className="btn btn--primary btn--small" onClick={pinSelected} disabled={!cur}>F. 적응형 단일 단서로 미리보기 (t{x.turn}에 고정)</button>
                 </>
               )}
@@ -404,6 +495,36 @@ export function EvolutionView() {
           {pins.length > 0 && <p className="hint">고정한 제안: {pins.map((p) => `t${p.turn} "${p.short}"`).join(', ')} <button type="button" className="spk-btn" onClick={() => setPins([])}>모두 해제</button></p>}
           <p className="hint">전환 표시: {Object.values(KIND_KO).join(' / ')} · 방향 종류: {Object.values(DIRECTION_KO).join(' / ')}</p>
         </section>
+      )}
+
+      {s && x.turn > 0 && (
+        <GenerationInspector
+          status={<StatusBadge status={resultStatus(x.strategies ?? x.represent ?? snapshotProvenance(cur), x.run)} busy={!!x.busy || !!evo.progress || !!evo.pending} />}
+          parts={[
+            { part: `대화 상태 갱신 (t${x.turn})`, result: snapshotProvenance(cur) },
+            ...evo.conditionResults.map((r) => ({ part: `사회적 제안 · ${CONDITIONS.find((c) => c.key === r.condition)?.label ?? r.condition}`, result: r })),
+            { part: '표현 7형식', result: x.represent },
+            { part: '정보 유형 전략', result: x.strategies },
+            { part: '모델 설명 (제안)', result: x.explanationFor('suggestion') },
+          ]}
+          evidence={
+            <EvidencePanel turns={s.turns} turn={x.turn} assisted={x.assisted} candidate={x.selected}
+              contextIds={evo.conditionResults.find((r) => r.condition === (x.selected as StateCandidate | null)?.condition)?.input.turn_ids ?? []}
+              extra={cur && (
+                <div className="gi-state">
+                  <b>이전 대화 상태</b>{' '}
+                  {(x.selected as StateCandidate | null)?.state_refs?.length
+                    ? <>t{cur.turn} 상태에서 인용: {(x.selected as StateCandidate).state_refs!.map((r) => (
+                        <button key={r} type="button" className="cue-chip" onClick={() => setSelected(r)}>{r} {topicLabel(cur, r) !== r ? topicLabel(cur, r) : ''}</button>
+                      ))} <span className="hint">(T=주제 · I=관심 · R=연결 · Q=질문 · D=가능한 방향 — 관찰/추정/제안 구분은 ④ 근거 살펴보기)</span></>
+                    : <span className="hint">{x.selected ? '이 제안은 상태를 인용하지 않음 (입력 조건이 상태를 쓰지 않거나 인용 없음)' : '제안을 고르면 인용한 상태 항목이 표시돼요'}</span>}
+                </div>
+              )} />
+          }
+          explanation={x.selected
+            ? <ExplanationBox result={x.explanationFor('suggestion')} busy={x.explaining === 'suggestion'} onRequest={() => void x.explain('suggestion')} label="선택한 제안에 대한 모델 설명 요청" />
+            : <p className="hint">제안을 하나 고르면 설명을 요청할 수 있어요.</p>}
+        />
       )}
     </div>
   )

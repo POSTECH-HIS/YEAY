@@ -3,15 +3,24 @@
 // unchanged Cue Engine via its simulator API) and Exploration Mode (/api/explore: candidate social actions -> one
 // selected action in every format). Only turns up to the cursor are ever sent anywhere. Every request carries a token; a response is applied
 // only if it still matches the newest request for the current selection (no stale overwrites).
+// Fresh Inference: with an active run id every request carries `run` (isolated server cache namespace); the runner
+// (useRunner) reveals one turn at a time through `reveal` and awaits `generateAt` / `selectAt`. Results are kept per
+// turn (`turnResults`), so revisiting a turn shows what was generated for it without a new model call.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { call } from '../explore/api'
 import { buildRecord, download, exportFileName, type ExampleRecord } from '../explore/exportRecord'
 import { naturalPlan } from '../explore/replay'
-import type { Candidate, FormatAnnotation, FormatKey, LoadedScript, RepresentResult, ScenarioMeta, ScriptFormat, Speaker, SuggestResult } from '../explore/types'
+import type { TurnResults } from '../explore/runRecord'
+import type { AnyFormatKey, Candidate, ExplainResult, FormatAnnotation, LoadedScript, RepresentResult, ScenarioMeta, ScriptFormat, Speaker, StrategyResult, SuggestResult } from '../explore/types'
 import type { DecisionRecord } from '../voice/cueModel'
 
 export type Mode = 'natural' | 'explore'
+
+export interface CallOpts {
+  run?: string | null
+  signal?: AbortSignal
+}
 
 export interface NaturalTurn {
   turn: number
@@ -37,7 +46,14 @@ export function useExplorer() {
   const [suggest, setSuggest] = useState<SuggestResult | null>(null)
   const [selected, setSelected] = useState<Candidate | null>(null)
   const [represent, setRepresent] = useState<RepresentResult | null>(null)
-  const [annotations, setAnnotations] = useState<Partial<Record<FormatKey, FormatAnnotation>>>({})
+  const [strategies, setStrategies] = useState<StrategyResult | null>(null)
+  const [explanations, setExplanations] = useState<ReadonlyMap<string, ExplainResult>>(() => new Map())
+  const [explaining, setExplaining] = useState<string | null>(null)
+  const [annotations, setAnnotations] = useState<Partial<Record<AnyFormatKey, FormatAnnotation>>>({})
+  const [run, setRunState] = useState<string | null>(null) // active Fresh Inference run id (null = cached replay)
+  const runRef = useRef<string | null>(null)
+  const [turnResults, setTurnResults] = useState<ReadonlyMap<number, TurnResults>>(() => new Map())
+  const resultsRef = useRef(new Map<number, TurnResults>())
   const [collection, setCollection] = useState<ExampleRecord[]>([])
   const token = useRef(0)
 
@@ -64,8 +80,40 @@ export function useExplorer() {
     setSuggest(null)
     setSelected(null)
     setRepresent(null)
+    setStrategies(null)
     setAnnotations({})
   }, [])
+
+  const record = useCallback((t: number, patch: TurnResults) => {
+    const m = resultsRef.current
+    m.set(t, { ...(m.get(t) ?? {}), ...patch })
+    setTurnResults(new Map(m))
+  }, [])
+
+  const clearResults = useCallback(() => {
+    resultsRef.current = new Map()
+    setTurnResults(new Map())
+    setExplanations(new Map())
+  }, [])
+
+  /** Shows what was already generated for turn t (no request); otherwise an empty exploration. */
+  const restore = useCallback((t: number) => {
+    const r = resultsRef.current.get(t)
+    setSuggest((r?.suggest as SuggestResult | undefined) ?? null)
+    setSelected(r?.selected ?? null)
+    setRepresent(r?.represent ?? null)
+    setStrategies(r?.strategies ?? null)
+  }, [])
+
+  /** Enter or leave Fresh Inference: a new run id (or null) starts from a clean slate (no earlier results). */
+  const setRun = useCallback((id: string | null) => {
+    runRef.current = id
+    setRunState(id)
+    setPlaying(false)
+    clearExploration()
+    clearResults()
+    setTurnState(0)
+  }, [clearExploration, clearResults])
 
   // ---- script ----
 
@@ -96,9 +144,12 @@ export function useExplorer() {
       setTurnState(0)
       setPlaying(false)
       clearExploration()
+      clearResults()
+      runRef.current = null
+      setRunState(null)
       void resetNatural()
     },
-    [clearExploration, resetNatural],
+    [clearExploration, clearResults, resetNatural],
   )
 
   /** A script with unreadable lines is never loaded (a missing line would shift every later turn): preview it. */
@@ -148,11 +199,27 @@ export function useExplorer() {
   const total = script?.turns.length ?? 0
   const setTurn = useCallback(
     (t: number) => {
-      const next = Math.max(0, Math.min(total, t))
-      if (next !== turn) clearExploration() // candidates belong to one turn; a newer selection invalidates them
+      // in a Fresh Inference run the cursor can only revisit revealed turns; new turns come from the runner
+      const limit = runRef.current ? Math.max(0, ...[...resultsRef.current.keys()]) : total
+      const next = Math.max(0, Math.min(total, limit, t))
+      if (next !== turn) {
+        clearExploration() // candidates belong to one turn; a newer selection invalidates them
+        restore(next)
+      }
       setTurnState(next)
     },
-    [total, turn, clearExploration],
+    [total, turn, clearExploration, restore],
+  )
+
+  /** Runner: reveal turn t (exactly one new utterance). */
+  const reveal = useCallback(
+    (t: number) => {
+      setPlaying(false)
+      clearExploration()
+      setTurnState(Math.max(0, Math.min(total, t)))
+      record(t, {})
+    },
+    [total, clearExploration, record],
   )
 
   useEffect(() => {
@@ -168,9 +235,10 @@ export function useExplorer() {
     (s: Speaker) => {
       setAssistedState(s)
       clearExploration()
+      clearResults()
       void resetNatural()
     },
-    [clearExploration, resetNatural],
+    [clearExploration, clearResults, resetNatural],
   )
 
   // ---- natural mode: feed the unchanged Cue Engine turn by turn up to the cursor ----
@@ -205,53 +273,110 @@ export function useExplorer() {
 
   // ---- exploration mode ----
 
-  const generate = useCallback(async () => {
-    if (!script || turn < 1) return
-    const my = ++token.current
-    setBusy('후보 사회적 제안 생성 중')
-    setError(null)
-    setSelected(null)
-    setRepresent(null)
-    try {
-      const r = await call<SuggestResult>('POST', '/api/explore/suggestions', { script: script.id, turn, assisted_speaker: assisted })
-      if (my === token.current) setSuggest(r)
-    } catch (e) {
-      if (my === token.current) setError(`후보 생성 실패: ${(e as Error).message}`)
-    } finally {
-      if (my === token.current) setBusy(null)
-    }
-  }, [script, turn, assisted])
-
-  const select = useCallback(
-    async (c: Candidate) => {
-      if (!script) return
+  /** Stage 1 at turn t; resolves with the result (null if superseded or failed). */
+  const generateAt = useCallback(
+    async (t: number, opts: CallOpts = {}): Promise<SuggestResult | null> => {
+      if (!script || t < 1) return null
       const my = ++token.current
-      setSelected(c)
+      const runId = opts.run === undefined ? runRef.current : opts.run
+      setBusy('후보 사회적 제안 생성 중')
+      setError(null)
+      setSelected(null)
       setRepresent(null)
-      setAnnotations({})
-      setBusy('선택한 제안을 여러 형식으로 표현하는 중')
+      setStrategies(null)
       try {
-        const r = await call<RepresentResult>('POST', '/api/explore/representations', { script: script.id, turn, assisted_speaker: assisted, suggestion: c })
-        if (my === token.current) setRepresent({ ...r, received_at: performance.now() })
+        const r = await call<SuggestResult>('POST', '/api/explore/suggestions', { script: script.id, turn: t, assisted_speaker: assisted, ...(runId ? { run: runId } : {}) }, opts.signal)
+        if (my !== token.current) return null
+        setSuggest(r)
+        record(t, { suggest: r, selected: null, represent: null, strategies: null })
+        return r
       } catch (e) {
-        if (my === token.current) setError(`표현 생성 실패: ${(e as Error).message}`)
+        if (my === token.current && (e as Error).name !== 'AbortError') setError(`후보 생성 실패: ${(e as Error).message}`)
+        if (opts.signal) throw e
+        return null
       } finally {
         if (my === token.current) setBusy(null)
       }
     },
-    [script, turn, assisted],
+    [script, assisted, record],
   )
 
-  const annotate = useCallback((key: FormatKey, update: FormatAnnotation) => {
+  const generate = useCallback(() => generateAt(turn), [generateAt, turn])
+
+  /** Stage 2 for one selected suggestion: the seven original formats, then the information-type strategies (same
+   *  suggestion, two calls, both cached). Resolves with both results (null if superseded). */
+  const selectAt = useCallback(
+    async (c: Candidate, t: number, opts: CallOpts = {}): Promise<{ represent: RepresentResult | null; strategies: StrategyResult | null } | null> => {
+      if (!script) return null
+      const my = ++token.current
+      const runId = opts.run === undefined ? runRef.current : opts.run
+      const body = { script: script.id, turn: t, assisted_speaker: assisted, suggestion: c, ...(runId ? { run: runId } : {}) }
+      setSelected(c)
+      setRepresent(null)
+      setStrategies(null)
+      setAnnotations({})
+      record(t, { selected: c, represent: null, strategies: null })
+      try {
+        setBusy('선택한 제안을 7가지 형식으로 표현하는 중')
+        const r = await call<RepresentResult>('POST', '/api/explore/representations', body, opts.signal)
+        if (my !== token.current) return null
+        const rep = { ...r, received_at: performance.now() }
+        setRepresent(rep)
+        record(t, { represent: rep })
+        setBusy('같은 제안을 정보 유형 전략으로 표현하는 중')
+        const st = await call<StrategyResult>('POST', '/api/explore/strategies', body, opts.signal)
+        if (my !== token.current) return null
+        const strat = { ...st, received_at: performance.now() }
+        setStrategies(strat)
+        record(t, { strategies: strat })
+        return { represent: rep, strategies: strat }
+      } catch (e) {
+        if (my === token.current && (e as Error).name !== 'AbortError') setError(`표현 생성 실패: ${(e as Error).message}`)
+        if (opts.signal) throw e
+        return null
+      } finally {
+        if (my === token.current) setBusy(null)
+      }
+    },
+    [script, assisted, record],
+  )
+
+  const select = useCallback((c: Candidate) => selectAt(c, turn), [selectAt, turn])
+
+  /** On-demand, model-generated explanation of the selected suggestion or of one generated format (labelled as such). */
+  const explain = useCallback(
+    async (target: 'suggestion' | AnyFormatKey) => {
+      if (!script || !selected || turn < 1) return
+      const runId = runRef.current
+      const k = `${turn}:${assisted}:${runId ?? ''}:${selected.action}:${target}`
+      setExplaining(target)
+      try {
+        const r = await call<ExplainResult>('POST', '/api/explore/explain', { script: script.id, turn, assisted_speaker: assisted, suggestion: selected, target, ...(runId ? { run: runId } : {}) })
+        setExplanations((m) => new Map(m).set(k, r))
+      } catch (e) {
+        setError(`설명 요청 실패: ${(e as Error).message}`)
+      } finally {
+        setExplaining(null)
+      }
+    },
+    [script, selected, turn, assisted],
+  )
+
+  const explanationFor = useCallback(
+    (target: 'suggestion' | AnyFormatKey) => (selected ? explanations.get(`${turn}:${assisted}:${run ?? ''}:${selected.action}:${target}`) ?? null : null),
+    [explanations, selected, turn, assisted, run],
+  )
+
+  const annotate = useCallback((key: AnyFormatKey, update: FormatAnnotation) => {
     setAnnotations((a) => ({ ...a, [key]: update }))
   }, [])
 
   const saveExample = useCallback(
     (note: string) => {
       if (!script || !suggest || !selected) return
-      setCollection((c) => [...c, buildRecord({ script, turn, assisted, suggest, suggestion: selected, represent, annotations, note })])
+      setCollection((c) => [...c, buildRecord({ script, turn, assisted, suggest, suggestion: selected, represent, strategies, annotations, note })])
     },
-    [script, turn, assisted, suggest, selected, represent, annotations],
+    [script, turn, assisted, suggest, selected, represent, strategies, annotations],
   )
 
   const exportJson = useCallback((records: ExampleRecord[]) => {
@@ -282,10 +407,10 @@ export function useExplorer() {
 
   return {
     status, scripts, library, script, preview, turn, total, assisted, mode, playing, gapS, error, busy,
-    suggest, selected, represent, annotations, collection, natural,
+    suggest, selected, represent, strategies, annotations, collection, natural, run, turnResults, explaining,
     loadScenario, loadScript, parsePreview, confirmPreview, discardPreview: () => setPreview(null), reset, inspect,
-    setTurn, setAssisted, setMode, setPlaying, setGapS,
-    generate, select, annotate, saveExample, exportJson,
+    setTurn, setAssisted, setMode, setPlaying, setGapS, setRun, reveal,
+    generate, generateAt, select, selectAt, explain, explanationFor, annotate, saveExample, exportJson,
     removeExample: (i: number) => setCollection((c) => c.filter((_, j) => j !== i)),
     dismissError: () => setError(null),
     showError: (msg: string) => setError(msg),

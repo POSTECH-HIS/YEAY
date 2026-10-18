@@ -208,16 +208,17 @@ export const ActionView = memo(function ActionView({ s, selected, onSelect, assi
 // ---------------------------------------------------------------- F. adaptive single cue
 
 const PHASE_KO: Record<CueStep['phase'], string> = {
-  none: '단서 없음', appear: '나타남', remain: '유지', specific: '구체화', replaced: '교체', expired: '만료', dismissed: '닫힘',
+  none: '단서 없음', appear: '나타남', remain: '유지', specific: '구체화', redirect: '방향 전환', replaced: '교체', expired: '만료', dismissed: '닫힘',
 }
 
-export const CueView = memo(function CueView({ steps, s, variant, expanded, onDismiss, natural }: {
+export const CueView = memo(function CueView({ steps, s, variant, expanded, onDismiss, natural, onEvidence }: {
   steps: CueStep[]
   s: Snapshot
   variant: CueVariant
   expanded: boolean
   onDismiss: () => void
   natural?: { keyword: string; brief_text: string; turn: number } | null
+  onEvidence?: (id: string) => void // show a state item or utterance behind a transition
 }) {
   const step = steps[steps.length - 1]
   const cue = step?.cue
@@ -248,9 +249,18 @@ export const CueView = memo(function CueView({ steps, s, variant, expanded, onDi
             t{step?.turn ?? 0}: <b>{PHASE_KO[step?.phase ?? 'none']}</b>{step?.reason ? ` — ${step.reason}` : ''}
             {cue ? ` · 출처: ${cue.source === 'pin' ? '연구자가 고정한 제안' : `방향 ${cue.key}`}` : ''}
           </p>
+          {step && step.evidence.length > 0 && (
+            <p className="hint">
+              이 변화의 근거:{' '}
+              {step.evidence.map((id) => (
+                <button key={id} type="button" className="cue-chip" onClick={() => onEvidence?.(id)} title="근거 살펴보기">{id}{topicLabel(s, id) !== id ? ` ${topicLabel(s, id)}` : ''}</button>
+              ))}
+            </p>
+          )}
           <ol className="ev-strip" aria-label="단서 생애 주기">
             {steps.map((x) => (
-              <li key={x.turn} className={`ev-strip__cell ev-strip__cell--${x.phase}${x.cue ? ' has-cue' : ''}`} title={`t${x.turn} ${PHASE_KO[x.phase]}${x.cue ? `: ${x.cue.short}` : ''}`}>
+              <li key={x.turn} className={`ev-strip__cell ev-strip__cell--${x.phase}${x.cue ? ' has-cue' : ''}`}
+                title={`t${x.turn} ${PHASE_KO[x.phase]}${x.cue ? `: ${x.cue.short}` : ''}${x.reason ? ` — ${x.reason}` : ''}${x.evidence.length ? ` [근거 ${x.evidence.join(', ')}]` : ''}`}>
                 {x.phase === 'none' || x.phase === 'remain' ? '' : PHASE_KO[x.phase][0]}
               </li>
             ))}

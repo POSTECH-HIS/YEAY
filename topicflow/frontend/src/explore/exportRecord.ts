@@ -6,7 +6,7 @@
 
 import type { BatchExploreEntry, BatchMode, BatchNaturalEntry, RepsOption } from './batch.ts'
 import type { EligibleRule } from './replay.ts'
-import type { AnnotationTag, Candidate, FormatAnnotation, FormatKey, GenerationConfig, LoadedScript, RepresentResult, Speaker, SuggestResult } from './types.ts'
+import type { AnnotationTag, AnyFormatKey, Candidate, FormatAnnotation, FormatKey, GenerationConfig, LoadedScript, RepresentResult, Speaker, StrategyResult, SuggestResult } from './types.ts'
 
 const NOT_GROUND_TRUTH = 'LLM-generated candidates for exploration; not ground-truth labels or recommendations.'
 
@@ -31,6 +31,7 @@ export interface ExampleRecord extends ScriptRef {
   suggestion: Candidate
   candidates_at_turn: Candidate[]
   representations: RepresentResult['representations'] | null
+  strategies?: StrategyResult['strategies'] | null // information-type strategies of the same suggestion (strategy-v1)
   generation: {
     status: string
     error?: string
@@ -39,9 +40,13 @@ export interface ExampleRecord extends ScriptRef {
     model: string
     prompt_version: string
     config: GenerationConfig | null
+    strategy_latency_ms?: number
+    strategy_prompt_version?: string
+    // provenance: cache status, run namespace, generation time and trace id of each step
+    provenance?: Record<'suggest' | 'represent' | 'strategies', { cache_status: string | null; run: string | null; generated_at: string | null; trace_id: string | null } | null>
   }
-  limitations: Partial<Record<FormatKey, string>>
-  annotations: Partial<Record<FormatKey, FormatAnnotation>>
+  limitations: Partial<Record<AnyFormatKey, string>>
+  annotations: Partial<Record<AnyFormatKey, FormatAnnotation>>
   annotation_note: string
 }
 
@@ -56,8 +61,8 @@ export function scriptRef(script: LoadedScript): ScriptRef {
   }
 }
 
-export function limitationsOf(reps: RepresentResult['representations'] | null | undefined): Partial<Record<FormatKey, string>> {
-  const out: Partial<Record<FormatKey, string>> = {}
+export function limitationsOf(reps: RepresentResult['representations'] | StrategyResult['strategies'] | null | undefined): Partial<Record<AnyFormatKey, string>> {
+  const out: Partial<Record<AnyFormatKey, string>> = {}
   if (!reps) return out
   for (const [k, v] of Object.entries(reps) as [FormatKey, { status: string; error?: string | null; model_limitation?: string; warnings?: string[] }][]) {
     const parts = [v.status !== 'ok' ? v.status : '', v.error ?? '', v.model_limitation ?? '', ...(v.warnings ?? [])].filter(Boolean)
@@ -73,14 +78,18 @@ export function buildRecord(args: {
   suggest: SuggestResult
   suggestion: Candidate
   represent: RepresentResult | null
-  annotations: Partial<Record<FormatKey, FormatAnnotation>>
+  strategies?: StrategyResult | null
+  annotations: Partial<Record<AnyFormatKey, FormatAnnotation>>
   note?: string
   now?: Date
 }): ExampleRecord {
   const { script, turn, assisted, suggest, suggestion, represent } = args
   const reps = represent?.representations ?? null
-  const tagged: Partial<Record<FormatKey, FormatAnnotation>> = {}
-  for (const [k, a] of Object.entries(args.annotations) as [FormatKey, FormatAnnotation][]) {
+  const strat = args.strategies?.status === 'ok' ? args.strategies : null
+  const tagged: Partial<Record<AnyFormatKey, FormatAnnotation>> = {}
+  const prov = (r: { cache_status?: string; run?: string | null; generated_at?: string; trace_id?: string } | null | undefined) =>
+    r ? { cache_status: r.cache_status ?? null, run: r.run ?? null, generated_at: r.generated_at ?? null, trace_id: r.trace_id ?? null } : null
+  for (const [k, a] of Object.entries(args.annotations) as [AnyFormatKey, FormatAnnotation][]) {
     if (a && (a.tags.length || a.note.trim())) tagged[k] = { tags: [...a.tags] as AnnotationTag[], note: a.note.trim() }
   }
   return {
@@ -96,6 +105,7 @@ export function buildRecord(args: {
     suggestion,
     candidates_at_turn: suggest.candidates,
     representations: reps,
+    strategies: strat?.strategies ?? null,
     generation: {
       status: represent ? represent.status : suggest.status,
       error: represent?.error ?? suggest.error,
@@ -104,8 +114,11 @@ export function buildRecord(args: {
       model: (represent ?? suggest).model,
       prompt_version: (represent ?? suggest).prompt_version,
       config: represent?.config ?? suggest.config ?? null,
+      strategy_latency_ms: strat?.latency_ms,
+      strategy_prompt_version: strat?.prompt_version,
+      provenance: { suggest: prov(suggest), represent: prov(represent), strategies: prov(args.strategies) },
     },
-    limitations: limitationsOf(reps),
+    limitations: { ...limitationsOf(reps), ...limitationsOf(strat?.strategies) },
     annotations: tagged,
     annotation_note: (args.note ?? '').trim(),
   }

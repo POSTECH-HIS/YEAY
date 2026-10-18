@@ -52,8 +52,64 @@ export interface GenerationConfig {
   context_window_turns: number
   suggest: { temperature: number; num_predict: number }
   represent: { temperature: number; num_predict: number }
+  strategy_prompt_version?: string
+  strategies?: { temperature: number; num_predict: number }
+  explain_prompt_version?: string
+  explain?: { temperature: number; num_predict: number }
   retries: number
   retry_temperature_step: number
+}
+
+// ---------------------------------------------------------------- generation traces (backend/app/explore/trace.py)
+
+/** One executed stage, in execution order. Only stages the backend actually ran are listed. */
+export interface TraceStage {
+  stage: string // context | cache_lookup | input_check | llm:<name> | validation:<name> | compose:<name> | reduce | skip:<name> | state | gate:<name> | render (client)
+  status: 'ok' | 'hit' | 'miss' | 'skipped' | 'error' | 'cancelled' | 'invalid' | 'none'
+  ms: number | null
+  [detail: string]: unknown
+}
+
+export interface TraceSummary {
+  id: string
+  kind: string
+  run: string | null
+  started_at: string
+  total_ms: number
+  stages: TraceStage[]
+  calls: { stage: string; prompt_version: string; schema_id: string; attempts: number; ms: number }[]
+  prompts_captured: boolean
+}
+
+export interface TraceAttempt {
+  n: number
+  sent_at: string
+  model: string
+  options: Record<string, unknown>
+  keep_alive?: unknown
+  request?: { model: string; messages: { role: string; content: string }[]; format: unknown; stream: boolean; keep_alive: unknown; options: Record<string, unknown> }
+  raw_output?: string
+  raw_output_truncated?: boolean
+  schema_valid?: boolean
+  validation_errors?: { loc?: string; type?: string; msg: string }[]
+  stats?: Record<string, number | null>
+  ms?: number
+  error?: string
+}
+
+export interface FullTrace extends Omit<TraceSummary, 'calls'> {
+  meta: Record<string, unknown>
+  calls: { stage: string; prompt_version: string; schema_id: string; attempts: TraceAttempt[] }[]
+}
+
+/** Provenance every generated result carries (absent on results from an older backend). */
+export interface Provenance {
+  trace_id?: string
+  trace?: TraceSummary
+  request_trace?: TraceSummary // on a cache hit: what this request did (the trace above is the original generation)
+  cache_status?: 'hit' | 'miss'
+  generated_at?: string
+  run?: string | null
 }
 
 export interface Candidate {
@@ -66,7 +122,7 @@ export interface Candidate {
   rationale: string
 }
 
-export interface SuggestResult {
+export interface SuggestResult extends Provenance {
   key: string
   turn: number
   assisted_speaker: Speaker
@@ -150,7 +206,7 @@ export interface Representations {
 
 export type FormatKey = keyof Representations
 
-export interface RepresentResult {
+export interface RepresentResult extends Provenance {
   key: string
   turn: number
   assisted_speaker: Speaker
@@ -166,6 +222,109 @@ export interface RepresentResult {
   model: string
   prompt_version: string
   received_at?: number // this browser's clock (performance.now) when the response arrived; for render timing
+  context_ids?: string[]
+}
+
+// ---------------------------------------------------------------- information-type strategies (strategy-v1)
+
+export type StructureId = 'concept_link' | 'shared_overlap' | 'question_direction' | 'perspective_contrast' | 'action_choice' | 'topic_bridge' | 'context_reference'
+
+interface StrategyBase {
+  status: FormatStatus
+  error: string | null
+  topic_kept: boolean | null
+  action_kept: boolean | null
+  warnings: string[]
+  complexity?: Record<string, number>
+}
+
+export interface TextStrategy extends StrategyBase {
+  text: string
+}
+
+export interface ActionStrategy extends StrategyBase {
+  acts: string[]
+  labels: string[]
+  text: string
+}
+
+export interface RelationalStrategy extends StrategyBase {
+  structure: StructureId
+  structure_ko: string
+  structure_reason: string
+  left: string
+  right: string
+  center: string
+  relation: string
+  options: string[]
+  model_limitation: string
+  slots_used?: string[]
+}
+
+export interface ProgressiveLevel {
+  level: number
+  kind: 'compact' | 'context' | 'action'
+  text: string
+  source: string
+  evidence?: string[]
+}
+
+export interface ProgressiveStrategy extends StrategyBase {
+  levels: ProgressiveLevel[]
+  context: string
+}
+
+export interface Strategies {
+  semantic_anchor: TextStrategy
+  social_action: ActionStrategy
+  relational: RelationalStrategy
+  scaffold: TextStrategy
+  ready_response: TextStrategy
+  progressive: ProgressiveStrategy
+}
+
+export type StrategyKey = keyof Strategies
+
+export interface StrategyResult extends Provenance {
+  key: string
+  turn: number
+  assisted_speaker: Speaker
+  suggestion: Omit<Candidate, 'id' | 'category_ko'>
+  status: 'ok' | 'error'
+  error?: string
+  strategies: Strategies
+  context_ids?: string[]
+  config?: GenerationConfig
+  latency_ms?: number
+  cached: boolean
+  model: string
+  prompt_version: string
+  received_at?: number
+}
+
+export type AnyFormatKey = FormatKey | StrategyKey
+
+export const STRATEGY_FORMATS: { key: StrategyKey; label: string }[] = [
+  { key: 'semantic_anchor', label: 'G. 의미 앵커' },
+  { key: 'social_action', label: 'H. 사회적 행동' },
+  { key: 'relational', label: 'I. 관계 구조' },
+  { key: 'scaffold', label: 'J. 말 꺼내기 틀' },
+  { key: 'ready_response', label: 'K. 완성 응답 (비교 기준)' },
+  { key: 'progressive', label: 'L. 단계적 펼침' },
+]
+
+export interface ExplainResult extends Provenance {
+  key: string
+  target: 'suggestion' | AnyFormatKey
+  status: 'ok' | 'error'
+  error?: string
+  kind: 'model_generated_explanation'
+  disclaimer: string
+  explanation: Record<string, string> | null
+  latency_ms?: number
+  cached: boolean
+  model: string
+  prompt_version: string
 }
 
 export const FORMATS: { key: FormatKey; label: string; group: string }[] = [
@@ -178,14 +337,16 @@ export const FORMATS: { key: FormatKey; label: string; group: string }[] = [
   { key: 'pictorial', label: 'F. 그림 단서', group: 'pictorial' },
 ]
 
-// Researcher observations, not participant measurements.
+// Researcher observations, not participant measurements. Keys of earlier exports keep their meaning.
 export const ANNOTATION_TAGS = [
   ['faithful', '의미에 충실'],
-  ['ambiguous', '너무 모호함'],
-  ['verbose', '너무 장황함'],
-  ['confusing', '시각적으로 헷갈림'],
-  ['disruptive', '대화를 방해할 수 있음'],
-  ['promising', '더 탐색할 가치'],
+  ['ambiguous', '의미가 불분명함'],
+  ['too_directive', '너무 지시적임'],
+  ['verbose', '정보가 너무 많음'],
+  ['useful_connection', '유용한 개념 연결'],
+  ['confusing', '한눈에 보기 어려움'],
+  ['disruptive', '주의를 빼앗을 수 있음'],
+  ['promising', '평가해 볼 가치'],
 ] as const
 
 export type AnnotationTag = (typeof ANNOTATION_TAGS)[number][0]

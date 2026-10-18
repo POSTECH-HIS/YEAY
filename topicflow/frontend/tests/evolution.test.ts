@@ -153,3 +153,19 @@ test('representation comparisons keep the suggestion constant', () => {
   assert.ok(!sameSuggestion(a, { ...a, action: '다른 행동' }))
   assert.ok(!sameSuggestion(a, null))
 })
+
+test('adaptive cue: each transition carries the evidence that caused it; a new action on the same topic is a redirect', () => {
+  const steps = cueTimeline(H, [], new Set())
+  assert.deepEqual(steps[2].evidence, ['D1', 'T1', 't3']) // appears: steady direction D1 about T1, at t3
+  assert.deepEqual(steps[3].evidence, ['D1', 't4']) // more specific: D1 was refined at t4
+  assert.ok(steps.filter((s) => s.phase === 'none').every((s) => s.evidence.length === 0))
+  const R = [
+    snap(1, { topics: [T1('active', 1)], active_topic: 'T1', directions: [dir('D1', '러닝 계기', 'deepen', ['T1'], 'steady', 2)] }),
+    snap(2, { topics: [T1('active', 2)], active_topic: 'T1', directions: [dir('D1', '러닝 계기', 'deepen', ['T1'], 'gone', 0, 'removed'), dir('D2', '러닝과 여행 잇기', 'connect', ['T1', 'T3'], 'steady', 2)] }),
+    snap(3, { topics: [T1('active', 3), topic('T4', '음악', 'active', 3, 3)], active_topic: 'T4', directions: [dir('D3', '좋아하는 음악', 'new', ['T4'], 'steady', 2)] }),
+  ]
+  const r = cueTimeline(R, [], new Set())
+  assert.deepEqual(r.map((s) => s.phase), ['appear', 'redirect', 'replaced'])
+  assert.deepEqual(r[1].evidence, ['D2', 'T1', 'T3', 't2'])
+  assert.match(r[1].reason, /더 깊이 → 잇기/)
+})
