@@ -114,8 +114,10 @@ STRATEGY_PROMPT = """\
   left/right/center는 2~10자 명사구, relation은 2~6자 관계어. 구조마다 괄호 안의 칸은 반드시 "" 또는 []로 비우세요.
   structure_reason: 이 구조가 제안의 의미에 맞는 이유 한 문장. 칸을 채운 뒤, 그 구조가 제안을 충실히 나타내면 applicable=true,
   아니면 applicable=false와 limitation(무엇이 빠지는지).
-- scaffold (말 꺼내기 틀): 사용자가 상대에게 할 말의 '첫머리'만 1~3어절. 이 대화의 내용에 맞게 쓰세요. 사용자가 스스로 이어 말합니다.
-  문장을 끝내지 마세요(어미 "~요", "~다", "?" 금지).
+- scaffold (말 꺼내기 틀): 사용자가 상대에게 할 말의 '첫머리' 1~3어절. 문장이 아니라 중간에 끊긴 앞부분이며, 뒤는 사용자가 스스로 이어 말합니다.
+  반드시 연결 어미(~는데, ~할 때, ~해 보니, ~면서, ~라서)나 조사(~은, ~는, ~도, ~에서, ~처럼)로 끝내세요.
+  질문이나 완성된 문장은 안 됩니다(끝에 "~요", "~다", "~까", "?" 금지). 대화 내용에 맞게 쓰세요.
+  좋은 예(다른 대화): "분갈이 해 보니", "처음 화분 들였을 때", "저도 화분은" / 나쁜 예: "분갈이 어떻게 하셨어요?"(완성된 질문)
 - ready_response (완성 응답, 비교용): 사용자가 상대에게 그대로 말할 수 있는 완성된 한두 문장. 사용자의 개인 경험이나 사실을 지어내지 마세요.
 - context, scaffold, ready_response에 "A", "B" 같은 화자 기호를 쓰지 마세요(맥락은 "상대:"나 "나:"로).
 - 형식 예(다른 대화의 예, 내용은 따라 하지 말 것): 제안 "상대가 화분 분갈이가 어렵다고 했으니 비슷한 경험을 나누며 공감한다" →
@@ -616,6 +618,9 @@ class ExploreService:
 # ---------------------------------------------------------------- information-type strategies: checks and composition
 
 _ELLIPSIS = re.compile(r"(…|\.{2,}|~)+$")
+# Plain-speech sentence endings ("계시네", "좋아", "했다") that _SENTENCE_END (polite endings) misses; a scaffold should end
+# in a connective or a particle (measured: "로봇 연구하고 계시네" passed the polite-only check).
+_PLAIN_END = re.compile(r"(다|네|요|지|야|군|구나|래)$")  # not -어/-해: connective ("예를 들어", "~에 대해")
 _SPEAKER_LABEL = re.compile(r"(^|[\s(])[AB](\s*[:：의는가이]|\s|$)")  # "A:", "B의", "B는" ... (speaker codes, not words)
 _SPEAKER_PREFIX = re.compile(r"^\s*(상대|나|A|B)\s*[:：]")
 # Verb endings that make an "anchor" an instruction rather than a concept ("~묻기", "~하기", "공감하기").
@@ -667,7 +672,8 @@ def strategy_formats(r: LLMStrategies, s: SuggestionIn, visible: list[Turn]) -> 
     n = len(_words(scaffold))
     err = ("empty_or_foreign_text" if not scaffold or _FOREIGN_SCRIPT.search(scaffold)
            else "scaffold_too_long" if n > 4 or len(scaffold) > 20
-           else "scaffold_is_complete_sentence" if _SENTENCE_END.search(scaffold.rstrip(".")) or scaffold.endswith(".") else None)
+           else "scaffold_is_complete_sentence" if _SENTENCE_END.search(scaffold.rstrip(".")) or _PLAIN_END.search(scaffold)
+           or scaffold.endswith(".") else None)
     out["scaffold"] = {"status": "invalid" if err else "ok", "error": err, "text": scaffold, "topic_kept": None, "action_kept": None,
                        "warnings": (["대화 속 발화를 그대로 베낌"] if _copied(scaffold, visible) else [])
                        + (["프롬프트의 형식 예시를 베낀 것으로 보임"] if _from_example(scaffold, context) else [])

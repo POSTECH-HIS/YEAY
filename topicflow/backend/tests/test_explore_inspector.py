@@ -248,7 +248,7 @@ def test_strategies_and_representations_carry_the_same_suggestion_block():
     levels = st["progressive"]["levels"]
     assert [lv["kind"] for lv in levels] == ["compact", "context", "action"]
     assert levels[0]["text"] == "부산 러닝" and levels[2]["text"] == s.action and levels[1]["evidence"] == ["t4"]
-    assert strat["prompt_version"] == "strategy-v1" and [x["stage"] for x in strat["trace"]["stages"]] == [
+    assert strat["prompt_version"] == "strategy-v2" and [x["stage"] for x in strat["trace"]["stages"]] == [
         "input_check", "cache_lookup", "llm:strategies", "validation:strategies", "compose:progressive"]
 
 
@@ -359,3 +359,21 @@ def test_api_traces_runs_strategies_and_explanations():
         assert status["traces"]["stored"] >= 4 and "question_direction" in status["relational_structures"]
         assert c.delete("/api/explore/traces").json()["cleared"] >= 4
         assert c.get(f"/api/explore/traces/{r['trace_id']}").status_code == 404
+
+
+@pytest.mark.parametrize("scaffold,error", [
+    ("부산에서 뛸 때", None), ("예를 들어", None), ("러닝 방식에 대해", None), ("저도 처음엔 힘들었는데", None), ("부산 바다는…", None),
+    ("러닝을 어떻게 하시나요?", "scaffold_is_complete_sentence"), ("로봇 연구하고 계시네", "scaffold_is_complete_sentence"),
+    ("부산에서 뛰었다", "scaffold_is_complete_sentence"), ("부산 바다 보면서 뛰면 정말 좋을 것 같은데", "scaffold_too_long"),
+])
+def test_scaffold_must_be_an_unfinished_opening(scaffold, error):
+    fake = Fake(strategies=[STRATEGIES | {"scaffold": scaffold}])
+    out = run(fake.service().strategies(script(), 4, "A", sug()))["strategies"]["scaffold"]
+    assert out["error"] == error and out["status"] == ("invalid" if error else "ok")
+
+
+def test_strategy_prompt_asks_for_a_connective_or_particle_ending():
+    fake = Fake(strategies=[STRATEGIES])
+    r = run(fake.service().strategies(script(), 4, "A", sug()))
+    system = fake.of("strategies")[0]["messages"][0]["content"]
+    assert r["prompt_version"] == "strategy-v2" and "연결 어미" in system and "나쁜 예" in system

@@ -171,7 +171,7 @@ class LLMRepresentations(BaseModel):
 # (baseline) and a context phrase used by progressive disclosure. Separate call and prompt version, so the existing
 # seven formats (explore-v5) stay unchanged and reproducible.
 
-STRATEGY_PROMPT_VERSION = "strategy-v1"
+STRATEGY_PROMPT_VERSION = "strategy-v2"  # v2: scaffold must end in a connective or particle (good/bad examples)
 
 # Social acts (id -> Korean label). Fixed so an action cue cannot smuggle a topic in, and so it can be checked.
 SOCIAL_ACTS: dict[str, str] = {
