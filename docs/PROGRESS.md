@@ -61,6 +61,7 @@ Last updated: 2026-10-18. Status labels: **implemented** (code exists), **auto-t
 | 2026-10-15 | docs: README restructured; `docs/EVALUATION.md`, `docs/LIVE_VOICE.md` | see `git log` |
 | 2026-10-17 | Evolution Explorer: candidate-validation refactor, evolution model + conditions, grounding fix, window tag, UI (six views), real-model integration test, docs | `abf0568`, `931f1df`, `9320fe2`, `fde3f80`, `2f37ae2`, `166ffa7`, docs commit |
 | 2026-10-18 | Generation Inspector + strategies + Fresh Inference: backend (traces, runs, strategy-v1, explain-v1), UI, docs | `b529887`, `b5bcc6d`, docs commit |
+| 2026-10-18 | strategy-v2: scaffold must end in a connective/particle; plain-ending check (invalid scaffolds 13–17 → 6–7 of 34) | see `git log` |
 
 ## Work in Progress
 
@@ -103,8 +104,8 @@ Last updated: 2026-10-18. Status labels: **implemented** (code exists), **auto-t
   generic; one model call per utterance (~1.5–1.9 s median) so a 500-turn script takes minutes to build; the single-cue
   lifecycle in Exploration Mode is a simulation, not an evaluated policy; no evidence yet that state-based suggestions
   are better than window-based ones.
-- Information-type strategies (strategy-v1, real model, EVALUATION §9): scaffolds are often complete questions
-  (18/34 invalid); relational slot labels are often long (> 12 chars) or truncated by the schema limit (7/34 invalid);
+- Information-type strategies (real model, EVALUATION §9): scaffolds still sometimes long or questions (6–7/34 invalid
+  with strategy-v2, was 13–17/34 with v1; some valid openings are thin, e.g. "많이"); relational slot labels are often long (> 12 chars) or truncated by the schema limit (7/34 invalid);
   unused slots still filled; the social action mismatches the category in 9/34; only 4 of 7 structures occurred;
   ready-to-say responses can invent the user's experience; the model's `applicable` verdict is not informative.
   All of this is shown in the UI as invalid/warnings, not corrected.

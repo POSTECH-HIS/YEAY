@@ -370,6 +370,23 @@ Examples (blind date / advisor / poster):
 - Model explanations are plausible but shallow and sometimes cite an early utterance; they are post-hoc text, labelled
   as such, not evidence of how the output was produced.
 
+**Scaffold prompt, strategy-v1 → strategy-v2 (2026-10-18, same day)** — fixed inputs: the 34 real suggestions above,
+strategy call only (`scaffold_ab.py`), two passes per prompt to see run-to-run spread:
+
+| Prompt / validator | Invalid scaffolds (complete sentence + too long) | Relational ok | Strategy call median |
+|---|---|---|---|
+| v1 (old validator) | 13 (3 + 10), 17 (9 + 8) | 30, 25 | 1.84 s, 1.89 s |
+| v2 prompt (old validator) | 8 (3 + 5), 7 (2 + 5) | 25, 23 | 1.87 s, 1.77 s |
+| **v2 as committed** (prompt + plain-ending check) | **6 (2 + 4), 7 (3 + 4)** | 27, 29 | 1.78 s, 1.79 s |
+
+v2 asks for an opening that ends in a connective (~는데, ~할 때, ~해 보니) or a particle (~은, ~도, ~에서), with good and
+bad examples from the 화분 domain (copies are flagged; none occurred). The validator now also rejects plain-speech
+endings (다, 네, 요, 지, 야, 군, 구나, 래 — "로봇 연구하고 계시네" passed v1's polite-only check); -어/-해 stay allowed because
+they are connectives ("예를 들어", "~에 대해"), so "러닝 좋아해" is not caught. Typical v2 openings: "러닝 처음엔 힘들었는데",
+"일은 끝났는데", "HCI 쪽은", "마감 때문에"; remaining failures are long fragments ("다양한 제안의 표현 방식을 비교해 보니") and
+questions ("오늘 일은?"). Some valid openings are thin ("많이", "이렇게"), and "~힘들었는데" presumes the user's
+experience. The relational difference between passes (23–30) is run-to-run spread, not a prompt effect.
+
 **Rendering (no browser on this server)**: server-side rendering (Vite SSR + `react-dom/server`) of the strategies,
 per-format details, comparison table and Generation Inspector for all 34 real results: 0 errors, median 3.8 ms per
 case (max 33 ms, first case); RunPanel (cached / fresh states) and the adaptive cue with a real snapshot rendered.

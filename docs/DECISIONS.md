@@ -269,7 +269,8 @@ decision was made; code is the source of truth if this log and the code disagree
 - **Alternatives:** extending the explore-v5 schema (longer output, changes existing results); a fixed category →
   structure mapping (simpler, but a category does not determine the relation; used only as a prompt hint); a graph
   library or image model (heavier; generic graphs were the problem).
-- **Consequences:** one extra call per selected suggestion (~1.8 s median). The 7B model produces many invalid
-  scaffolds (complete questions) and long or truncated slot labels; these are shown as invalid / warnings, never
+- **Consequences:** one extra call per selected suggestion (~1.8 s median). The 7B model produced many invalid
+  scaffolds (complete questions; 13–17/34 with strategy-v1, 6–7/34 after strategy-v2 asked for a connective/particle
+  ending with examples, EVALUATION §9) and long or truncated slot labels; these are shown as invalid / warnings, never
   rewritten (EVALUATION §9). Whether any strategy is more usable or agency-preserving is untested (needs participants).
 - **Revisit:** after participant studies, or with a larger model (scaffold and slot-length compliance).
