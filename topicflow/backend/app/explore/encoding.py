@@ -86,7 +86,18 @@ ACT_WORDS: dict[str, tuple[str, ...]] = {
 }
 _HEDGE = re.compile(r"(혹시|아마|수도|일지|인지|모르|\?|？|것 같)")
 _EMOTION = ("힘드", "힘들", "외로", "속상", "슬프", "우울", "불안", "스트레스", "걱정", "서운", "부끄")
-_INSTRUCTION_END = re.compile(r"(한다|본다|물어본다|요청한다|표현한다|나눈다|공유한다|설명한다|확인한다|하기)[.!]?$")
+_INSTRUCTION_END = re.compile(r"(하기|묻기)[.!]?$")
+
+
+def is_instruction(text: str) -> bool:
+    """Plain declarative "-ㄴ다/-는다" ("공감한다", "찾는다", "물어본다") or "-하기": a description of the action, not
+    something said to a conversation partner (measured: encode-v2 produced these as 'ready responses')."""
+    t = text.rstrip(".! ")
+    if _INSTRUCTION_END.search(t):
+        return True
+    if len(t) >= 2 and t[-1] == "다" and "가" <= t[-2] <= "힣":
+        return (ord(t[-2]) - 0xAC00) % 28 == 4  # final consonant ㄴ (한, 는, 본, 간 ...)
+    return False
 _FIRST_PERSON_EXPERIENCE = re.compile(r"(저도|제가|저는|나도|내가).{0,20}(했|었|였|갔|봤|먹|해 봤|처음)")
 
 
@@ -216,7 +227,7 @@ def build_specs(e: LLMEncoding, d: dict, fams: dict, visible: list[Turn]) -> dic
     fr = _clean(e.full_response)
     put("full_response", {"text": fr, "baseline": True, "dictated_words": len(_words(fr))}, [],
         "empty_or_foreign_text" if not fr or _FOREIGN_SCRIPT.search(fr) else "full_response_too_short" if len(_words(fr)) < 3
-        else "full_response_is_an_instruction" if _INSTRUCTION_END.search(fr) else None)
+        else "full_response_is_an_instruction" if is_instruction(fr) else None)
 
     layout = fams["structured_visual"].get("variant")
     steps = [x for x in (_clean(s) for s in e.steps) if x] or d["sequence"]

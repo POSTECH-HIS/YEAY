@@ -208,6 +208,15 @@ def test_specs_are_data_only_and_unsupported_families_have_none():
     assert "화자 기호(A/B)가 단서에 들어감" in instr["full_response"]["issues"] + instr["semantic_anchor"]["issues"]
 
 
+@pytest.mark.parametrize("text,expected", [
+    ("공감한다", True), ("공통 관심사를 찾는다", True), ("어떤 여행지가 좋았는지 물어본다.", True), ("질문하기", True),
+    ("부산 바다 보면서 뛰면 어땠어요?", False), ("저도 그런 적 있어요.", False), ("감사합니다.", False), ("좋은 지적이라고 생각합니다", False),
+])
+def test_instruction_form_is_not_a_ready_response(text, expected):
+    from app.explore.encoding import is_instruction
+    assert is_instruction(text) is expected
+
+
 def test_relation_label_is_the_typed_relation_not_model_text():
     d = dec()
     specs = build_specs(LLMEncoding(**ENC), d, plan(d)["families"], script().upto(4))
