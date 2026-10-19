@@ -589,16 +589,18 @@ class EvolutionService:
         messages, schema = evolution_messages(prev, visible), evolution_schema(prev)
         trace.stage("context", "ok", trace.since(t), state_turn=prev["turn"], recent_turn_ids=[x.id for x in visible[:-1][-EVO_RECENT_UTTERANCES:]],
                     new_turn_id=new.id, schema="LLMEvolutionUpdate (ids restricted to the current state)")
+        before = self.explore.calls  # model responses received, retries included (counted by the shared client wrapper)
         try:
             parsed, ms, stats = await self.explore._call(messages, schema, LLMEvolutionUpdate, EVO_OPTIONS["num_predict"],
                                                          EVO_OPTIONS["temperature"], trace=trace, stage="llm:state_update",
                                                          prompt_version=EVO_PROMPT_VERSION, run=run)
         except LLMInvalidOutput:  # a model outcome (invalid twice): carried forward, reported, cached
-            self.calls += 2
+            self.calls += self.explore.calls - before
             return self._reduce(trace, prev, visible, None, "invalid_output", {"error": "invalid_output"})
         except LLMError as exc:  # unavailable / timeout / busy / cancelled: not a result
+            self.calls += self.explore.calls - before
             return self._failed(trace, prev, new, exc.error_type)
-        self.calls += 1
+        self.calls += self.explore.calls - before
         log.info("explore evolution turn=%d ms=%d", new.index, ms)
         return self._reduce(trace, prev, visible, parsed, "model", {"latency_ms": ms, "prompt_tokens": stats.get("prompt_tokens"),
                                                                     "output_tokens": stats.get("output_tokens")})
@@ -661,12 +663,14 @@ class EvolutionService:
                                          LLMStateSuggestions)
             user = "<state>\n" + json.dumps(digest, ensure_ascii=False) + "\n</state>\n" + user
         trace.stage("context", "ok", trace.since(t), sent_turn_ids=[x.id for x in seen], state_ids=None if snap is None else sorted(state_ids(snap)))
+        before = self.explore.calls
         try:
             parsed, ms, stats = await self.explore._call([{"role": "system", "content": system}, {"role": "user", "content": user}],
                                                          schema, model_cls, **SUGGEST_OPTIONS, trace=trace, stage="llm:suggestion", run=run)
         except LLMError as exc:
+            self.calls += self.explore.calls - before
             return base | {"status": "error", "error": exc.error_type, "candidates": []} | self.explore.finish(trace)
-        self.calls += 1
+        self.calls += self.explore.calls - before
         t = trace.timer()
         # evidence: only turns the model was given. Key terms: words of what it was given — for the evolution condition
         # that includes the earlier turns the state summarises (all <= turn) and state labels the reducer marked

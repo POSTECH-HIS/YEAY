@@ -399,3 +399,25 @@ def test_evolution_condition_grounds_key_terms_in_earlier_turns_and_observed_sta
     assert "t1" not in r["input"]["turn_ids"]  # outside the 16-turn window, but summarised by the state
     assert [c["action"] for c in r["candidates"]] == ["러닝 이야기를 다시 꺼낸다."]
     assert r["dropped"][0]["reason"] == "key_terms_not_in_conversation"
+
+
+def test_evolution_call_counter_counts_every_model_response_including_retries():
+    """The status counter is research instrumentation: a retried step costs two model calls, not one."""
+    fake = FakeOllama()
+    invalid_once = {"t2"}
+    handler = fake.handler
+
+    def flaky(request: httpx.Request) -> httpx.Response:
+        user = json.loads(request.content)["messages"][1]["content"]
+        m = re.search(r'<new_utterance>\n\{"id": "(t\d+)"', user)
+        if m and m.group(1) in invalid_once:
+            invalid_once.discard(m.group(1))
+            fake.requests.append(json.loads(request.content))
+            return httpx.Response(200, json={"message": {"content": "{}"}})  # schema-invalid: the step retries
+        return handler(request)
+
+    explore = ExploreService(OllamaClient("http://o.test", "fake-qwen", 5, 1, transport=httpx.MockTransport(flaky)))
+    evo = EvolutionService(explore)
+    r = run(evo.snapshot(script(), 2))
+    assert r["update"]["source"] == "model"
+    assert evo.calls == len(fake.evo_requests()) == explore.calls == 3  # t1 once, t2 twice
