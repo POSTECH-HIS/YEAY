@@ -456,11 +456,12 @@ def shared_interests(interests: list[dict]) -> list[dict]:
         if b:
             out.append({"basis": "same_topic", "topic": tid, "a": [x["id"] for x in a], "b": [x["id"] for x in b],
                         "kind": "stated" if any(x["kind"] == "stated" for x in a) and any(x["kind"] == "stated" for x in b) else "inferred"})
+    keys = {id(x): normalize_topic(x["label"]) for x in a_items + b_items}  # once per label, not once per pair
     for a in a_items:
         for b in b_items:
             if a["topic"] and a["topic"] == b["topic"]:
                 continue  # already in the topic entry
-            ka, kb = normalize_topic(a["label"]), normalize_topic(b["label"])
+            ka, kb = keys[id(a)], keys[id(b)]
             if ka and kb and (ka == kb or ka in kb or kb in ka):
                 out.append({"basis": "same_label", "topic": a["topic"] or b["topic"], "a": [a["id"]], "b": [b["id"]],
                             "kind": "stated" if a["kind"] == b["kind"] == "stated" else "inferred"})
