@@ -23,11 +23,10 @@ import time
 from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
 from typing import Any
 
 from ..ollama_client import LLMError
-from ..voice.protocol import SpeakerRevisionEvent, UtteranceEvent
+from ..voice.protocol import SpeakerRevisionEvent, UtteranceEvent, utc_now_iso
 from .llm import CueInvalid, CueLLM, build_context, build_visual, conversation_language, cue_messages, decision_messages, validate_cue
 from .schemas import CATEGORIES, CueConfig, CueConfigUpdate, CueRecord, DecisionRecord, Trigger
 from .state import ConversationState
@@ -35,10 +34,6 @@ from .state import ConversationState
 log = logging.getLogger("topicflow.cue")
 
 Sink = Callable[[str, dict[str, Any]], Awaitable[None]]
-
-
-def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def _ms(since: float) -> int:
@@ -232,7 +227,7 @@ class CueSession:
         record = CueRecord(
             id="c_" + secrets.token_hex(4), state="candidate", category=category, keyword=cue.keyword, brief_text=cue.brief_text,
             visual=build_visual(cue), evidence_utterance_ids=cue.evidence_utterance_ids, decision_id=decision_id, context_version=version,
-            forced=force, created_at=_now_iso(), assisted_speaker=self.config.assisted_speaker,
+            forced=force, created_at=utc_now_iso(), assisted_speaker=self.config.assisted_speaker,
         )
         self._display(record)
         info["event_to_display_ms"] = _ms(req.event_mono)
@@ -258,7 +253,7 @@ class CueSession:
         rec = DecisionRecord(
             id=decision_id or "d_" + secrets.token_hex(4), trigger=req.trigger, trigger_utterance_id=req.utterance_id, context_version=version,
             stage=stage, decision=decision, reason=reason, category=category, evidence_utterance_ids=evidence or [], cue_id=cue_id,
-            outcome=outcome, suppression=suppression, at=_now_iso(), **{k: v for k, v in info.items() if k in DecisionRecord.model_fields},
+            outcome=outcome, suppression=suppression, at=utc_now_iso(), **{k: v for k, v in info.items() if k in DecisionRecord.model_fields},
         )
         self.decisions.append(rec)
         self._emit("cue.decision", rec.model_dump())
@@ -273,7 +268,7 @@ class CueSession:
         if self.current is not None:
             self._end_current("replaced", "newer_cue")
         record.state = "displayed"
-        record.displayed_at = _now_iso()
+        record.displayed_at = utc_now_iso()
         record.representation = self.config.representation
         self.current = record
         self._display_mono = time.monotonic()
@@ -296,7 +291,7 @@ class CueSession:
             self._expiry.cancel()
             self._expiry = None
         cur.state = state  # type: ignore[assignment]
-        cur.ended_at = _now_iso()
+        cur.ended_at = utc_now_iso()
         cur.end_reason = reason
         cur.display_s = None if self._display_mono is None else round(time.monotonic() - self._display_mono, 2)
         self.current = None
@@ -328,7 +323,7 @@ class CueSession:
 
     def _emit(self, type_: str, fields: dict) -> None:
         self.event_seq += 1
-        event = {"type": type_, "cue_seq": self.event_seq, "server_time": _now_iso(), **fields}
+        event = {"type": type_, "cue_seq": self.event_seq, "server_time": utc_now_iso(), **fields}
         self.events.append(event)
         if self._sink is not None and not self.closed:
             task = asyncio.get_running_loop().create_task(self._sink(type_, {k: v for k, v in event.items() if k != "type"}))

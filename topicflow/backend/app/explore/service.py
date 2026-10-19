@@ -280,7 +280,6 @@ EXPLAIN_OPTIONS = {"temperature": 0.2, "num_predict": 360}
 RETRY_TEMPERATURE_STEP = 0.2  # one retry after invalid output, slightly warmer
 CONTEXT_WINDOW = 16  # most recent visible turns sent to the model
 
-STRATEGY_FORMATS = ("semantic_anchor", "social_action", "relational", "scaffold", "ready_response", "progressive")
 REPRESENT_FORMATS = ("keyword", "short_text", "full_sentence", "icon_only", "icon_label", "diagram", "pictorial")
 
 

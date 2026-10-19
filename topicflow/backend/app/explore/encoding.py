@@ -20,10 +20,10 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from ..recommender import _FOREIGN_SCRIPT, clean_topic, normalize_topic
+from ..recommender import _FOREIGN_SCRIPT, clean_topic
 from .planner import ACT_ICON, FAMILY_IDS, IMAGEABLE, referent_icon
 from .schemas import ICONS, SOCIAL_ACTS
-from .semantics import QUESTION_ACTS, RELATION_TYPES, overlaps
+from .semantics import QUESTION_ACTS, overlaps
 from .service import _SENTENCE_END, _SPEAKER_LABEL, _text_check, _words, scaffold_error
 from .script import Turn
 

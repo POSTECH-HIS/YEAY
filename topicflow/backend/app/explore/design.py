@@ -111,9 +111,6 @@ class DesignService:
         while len(store) > STORE_LIMIT:
             store.popitem(last=False)
 
-    def get_decomposition(self, did: str) -> dict | None:
-        return self._decomp.get(did)
-
     # ---- stage 1: decomposition (locks the suggestion) ----
 
     async def decompose(self, script: Script, turn: int, assisted: str, suggestion: SuggestionIn, run: str | None = None) -> dict:

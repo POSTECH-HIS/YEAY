@@ -152,7 +152,6 @@ class SpeakerManager:
     def __init__(self, config: DiarConfig | None = None):
         self.config = config or DiarConfig()
         self.labels: dict[int, str] = {}  # model speaker index -> "A" | "B" (several indices may share a label)
-        self.registered_at_ms: dict[str, int] = {}
         self.clean_ms = [0] * MODEL_SPEAKERS  # clean (only this speaker active) speech per model speaker
         self.model_speakers_seen: set[int] = set()
         self.use_embeddings = False
@@ -190,7 +189,6 @@ class SpeakerManager:
             elif self.n_labels < c.max_speakers:
                 label = LABELS[self.n_labels]
                 self.labels[k] = label
-                self.registered_at_ms[label] = at_ms
                 events.append({"type": "registered", "speaker_id": label, "model_speaker": k, "at_ms": at_ms, "alias": False,
                                "similarity": None if best is None else best[0]})
             # else: a third voice; stays unmapped (its speech is "unknown"), re-checked on new similarities
@@ -368,7 +366,6 @@ class DiarWorker:
         self._outbox: asyncio.Queue[bytes | None] = asyncio.Queue()
         self._sessions: dict[str, tuple[Callable, Callable]] = {}
         self._closed: dict[str, asyncio.Future] = {}
-        self._ready = asyncio.Event()
         self.restarts = 0
         self._stopping = False
         self.compute_ms_last: float | None = None
@@ -395,7 +392,6 @@ class DiarWorker:
 
     async def start(self) -> None:
         self.state, self.error = "loading", None
-        self._ready.clear()
         env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "LANG", "LC_ALL", "HF_HOME", "HF_HUB_CACHE", "TMPDIR")}
         env["CUDA_VISIBLE_DEVICES"] = str(self.device_index)
         env["PYTHONUNBUFFERED"] = "1"
@@ -503,7 +499,6 @@ class DiarWorker:
         # process ended
         code = await self._proc.wait() if self._proc is not None else None
         self._proc = None
-        self._ready.set()
         if self._stopping:  # server shutdown
             self.state = "disabled"
             log.info("diarization worker stopped")
@@ -537,7 +532,6 @@ class DiarWorker:
         elif op == "ready":
             self.ready_info = header
             self.state = "ready"
-            self._ready.set()
             log.info("diarization ready: %s on cuda:%d (load %s ms, warm-up %s ms, %s MB)", self.model, self.device_index,
                      header.get("load_ms"), header.get("warmup_ms"), header.get("mem_mb"))
         elif op == "closed":
@@ -549,7 +543,6 @@ class DiarWorker:
             log.warning("diarization worker error: %s", header.get("code"))
             if sid is None:
                 self.state, self.error = "error", header.get("code")
-                self._ready.set()
             else:
                 cb = self._sessions.pop(sid, None)
                 if cb is not None:
