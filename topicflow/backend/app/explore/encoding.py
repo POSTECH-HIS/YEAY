@@ -24,14 +24,13 @@ from ..recommender import _FOREIGN_SCRIPT, clean_topic, normalize_topic
 from .planner import ACT_ICON, FAMILY_IDS, IMAGEABLE, referent_icon
 from .schemas import ICONS, SOCIAL_ACTS
 from .semantics import QUESTION_ACTS, RELATION_TYPES, overlaps
-from .service import _SENTENCE_END, _text_check, _words, scaffold_error
+from .service import _SENTENCE_END, _SPEAKER_LABEL, _text_check, _words, scaffold_error
 from .script import Turn
 
-ENCODE_PROMPT_VERSION = "encode-v1"
+ENCODE_PROMPT_VERSION = "encode-v2"  # v2: relation label from the type table (v1 copied the example "비슷함"); utterance checks
 VERIFY_PROMPT_VERSION = "verify-v1"
 LABEL_MAX = 14
-LIMITS = {"anchor": 24, "question_topic": 20, "source_label": LABEL_MAX, "target_label": LABEL_MAX, "relation_label": 10,
-          "scaffold": 24, "full_response": 140}
+LIMITS = {"anchor": 24, "question_topic": 20, "source_label": LABEL_MAX, "target_label": LABEL_MAX, "scaffold": 24, "full_response": 140}
 
 
 class LLMFitNote(BaseModel):
@@ -44,7 +43,6 @@ class LLMEncoding(BaseModel):
     question_topic: str = Field(max_length=LIMITS["question_topic"])
     source_label: str = Field(max_length=LABEL_MAX)
     target_label: str = Field(max_length=LABEL_MAX)
-    relation_label: str = Field(max_length=LIMITS["relation_label"])
     steps: list[str] = Field(max_length=3)
     scaffold: str = Field(max_length=LIMITS["scaffold"])
     full_response: str = Field(max_length=LIMITS["full_response"])
@@ -88,6 +86,7 @@ ACT_WORDS: dict[str, tuple[str, ...]] = {
 }
 _HEDGE = re.compile(r"(혹시|아마|수도|일지|인지|모르|\?|？|것 같)")
 _EMOTION = ("힘드", "힘들", "외로", "속상", "슬프", "우울", "불안", "스트레스", "걱정", "서운", "부끄")
+_INSTRUCTION_END = re.compile(r"(한다|본다|물어본다|요청한다|표현한다|나눈다|공유한다|설명한다|확인한다|하기)[.!]?$")
 _FIRST_PERSON_EXPERIENCE = re.compile(r"(저도|제가|저는|나도|내가).{0,20}(했|었|였|갔|봤|먹|해 봤|처음)")
 
 
@@ -104,13 +103,13 @@ ENCODE_PROMPT = """\
 [쓸 것]
 - anchor: 분해의 referent를 가리키는 1~3어절 명사구. 행동(묻기, 공감하기 등)은 넣지 마세요.
 - question_topic: 분해의 action이 묻기일 때만, 물어볼 대상과 초점을 2~4어절 + "?"로 (예: "분갈이 요령?"). 완성된 질문 문장은 안 됩니다. 묻기가 아니면 "".
-- source_label, target_label: relation의 source와 target을 2~8자 명사구로 줄인 이름. relation이 none이면 "".
-- relation_label: 관계를 2~5자로 (예: "비슷함", "다음 주제"). relation이 none이면 "".
+- source_label, target_label: relation의 source와 target을 2~8자 명사구로 줄인 이름(관계의 이름은 코드가 붙입니다). relation이 none이면 "".
 - steps: 분해의 sequence가 있을 때만 각 단계를 2~8자로 (없으면 []).
 - scaffold: 사용자가 말할 문장의 첫머리 1~3어절. 연결 어미(~는데, ~할 때, ~해 보니)나 조사(~은, ~도, ~에서)로 끝내고 질문·완성 문장 금지.
-- full_response: 비교용으로, 사용자가 그대로 말할 수 있는 완성된 한두 문장. 분해에 없는 사용자의 경험·사실을 지어내지 마세요.
+- full_response: 비교용으로, 사용자가 상대에게 그대로 소리 내어 말할 수 있는 완성된 한두 문장(존댓말 대사).
+  "~한다", "~물어본다" 같은 안내문이 아니라 실제 대사여야 합니다. 분해에 없는 사용자의 경험·사실을 지어내지 마세요.
 - fit_notes: 형식(family id) 중 이 제안을 담기 어려운 것이 있으면 무엇이 빠지는지 한 문장씩 (최대 6개, 없으면 []).
-- 화자 기호 "A", "B"를 쓰지 마세요. 대화 속 발화를 그대로 베끼지 마세요.
+- 화자 기호 "A", "B"를 어디에도 쓰지 마세요(필요하면 "상대", "나"). 대화 속 발화를 그대로 베끼지 마세요.
 - 형식 예(다른 대화의 예, 내용은 따라 하지 말 것): referent "화분 분갈이" → anchor "화분 분갈이", scaffold "분갈이 해 보니"
 
 [형식 family id] semantic_anchor, action_cue, symbolic, relational, question_direction, scaffold, full_response, structured_visual, pictorial
@@ -156,6 +155,9 @@ def build_specs(e: LLMEncoding, d: dict, fams: dict, visible: list[Turn]) -> dic
         if fams[fam]["status"] == "unsupported":
             out[fam] = {"status": "unsupported", "spec": None, "issues": [], "error": None}
             return
+        shown = [v for k, v in (spec or {}).items() if isinstance(v, str) and k in ("text", "topic", "source", "target", "center", "label")]
+        if any(_SPEAKER_LABEL.search(x) for x in shown):
+            issues = [*issues, "화자 기호(A/B)가 단서에 들어감"]
         out[fam] = {"status": "invalid" if error else "ok", "spec": spec, "issues": issues, "error": error}
 
     anchor = _clean(e.anchor)
@@ -189,8 +191,8 @@ def build_specs(e: LLMEncoding, d: dict, fams: dict, visible: list[Turn]) -> dic
         if issue:
             label_issues.append(f"{side} 라벨: {issue}")
         labels[side] = text or rel.get(side, "")
-    rlabel = _clean(e.relation_label) or rel.get("ko", "")
-    rel_error = "relation_label_truncated" if any("truncated" in x for x in label_issues) else None
+    rlabel = rel.get("ko", "") if rel.get("valid") else ""  # deterministic: the label names the typed relation
+    rel_error = "endpoint_label_truncated" if any("truncated" in x for x in label_issues) else None
     put("relational", {"type": rel["type"], "type_ko": rel.get("ko"), "glyph": rel.get("glyph"), "direction": rel.get("direction"),
                        "source": labels["source"], "target": labels["target"], "label": rlabel, "meaning": rel.get("meaning"),
                        "hedge": hedge}, label_issues, rel_error)
@@ -213,7 +215,8 @@ def build_specs(e: LLMEncoding, d: dict, fams: dict, visible: list[Turn]) -> dic
 
     fr = _clean(e.full_response)
     put("full_response", {"text": fr, "baseline": True, "dictated_words": len(_words(fr))}, [],
-        "empty_or_foreign_text" if not fr or _FOREIGN_SCRIPT.search(fr) else "full_response_too_short" if len(_words(fr)) < 3 else None)
+        "empty_or_foreign_text" if not fr or _FOREIGN_SCRIPT.search(fr) else "full_response_too_short" if len(_words(fr)) < 3
+        else "full_response_is_an_instruction" if _INSTRUCTION_END.search(fr) else None)
 
     layout = fams["structured_visual"].get("variant")
     steps = [x for x in (_clean(s) for s in e.steps) if x] or d["sequence"]

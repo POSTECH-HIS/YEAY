@@ -37,7 +37,7 @@ DECOMP = {
     "uncertainty": ["더 말하고 싶은지 모름"], "uncertainty_essential": False, "does_not_prescribe": ["정확한 질문 문장"],
 }
 ENC = {"anchor": "부산 러닝", "question_topic": "부산 러닝 느낌?", "source_label": "부산 바다 러닝", "target_label": "뛴 느낌",
-       "relation_label": "질문", "steps": [], "scaffold": "부산에서 뛸 때", "full_response": "부산 바다 보면서 뛰면 어땠어요? 힘드셨겠어요.",
+       "steps": [], "scaffold": "부산에서 뛸 때", "full_response": "부산 바다 보면서 뛰면 어땠어요? 힘드셨겠어요.",
        "fit_notes": [{"family": "pictorial", "note": "질문 행동은 그림으로 약함"}]}
 VERIFY = {"verdicts": [{"component": "action", "status": "partial", "note": "묻기가 암시됨"}]}
 
@@ -127,6 +127,17 @@ def test_relation_direction_comes_from_the_type_table_not_the_model():
     assert dec(relation={"type": "contrast", "source": "부산", "target": "부산"})["relation"]["valid"] is False
 
 
+def test_policy_flags_are_applied_by_code_and_model_slips_are_reported():
+    d = dec(constraint_flags=["no_pressure"])
+    assert d["constraint_flags"][:2] == ["no_exact_wording", "no_invented_experience"]
+    assert d["constraint_sources"] == {"no_exact_wording": "policy", "no_invented_experience": "policy", "no_pressure": "model"}
+    _, events = validate_decomposition(LLMDecomposition(**(DECOMP | {
+        "referent": "주도권, 실험 결과", "relation": {"type": "shared_interest", "source": "B의 러닝", "target": "나의 러닝"},
+        "question_focus": "어떤 여행지가 가장 좋았나요?", "constraints": ["같은 문장"], "uncertainty": ["같은 문장"]})), sug(), script().upto(4))
+    codes = {e["code"] for e in events}
+    assert {"referent_multiple_concepts", "speaker_code_in_component", "question_focus_is_a_sentence", "same_text_in_several_fields"} <= codes
+
+
 def test_unusable_decomposition_is_marked_invalid_not_repaired():
     _, _, d = decomposed(Fake(decomp=[DECOMP | {"essential_meaning": [" "]}]))
     assert d["status"] == "invalid" and d["error"] == "decomposition_unusable"
@@ -192,6 +203,16 @@ def test_specs_are_data_only_and_unsupported_families_have_none():
     assert specs["full_response"]["spec"]["baseline"] is True
     bad = build_specs(LLMEncoding(**ENC | {"scaffold": "부산에서 뛰었어요?", "question_topic": "부산에서 뛰면 어땠어요"}), d, p["families"], script().upto(4))
     assert bad["scaffold"]["status"] == "invalid" and bad["question_direction"]["error"] == "question_topic_is_a_sentence"
+    instr = build_specs(LLMEncoding(**ENC | {"full_response": "B가 어떤 여행지가 좋았는지 물어본다.", "anchor": "B의 러닝"}), d, p["families"], script().upto(4))
+    assert instr["full_response"]["error"] == "full_response_is_an_instruction"
+    assert "화자 기호(A/B)가 단서에 들어감" in instr["full_response"]["issues"] + instr["semantic_anchor"]["issues"]
+
+
+def test_relation_label_is_the_typed_relation_not_model_text():
+    d = dec()
+    specs = build_specs(LLMEncoding(**ENC), d, plan(d)["families"], script().upto(4))
+    assert specs["relational"]["spec"]["label"] == RELATION_TYPES["question_about"]["ko"]
+    assert specs["relational"]["spec"]["direction"] == "directed"
 
 
 def test_preservation_distinguishes_preserved_omitted_and_contradicted():

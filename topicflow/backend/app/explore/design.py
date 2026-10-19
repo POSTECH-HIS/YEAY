@@ -25,7 +25,7 @@ from .planner import DEVICES, FAMILIES, PLAN_RULES_VERSION, RULES, device_check,
 from .schemas import SOCIAL_ACTS, SuggestionIn
 from .script import Script, Turn, context_hash
 from .semantics import (
-    CONSTRAINT_FLAGS, DECOMPOSE_PROMPT_VERSION, DECOMPOSITION_SCHEMA, RELATION_TYPES, LLMDecomposition, decomposition_usable,
+    CONSTRAINT_FLAGS, DECOMPOSE_PROMPT_VERSION, POLICY_FLAGS, DECOMPOSITION_SCHEMA, RELATION_TYPES, LLMDecomposition, decomposition_usable,
     validate_decomposition,
 )
 from .service import CATEGORY_KO, CONTEXT_WINDOW, ExploreService, _context
@@ -47,20 +47,24 @@ DECOMPOSE_PROMPT = """\
   utterance_ids에 근거 발화 id(데이터에 있는 id만)를 쓰세요. 감정·의도·관계·관심을 근거 없이 사실로 쓰지 마세요.
 [요소]
 - action: 사용자의 대화 행동(목록 id). secondary_action: 함께 하는 두 번째 행동 또는 "none".
-- referent: 행동이 다루는 대상, 대화에 나온 말로 1~4어절.
+- 모든 요소에서 화자를 "A", "B"로 쓰지 말고 "상대", "나"로 쓰세요.
+- referent: 행동이 다루는 대상 '하나', 대화에 나온 말로 1~4어절 명사구. 두 개념을 쉼표로 잇지 마세요.
 - target: 행동이 향하는 쪽 — partner(상대에게), self(사용자 자신의 이야기), shared(두 사람 모두), topic(사람이 아닌 주제).
 - relation: 제안의 의미에 실제 관계가 있을 때만 type을 고르고 source/target을 대화의 말로 쓰세요. 없으면 type "none", 나머지 "".
 {relations}
-- question_focus: action이 묻기일 때만 물어볼 초점(2~4어절), 아니면 "".
+- question_focus: action이 묻기일 때만 물어볼 초점을 2~4어절 명사구로(질문 문장 아님), 아니면 "".
 - sequence: 순서가 본질일 때만 단계 2~3개, 아니면 [].
 - essential_meaning: 단서가 반드시 전해야 할 의미 1~3개(짧게). optional_context: 도움이 되지만 없어도 되는 맥락 0~3개.
-- constraint_flags: 해당하는 것만 — {flags}
+- constraint_flags: 이 상황에 특별히 해당하는 것만 0~2개 — {flags}
+  ("정확한 말을 정하지 않음"과 "경험을 지어내지 않음"은 모든 제안에 코드가 자동으로 적용하니 고를 필요가 없습니다.)
 - constraints: 그 밖에 피하거나 지켜야 할 점(짧게, 0~3개).
-- uncertainty: 모르는 것(예: 상대가 더 이야기하고 싶은지), 0~3개. uncertainty_essential: 그 불확실성을 단서가 꼭 남겨야 하면 true.
+- uncertainty: 이 제안에 관해 모르는 것 0~3개. uncertainty_essential: 그 불확실성이 빠지면 제안의 뜻이 틀려지는 경우에만 true
+  (예: 상대의 말이 비판인지 질문인지 확실하지 않을 때). 대부분은 false.
+- essential_meaning, constraints, uncertainty, does_not_prescribe에 같은 문장을 반복하지 마세요.
 - does_not_prescribe: 이 제안이 일부러 정하지 않는 것(예: 정확한 말, 경험을 꼭 나눌지), 0~3개.
 - 형식 예(다른 대화의 예, 내용은 따라 하지 말 것): 제안 "상대가 분갈이가 어렵다고 했으니 공감하고 비슷한 경험을 나눈다" →
   action empathize, secondary_action share_experience, referent "화분 분갈이", target partner,
-  relation similar_experience(source "분갈이가 어렵다", target "처음 분갈이한 경험"), constraint_flags ["no_exact_wording","no_assumed_emotion"]
+  relation similar_experience(source "분갈이가 어렵다", target "처음 분갈이한 경험"), constraint_flags ["no_assumed_emotion"], uncertainty_essential false
 
 [사회적 행동 목록 id: 의미]
 {acts}
@@ -121,7 +125,7 @@ class DesignService:
         if (cached := self.x.lookup(trace, did, hit, run)) is not None:
             return cached
         system = (DECOMPOSE_PROMPT.replace("{relations}", "\n".join(f"  - {k}: {RELATION_TYPES[k]['ko']} ({v})" for k, v in RELATION_SLOTS.items()))
-                  .replace("{flags}", ", ".join(f"{k}({v})" for k, v in CONSTRAINT_FLAGS.items()))
+                  .replace("{flags}", ", ".join(f"{k}({v})" for k, v in CONSTRAINT_FLAGS.items() if k not in POLICY_FLAGS))
                   .replace("{acts}", "\n".join(f"- {k}: {v}" for k, v in SOCIAL_ACTS.items())))
         user = (_context(visible, assisted) + "\n" + self.x._suggestion_block(suggestion)
                 + "\n<suggestion_evidence>" + json.dumps(list(suggestion.evidence_utterance_ids)) + "</suggestion_evidence>"

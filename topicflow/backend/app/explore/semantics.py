@@ -27,8 +27,9 @@ from pydantic import BaseModel, Field
 from ..recommender import _FOREIGN_SCRIPT, clean_topic, normalize_topic
 from .schemas import CATEGORY_ACTS, SOCIAL_ACTS, ActId, SuggestionIn
 from .script import Turn
+from .service import _SPEAKER_LABEL, _SENTENCE_END
 
-DECOMPOSE_PROMPT_VERSION = "decompose-v1"
+DECOMPOSE_PROMPT_VERSION = "decompose-v2"  # v2: 상대/나 instead of A/B, situation-specific flags only, single referent
 
 # Relation types (Dimension A "conceptual relationship"). direction: "mutual" = symmetric (drawn ↔), "directed" = from
 # source to target (drawn →). The direction is a property of the type, set by the researchers, never by the model.
@@ -66,6 +67,10 @@ CONSTRAINT_FLAGS: dict[str, str] = {
     "keep_uncertainty": "불확실함을 그대로 남김",
 }
 ConstraintFlag = Literal[tuple(CONSTRAINT_FLAGS)]  # type: ignore[valid-type]
+# Project policy (CLAUDE.md / D19): cues never script the user's exact words or invent the user's experience. Applied by
+# code to every decomposition (source "policy"); the model adds only situation-specific flags (source "model").
+# Measured with decompose-v1: the model ticked the same four flags in 8/8 decompositions, so its flags carried no signal.
+POLICY_FLAGS = ("no_exact_wording", "no_invented_experience")
 
 TARGET_KO = {"partner": "상대에게", "self": "사용자 자신의 이야기", "shared": "두 사람 모두", "topic": "사람이 아닌 주제"}
 EPISTEMIC = ("observed", "inferred", "hypothetical")
@@ -168,6 +173,8 @@ def validate_decomposition(d: LLMDecomposition, s: SuggestionIn, visible: list[T
 
     referent = clean_topic(d.referent) or _clean(d.referent)
     ref_hits = grounded_in(referent, visible)
+    if re.search(r"[,，/·]| 및 ", referent):  # not 와/과: "실험 결과 분석" would match
+        ev("referent_multiple_concepts", referent=referent)  # a cue anchors one concept; two joined ones are a list
     if not ref_hits:
         ev("referent_not_in_conversation", referent=referent)
     if not (overlaps(referent, s.action) or any(overlaps(referent, k) for k in s.key_terms)):
@@ -207,10 +214,27 @@ def validate_decomposition(d: LLMDecomposition, s: SuggestionIn, visible: list[T
     if any(_FOREIGN_SCRIPT.search(x) for x in [referent, *essential]):
         ev("foreign_script", "error")
 
+    labelled = [x for x in [referent, d.relation.source, d.relation.target, *essential] if _SPEAKER_LABEL.search(x)]
+    if labelled:
+        ev("speaker_code_in_component", texts=labelled[:3])  # "B의 연구" would be shown to the participant
+    lists = {"essential_meaning": essential, "constraints": d.constraints, "uncertainty": d.uncertainty,
+             "does_not_prescribe": d.does_not_prescribe}
+    seen: dict[str, str] = {}
+    copied = set()
+    for name, items in lists.items():
+        for x in items:
+            k = normalize_topic(x)
+            if k and k in seen and seen[k] != name:
+                copied.update({seen[k], name})
+            seen.setdefault(k, name)
+    if copied:
+        ev("same_text_in_several_fields", fields=sorted(copied))
     is_question = action in QUESTION_ACTS or (secondary in QUESTION_ACTS)
     focus = _clean(d.question_focus)
     if focus and not is_question:
         ev("question_focus_without_question_action", focus=focus)
+    if focus and (len(focus.split()) > 5 or _SENTENCE_END.search(focus.rstrip("."))):
+        ev("question_focus_is_a_sentence", focus=focus)
     sequence = [x for x in (_clean(s_) for s_ in d.sequence) if x]
     out = {
         "action": action, "action_ko": SOCIAL_ACTS[action], "secondary_action": secondary,
@@ -220,8 +244,10 @@ def validate_decomposition(d: LLMDecomposition, s: SuggestionIn, visible: list[T
         "relation": rel, "question_focus": focus if is_question else "", "is_question": is_question,
         "sequence": sequence if len(sequence) >= 2 else [],
         "essential_meaning": essential, "optional_context": [x for x in map(_clean, d.optional_context) if x],
-        "constraint_flags": list(dict.fromkeys(d.constraint_flags)),
-        "constraint_flags_ko": [CONSTRAINT_FLAGS[f] for f in dict.fromkeys(d.constraint_flags)],
+        "constraint_flags": (flags := list(dict.fromkeys([*POLICY_FLAGS, *d.constraint_flags]))),
+        "constraint_flags_ko": [CONSTRAINT_FLAGS[f] for f in flags],
+        "constraint_sources": {f: "policy" if f in POLICY_FLAGS else "model" for f in flags},
+        "model_constraint_flags": list(dict.fromkeys(d.constraint_flags)),
         "constraints": [x for x in map(_clean, d.constraints) if x],
         "uncertainty": [x for x in map(_clean, d.uncertainty) if x], "uncertainty_essential": d.uncertainty_essential,
         "does_not_prescribe": [x for x in map(_clean, d.does_not_prescribe) if x],
