@@ -158,17 +158,24 @@ export function useCueSimulator() {
       if (!scenario) return
       setRunning(true)
       stopRun.current = false
-      const sessionId = await ensureSession()
-      for (let i = start; i < scenario.turns.length && !stopRun.current; i++) {
-        const t = scenario.turns[i]
-        setCursor(i + 1)
+      try {
+        let sessionId = ''
         await guarded(async () => {
-          await call('POST', `/sessions/${sessionId}/utterances`, { speaker: t.speaker, text: t.text, language: scenario.language, wait: true })
-          await refresh()
+          sessionId = await ensureSession()
         })
-        if (i + 1 < scenario.turns.length) await new Promise((r) => window.setTimeout(r, gapMs))
+        if (!sessionId) return // session could not be created: the error is shown, nothing to play
+        for (let i = start; i < scenario.turns.length && !stopRun.current; i++) {
+          const t = scenario.turns[i]
+          setCursor(i + 1)
+          await guarded(async () => {
+            await call('POST', `/sessions/${sessionId}/utterances`, { speaker: t.speaker, text: t.text, language: scenario.language, wait: true })
+            await refresh()
+          })
+          if (i + 1 < scenario.turns.length) await new Promise((r) => window.setTimeout(r, gapMs))
+        }
+      } finally {
+        setRunning(false)
       }
-      setRunning(false)
     },
     [scenario, ensureSession, guarded, refresh],
   )
@@ -188,7 +195,8 @@ export function useCueSimulator() {
   // close the simulator session when the view goes away (bounded server-side state)
   useEffect(
     () => () => {
-      if (sid.current) void fetch(`/api/cue/sessions/${sid.current}`, { method: 'DELETE' })
+      stopRun.current = true // a playing scenario stops instead of posting to the deleted session
+      if (sid.current) void fetch(`/api/cue/sessions/${sid.current}`, { method: 'DELETE' }).catch(() => undefined)
     },
     [],
   )
