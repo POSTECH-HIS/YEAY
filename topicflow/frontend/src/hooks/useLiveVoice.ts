@@ -201,6 +201,7 @@ export function useLiveVoice(onFinal?: (u: Utterance) => void, onSpeakerUpdate?:
   const loadStatus = useCallback(async () => {
     try {
       const res = await fetch('/api/voice/status', { cache: 'no-store' })
+      if (!res.ok) throw new Error(`status ${res.status}`) // an error body is not a VoiceStatus
       const body = (await res.json()) as VoiceStatus
       setStatus(body)
       setVad((v) => v ?? body.vad)
