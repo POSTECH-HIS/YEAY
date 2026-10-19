@@ -28,7 +28,7 @@ export function wrap(label: string, max = 9): string[] {
   return [t.slice(0, best), t.slice(best + 1)]
 }
 
-function box(cx: number, cy: number, label: string, tone: Extract<Shape, { kind: 'box' }>['tone'], minW = 64, round = false): Extract<Shape, { kind: 'box' }> {
+export function box(cx: number, cy: number, label: string, tone: Extract<Shape, { kind: 'box' }>['tone'], minW = 64, round = false): Extract<Shape, { kind: 'box' }> {
   const lines = wrap(label)
   const w = Math.min(REL_W - 8, Math.max(minW, Math.max(...lines.map((l) => l.length)) * CHAR_W + 20))
   const h = lines.length * LINE_H + 14

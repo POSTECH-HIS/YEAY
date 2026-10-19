@@ -39,7 +39,7 @@ function Action({ f }: { f: ActionStrategy }) {
   )
 }
 
-function ShapeView({ s, i }: { s: Shape; i: number }) {
+export function ShapeView({ s, i }: { s: Shape; i: number }) {
   switch (s.kind) {
     case 'box':
       return (

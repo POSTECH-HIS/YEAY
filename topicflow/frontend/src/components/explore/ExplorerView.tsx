@@ -3,9 +3,10 @@
 // production Cue Engine except in Natural Mode, which only replays turns through the unchanged engine.
 // Workflow: choose a scenario -> replay (Cached Replay or Fresh Inference) -> generate social suggestions -> compare
 // representations of ONE suggestion (original seven formats + information-type strategies) -> inspect how each result
-// was generated (Generation Inspector) (+ batch).
+// was generated (Generation Inspector) -> lock one suggestion in the Representation Design Lab (⑦) (+ batch).
 
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { useDesignLab } from '../../hooks/useDesignLab'
 import { useExplorer } from '../../hooks/useExplorer'
 import { useRunner, type StepContext } from '../../hooks/useRunner'
 import { exportRun } from '../../explore/exportRun'
@@ -14,6 +15,7 @@ import { IDLE } from '../../explore/runner'
 import { complexityText } from '../../explore/taxonomy'
 import { FORMATS, STRATEGY_FORMATS, sourceLabel, type AnyFormatKey, type Candidate, type ExplainResult, type FormatAnnotation, type FormatKey, type RepresentResult, type Speaker, type StrategyResult } from '../../explore/types'
 import { BatchPanel } from './BatchPanel'
+import { DesignLabView } from './DesignLab'
 import { AnnotationBox, Comparison } from './Comparison'
 import { FormatView } from './CueFormats'
 import { EvidencePanel, ExplanationBox, FormatDetails, GenerationInspector, StatusBadge } from './Inspector'
@@ -165,6 +167,7 @@ function GlancePreview({ rep, st, assisted }: { rep: RepresentResult; st: Strate
 
 export function ExplorerView() {
   const x = useExplorer()
+  const lab = useDesignLab()
   const [replayMode, setReplayMode] = useState<ReplayMode>('cached')
   const { generateAt, selectAt, reveal, setRun } = x
   // Fresh Inference step: reveal exactly one utterance, then new inference for it (suggestions -> first candidate in
@@ -497,6 +500,10 @@ export function ExplorerView() {
             <Comparison rep={x.represent} strat={x.strategies} assisted={x.assisted} annotations={x.annotations} onAnnotate={x.annotate} />
           </details>
         </section>
+      )}
+
+      {x.mode === 'explore' && s && x.turn > 0 && (
+        <DesignLabView lab={lab} scriptId={s.id} turn={x.turn} assisted={x.assisted} selected={x.selected} turns={s.turns.slice(0, x.turn)} />
       )}
 
       {s && <BatchPanel key={`${s.id}:${x.assisted}`} script={s} assisted={x.assisted} onInspect={x.inspect} onRunning={setBatchRunning} />}
