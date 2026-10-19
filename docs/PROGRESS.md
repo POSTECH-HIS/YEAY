@@ -77,8 +77,8 @@ Last updated: 2026-10-19. Status labels: **implemented** (code exists), **auto-t
 
 ## Work in Progress
 
-0. `feat/cue-representation`: browser check by a person (README §8 check 8). Not pushed until the user confirms (stacked on
-   `feat/generation-inspector`; PR order unchanged).
+0. `feat/cue-representation` (pushed 2026-10-19, stacked on `feat/generation-inspector`; PR order: live-voice →
+   conversation-evolution → generation-inspector → cue-representation): browser check by a person (README §8 check 8).
 
 1. **Pushed 2026-10-18** (secret/personal-data scan of all 16 unpushed commits clean): `feat/live-voice` (fast-forward
    to `cd25490`), `feat/conversation-evolution` and `feat/generation-inspector` (new remote branches, stacked in that
