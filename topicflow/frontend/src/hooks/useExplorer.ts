@@ -61,6 +61,7 @@ export function useExplorer() {
   const [natural, setNatural] = useState<NaturalTurn[]>([])
   const cueSession = useRef<string | null>(null)
   const fed = useRef(0)
+  const naturalGen = useRef(0) // bumped by every Natural Mode reset and on unmount
   const naturalChain = useRef<Promise<void>>(Promise.resolve())
 
   useEffect(() => {
@@ -118,6 +119,7 @@ export function useExplorer() {
   // ---- script ----
 
   const resetNatural = useCallback(async () => {
+    naturalGen.current += 1 // a feed loop still running for the old script/speaker stops at its next step
     fed.current = 0
     setNatural([])
     if (cueSession.current) {
@@ -131,7 +133,8 @@ export function useExplorer() {
 
   useEffect(
     () => () => {
-      // leaving the Explorer: end the Natural Mode simulator session (best effort)
+      // leaving the Explorer: stop feeding, end the Natural Mode simulator session (best effort)
+      naturalGen.current += 1
       if (cueSession.current) void fetch(`/api/cue/sessions/${cueSession.current}`, { method: 'DELETE' }).catch(() => undefined)
     },
     [],
@@ -253,12 +256,14 @@ export function useExplorer() {
       }
       // going back: reset and replay from turn 1, so the engine state at turn N comes from turns 1..N only
       if (naturalPlan(fed.current, target).reset) await resetNatural()
-      while (fed.current < target) {
+      const gen = naturalGen.current
+      while (fed.current < target && gen === naturalGen.current) {
         const t = script.turns[fed.current]
         setBusy(`Natural Mode: ${t.index}/${target} 턴 판단 중`)
         const r = await call<{ decision: DecisionRecord | null; current_cue: { keyword: string; brief_text: string; category: string; decision_id: string } | null }>(
           'POST', `/api/cue/sessions/${cueSession.current}/utterances`, { speaker: t.speaker, text: t.text, wait: true },
         )
+        if (gen !== naturalGen.current) break // reset meanwhile: this result belongs to the old feed
         fed.current += 1
         const cue = r.decision?.outcome === 'displayed' && r.current_cue ? { keyword: r.current_cue.keyword, brief_text: r.current_cue.brief_text, category: r.current_cue.category } : null
         setNatural((prev) => [...prev.filter((x) => x.turn !== t.index), { turn: t.index, decision: r.decision, cue }])
