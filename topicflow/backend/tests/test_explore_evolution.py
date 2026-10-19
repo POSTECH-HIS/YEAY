@@ -309,6 +309,20 @@ def test_three_conditions_use_documented_inputs_and_state_refs_are_validated():
     assert run(evo.suggest(s, 6, "A", "evolution"))["cached"] is True and len(fake.requests) == n
 
 
+def test_condition_suggestions_of_a_fresh_run_are_not_served_from_the_shared_cache():
+    """Fresh Inference (D22) reuses nothing: the same condition, turn and speaker in a run is a new model call."""
+    fake = FakeOllama(suggestions=[{"suggestions": [cand("상대가 부산 바다를 보며 뛴 경험을 더 물어본다.", refs=None)]} for _ in range(3)])
+    _, evo = fake.services()
+    s = script()
+    shared = run(evo.suggest(s, 6, "A", "current_turn"))
+    n = len(fake.requests)
+    fresh = run(evo.suggest(s, 6, "A", "current_turn", run="fresh-l"))
+    assert len(fake.requests) == n + 1 and fresh["cache_status"] == "miss" and fresh["run"] == "fresh-l"
+    assert fresh["key"] != shared["key"]
+    assert run(evo.suggest(s, 6, "A", "current_turn"))["cache_status"] == "hit"  # the shared namespace is unchanged
+    assert run(evo.suggest(s, 6, "A", "current_turn", run="fresh-l"))["cache_status"] == "hit"  # revisiting inside the run
+
+
 def test_current_turn_condition_rejects_evidence_and_terms_it_did_not_see():
     fake = FakeOllama(suggestions=[{"suggestions": [cand("러닝 이야기를 이어간다.", refs=None, ev=("t2",), terms=("러닝",))]}])
     _, evo = fake.services()

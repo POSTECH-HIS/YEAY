@@ -638,7 +638,8 @@ class EvolutionService:
         seen = visible[-1:] if condition == "current_turn" else visible[-CONTEXT_WINDOW:]
         digest = state_digest(snap, assisted) if snap is not None else None
         key = hashlib.sha256(json.dumps([PROMPT_VERSION, EVO_PROMPT_VERSION, "ground-v2", condition, self.explore.client.model, script.id,
-                                         turn, assisted, digest], ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:20]
+                                         turn, assisted, digest] + ([run] if run else []),  # Fresh Inference: own namespace
+                                        ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:20]
         inputs = {"turn_ids": [t.id for t in seen], "state": None if snap is None else {"turn": turn, "ids": sorted(state_ids(snap))},
                   "description": "마지막 발화 1개만" if condition == "current_turn" else f"최근 {CONTEXT_WINDOW}턴 + 대화 진화 상태"}
         base |= {"key": key, "input": inputs, "prompt_version": PROMPT_VERSION, "model": self.explore.client.model,
