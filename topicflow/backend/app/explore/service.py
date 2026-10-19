@@ -639,6 +639,16 @@ def _copied(text: str, visible: list[Turn]) -> bool:
     return len(key) >= 6 and any(key in normalize_topic(t.text) for t in visible)
 
 
+def scaffold_error(scaffold: str) -> str | None:
+    """An utterance scaffold must be a short, unfinished opening (shared by strategy-v2 and encode-v1)."""
+    scaffold = _ELLIPSIS.sub("", scaffold).strip()
+    n = len(_words(scaffold))
+    return ("empty_or_foreign_text" if not scaffold or _FOREIGN_SCRIPT.search(scaffold)
+            else "scaffold_too_long" if n > 4 or len(scaffold) > 20
+            else "scaffold_is_complete_sentence" if _SENTENCE_END.search(scaffold.rstrip(".")) or _PLAIN_END.search(scaffold)
+            or scaffold.endswith(".") else None)
+
+
 def strategy_formats(r: LLMStrategies, s: SuggestionIn, visible: list[Turn]) -> dict:
     """Deterministic checks of the information-type strategies. Invalid ones are shown as invalid with the reason,
     never rewritten; heuristic warnings are keyword checks, not comprehension."""
@@ -670,10 +680,7 @@ def strategy_formats(r: LLMStrategies, s: SuggestionIn, visible: list[Turn]) -> 
 
     scaffold = _ELLIPSIS.sub("", re.sub(r"\s+", " ", r.scaffold).strip()).strip()
     n = len(_words(scaffold))
-    err = ("empty_or_foreign_text" if not scaffold or _FOREIGN_SCRIPT.search(scaffold)
-           else "scaffold_too_long" if n > 4 or len(scaffold) > 20
-           else "scaffold_is_complete_sentence" if _SENTENCE_END.search(scaffold.rstrip(".")) or _PLAIN_END.search(scaffold)
-           or scaffold.endswith(".") else None)
+    err = scaffold_error(scaffold)
     out["scaffold"] = {"status": "invalid" if err else "ok", "error": err, "text": scaffold, "topic_kept": None, "action_kept": None,
                        "warnings": (["대화 속 발화를 그대로 베낌"] if _copied(scaffold, visible) else [])
                        + (["프롬프트의 형식 예시를 베낀 것으로 보임"] if _from_example(scaffold, context) else [])

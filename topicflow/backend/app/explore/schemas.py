@@ -307,6 +307,20 @@ class ExplainRequest(RepresentRequest):
     target: Literal[EXPLAIN_TARGETS] = "suggestion"  # type: ignore[valid-type]
 
 
+class DesignRequest(SuggestRequest):
+    """Representation Design Lab: build on a LOCKED decomposition (by id) instead of re-reading the suggestion."""
+
+    decomposition_id: str = Field(pattern=r"^[0-9a-f]{16}$")
+    rules: dict[str, bool] = Field(default_factory=dict, max_length=32)  # design-rule toggles (unknown ids ignored)
+    device: Literal["phone_overlay", "near_eye", "minimal"] = "phone_overlay"
+
+
+class VerifyRequest(SuggestRequest):
+    decomposition_id: str = Field(pattern=r"^[0-9a-f]{16}$")
+    family: Literal["semantic_anchor", "action_cue", "symbolic", "relational", "question_direction", "scaffold", "full_response",
+                    "structured_visual", "pictorial"]
+
+
 class ParseRequest(BaseModel):
     """Uploaded file contents or pasted text (the browser reads the file; nothing is stored)."""
 

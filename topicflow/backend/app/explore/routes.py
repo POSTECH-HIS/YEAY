@@ -16,8 +16,9 @@ from ..voice.routes import origin_allowed
 from .evolution import EvolutionService
 from .schemas import (
     ICONS, PROMPT_VERSION, RELATIONAL_STRUCTURES, RUN_PATTERN, SOCIAL_ACTS, STRATEGY_PROMPT_VERSION, ConditionSuggestRequest,
-    EvolutionRequest, ExplainRequest, ParseRequest, RepresentRequest, SuggestRequest,
+    DesignRequest, EvolutionRequest, ExplainRequest, ParseRequest, RepresentRequest, SuggestRequest, VerifyRequest,
 )
+from .design import DesignService
 from .library import ScenarioLibrary
 from .script import MAX_SCRIPT_BYTES, Script, ScriptError, detect_format, parse_script
 from .service import CATEGORY_KO, ExploreService
@@ -32,6 +33,7 @@ def add_explore_routes(app: FastAPI, service: ExploreService | None, settings: S
                        library: ScenarioLibrary | None = None) -> None:
     library = library or ScenarioLibrary()
     evolution = EvolutionService(service) if service is not None else None
+    design = DesignService(service) if service is not None else None
     scripts: OrderedDict[str, Script] = OrderedDict()  # parsed scripts by id (bounded)
 
     def remember(script: Script) -> Script:
@@ -70,6 +72,7 @@ def add_explore_routes(app: FastAPI, service: ExploreService | None, settings: S
                 "evolution": None if evolution is None else evolution.config() | {"llm_calls": evolution.calls},
                 "strategy_prompt_version": STRATEGY_PROMPT_VERSION, "social_acts": SOCIAL_ACTS,
                 "relational_structures": {k: v["ko"] for k, v in RELATIONAL_STRUCTURES.items()},
+                "design": None if design is None else design.config(),
                 "traces": None if service is None else {"stored": len(service.traces), "limit": service.traces.limit,
                                                         "prompts_captured": service.capture_prompts}}
 
@@ -161,6 +164,43 @@ def add_explore_routes(app: FastAPI, service: ExploreService | None, settings: S
             raise HTTPException(status_code=422, detail=str(exc)) from None
         except LookupError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from None
+
+    @app.post("/api/explore/design/decompose")
+    async def design_decompose(request: Request, body: RepresentRequest) -> dict:
+        """Representation Design Lab stage 1: lock the suggestion and decompose its meaning (validated, traced)."""
+        check_origin(request)
+        require()
+        script = script_or_404(body.script, body.turn)
+        try:
+            return await design.decompose(script, body.turn, body.assisted_speaker, body.suggestion, body.run)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
+
+    @app.post("/api/explore/design/representations")
+    async def design_representations(request: Request, body: DesignRequest) -> dict:
+        """Stages 2–4 on a locked decomposition: deterministic plan, encodings, semantic-preservation checks."""
+        check_origin(request)
+        require()
+        script = script_or_404(body.script, body.turn)
+        try:
+            return await design.design(script, body.turn, body.assisted_speaker, body.decomposition_id, body.rules, body.device, body.run)
+        except LookupError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from None
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
+
+    @app.post("/api/explore/design/verify")
+    async def design_verify(request: Request, body: VerifyRequest) -> dict:
+        """Optional model check of one representation against the decomposition (labelled model judgement)."""
+        check_origin(request)
+        require()
+        script = script_or_404(body.script, body.turn)
+        try:
+            return await design.verify(script, body.turn, body.assisted_speaker, body.decomposition_id, body.family, body.run)
+        except LookupError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from None
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
 
     @app.get("/api/explore/traces/{trace_id}")
     async def get_trace(request: Request, trace_id: str) -> dict:
