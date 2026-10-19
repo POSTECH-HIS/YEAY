@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { MicCapture, MicError, type CaptureEnv } from '../src/audio/micCapture.ts'
 
 /** Minimal fakes of the browser objects MicCapture touches, recording what happens to them. */
-function fakeEnv(opts: { failGetUserMedia?: string; failAddModule?: boolean; secure?: boolean } = {}) {
+function fakeEnv(opts: { failGetUserMedia?: string; failAddModule?: boolean; secure?: boolean; gateGetUserMedia?: Promise<void>; gateAddModule?: Promise<void> } = {}) {
   const log: string[] = []
   const track = {
     label: 'MacBook Pro Microphone',
@@ -35,6 +35,7 @@ function fakeEnv(opts: { failGetUserMedia?: string; failAddModule?: boolean; sec
     audioWorklet: {
       addModule: async (url: string) => {
         log.push(`addModule ${url}`)
+        await opts.gateAddModule
         if (opts.failAddModule) throw new Error('no worklet')
       },
     },
@@ -49,6 +50,7 @@ function fakeEnv(opts: { failGetUserMedia?: string; failAddModule?: boolean; sec
   const env: CaptureEnv = {
     getUserMedia: async (c) => {
       log.push(`getUserMedia ${JSON.stringify((c.audio as MediaTrackConstraints).channelCount)}`)
+      await opts.gateGetUserMedia
       if (opts.failGetUserMedia) throw Object.assign(new Error('x'), { name: opts.failGetUserMedia })
       return stream as unknown as MediaStream
     },
@@ -126,4 +128,35 @@ test('device disconnect cleans up and reports device_ended', async () => {
   const ended = new Promise<string>((resolve) => void mic.start({ ...noop, onEnded: resolve }, { chunkMs: 40 }).then(() => track.onended?.()))
   assert.equal(await ended, 'device_ended')
   assert.ok(track.stopped && ctx.state === 'closed' && !mic.active)
+})
+
+function deferred() {
+  let resolve!: () => void
+  const promise = new Promise<void>((r) => (resolve = r))
+  return { promise, resolve }
+}
+
+test('stop during the permission prompt: the stream that arrives later is released, nothing else is opened', async () => {
+  const gate = deferred()
+  const { env, log, track } = fakeEnv({ gateGetUserMedia: gate.promise })
+  const mic = new MicCapture(env)
+  const started = mic.start(noop, { chunkMs: 40 })
+  await mic.stop() // e.g. "disconnect" or leaving the tab while the browser asks for permission
+  gate.resolve()
+  await assert.rejects(started, (e: unknown) => e instanceof MicError)
+  assert.ok(track.stopped && !mic.active)
+  assert.ok(!log.includes('addModule /assets/worklet.js'))
+})
+
+test('stop while the worklet loads: the audio context and microphone are closed', async () => {
+  const gate = deferred()
+  const { env, log, track, ctx } = fakeEnv({ gateAddModule: gate.promise })
+  const mic = new MicCapture(env)
+  const started = mic.start(noop, { chunkMs: 40 })
+  while (!log.includes('addModule /assets/worklet.js')) await new Promise((r) => setTimeout(r, 1))
+  await mic.stop()
+  gate.resolve()
+  await assert.rejects(started, (e: unknown) => e instanceof MicError)
+  assert.ok(track.stopped && ctx.state === 'closed' && !mic.active)
+  assert.ok(!log.includes('source.connect'))
 })

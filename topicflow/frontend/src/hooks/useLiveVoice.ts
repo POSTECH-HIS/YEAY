@@ -427,6 +427,7 @@ export function useLiveVoice(onFinal?: (u: Utterance) => void, onSpeakerUpdate?:
       addLog({ type: 'mic.started', sessionId: null, detail: `${info.inputSampleRate} Hz → 16000 Hz, ${CHUNK_MS} ms chunks`, level: 'info' })
       void refreshDevices() // labels become available after permission is granted
     } catch (err) {
+      if (micRef.current !== capture) return // stopped (disconnect, unmount) while starting: nothing to report
       micRef.current = null
       setMic('off')
       setError(err instanceof MicError ? err.message : '마이크를 시작하지 못했어요.')

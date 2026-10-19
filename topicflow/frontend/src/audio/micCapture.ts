@@ -62,6 +62,7 @@ export class MicCapture {
   private sink: GainNode | null = null
   private callbacks: CaptureCallbacks | null = null
   private flushWaiter: ((pcm: ArrayBuffer | null) => void) | null = null
+  private generation = 0 // incremented by stop(): a start() still awaiting the browser must not open anything after it
 
   constructor(env: CaptureEnv) {
     this.env = env
@@ -75,8 +76,10 @@ export class MicCapture {
     if (this.active) throw new MicError('failed', '이미 녹음 중이에요.')
     if (!this.env.isSecureContext) throw new MicError('insecure_context', '마이크는 localhost 또는 HTTPS 주소에서만 쓸 수 있어요.')
     this.callbacks = callbacks
+    const gen = this.generation
+    const stoppedMeanwhile = () => new MicError('failed', '마이크 시작이 취소되었어요.')
     try {
-      this.stream = await this.env.getUserMedia({
+      const stream = await this.env.getUserMedia({
         audio: {
           deviceId: options.deviceId ? { exact: options.deviceId } : undefined,
           channelCount: 1,
@@ -86,13 +89,20 @@ export class MicCapture {
         },
         video: false,
       })
+      if (gen !== this.generation) {
+        for (const track of stream.getTracks()) track.stop() // stopped during the permission prompt: release at once
+        throw stoppedMeanwhile()
+      }
+      this.stream = stream
     } catch (err) {
+      if (gen !== this.generation) throw err instanceof MicError ? err : stoppedMeanwhile()
       await this.stop()
       throw toMicError(err)
     }
     try {
       this.ctx = this.env.createContext()
       await this.ctx.audioWorklet.addModule(this.env.workletUrl)
+      if (gen !== this.generation) throw stoppedMeanwhile()
       this.source = this.ctx.createMediaStreamSource(this.stream)
       this.node = this.env.createWorkletNode(this.ctx, {
         numberOfInputs: 1,
@@ -110,6 +120,7 @@ export class MicCapture {
       this.node.connect(this.sink)
       this.sink.connect(this.ctx.destination)
       if (this.ctx.state === 'suspended') await this.ctx.resume()
+      if (gen !== this.generation) throw stoppedMeanwhile()
     } catch (err) {
       await this.stop()
       throw err instanceof MicError ? err : new MicError('unsupported', '이 브라우저에서 오디오 처리를 시작하지 못했어요(AudioWorklet).')
@@ -124,6 +135,7 @@ export class MicCapture {
 
   /** Stop capturing. Sends the last partial chunk (if any) through onChunk first. Safe to call repeatedly. */
   async stop(): Promise<void> {
+    this.generation++
     const node = this.node
     if (node && this.ctx?.state === 'running') {
       const rest = await new Promise<ArrayBuffer | null>((resolve) => {
