@@ -4,7 +4,8 @@ import { test } from 'node:test'
 import { DIAGRAM_H, DIAGRAM_W, layoutDiagram } from '../src/explore/diagramLayout.ts'
 import { buildBatch, buildRecord, batchToCsv, csvCell, exportFileName } from '../src/explore/exportRecord.ts'
 import { candidatesToRepresent, runSequential } from '../src/explore/batch.ts'
-import { eligibleTurns, naturalPlan, visibleTurns } from '../src/explore/replay.ts'
+import { eligibleTurns, naturalCueOf, naturalPlan, visibleTurns } from '../src/explore/replay.ts'
+import type { DecisionRecord } from '../src/voice/cueModel.ts'
 import { readScriptFile } from '../src/explore/upload.ts'
 import type { Candidate, LoadedScript, RepresentResult, SuggestResult } from '../src/explore/types.ts'
 
@@ -148,4 +149,13 @@ test('uploaded files: type, size and UTF-8 are checked before anything is sent',
   assert.match((await readScriptFile(new File([new Uint8Array(70 * 1024).fill(65)], 'big.txt')) as { error: string }).error, /너무 큽니다/)
   assert.match((await readScriptFile(new File([new Uint8Array([0x41, 0x3a, 0xff, 0xfe])], 'cp949.txt')) as { error: string }).error, /UTF-8/)
   assert.match((await readScriptFile(new File([''], 'empty.csv')) as { error: string }).error, /빈 파일/)
+})
+
+test('natural cue: only a displayed decision with a current cue yields the participant-facing cue fields', () => {
+  const current_cue = { keyword: '러닝', brief_text: '러닝 이야기를 이어가 보세요', category: 'follow_up_question', decision_id: 'd1' }
+  const displayed = { outcome: 'displayed' } as unknown as DecisionRecord
+  assert.deepEqual(naturalCueOf({ decision: displayed, current_cue }), { keyword: '러닝', brief_text: '러닝 이야기를 이어가 보세요', category: 'follow_up_question' })
+  assert.equal(naturalCueOf({ decision: { outcome: 'gated' } as unknown as DecisionRecord, current_cue }), null) // an older cue is still visible
+  assert.equal(naturalCueOf({ decision: displayed, current_cue: null }), null)
+  assert.equal(naturalCueOf({ decision: null, current_cue }), null)
 })

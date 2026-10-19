@@ -1,6 +1,27 @@
 // Pure replay helpers (tested): which turns a step may use, and how Natural Mode reaches a cursor position.
 
+import type { DecisionRecord } from '../voice/cueModel.ts'
 import type { ScriptTurn, Speaker } from './types.ts'
+
+/** What Natural Mode records about a displayed cue (the participant-facing parts). */
+export interface NaturalCue {
+  keyword: string
+  brief_text: string
+  category: string
+}
+
+/** Response of POST /api/cue/sessions/{id}/utterances with `wait: true` (fields Natural Mode reads). */
+export interface CueUtteranceResponse {
+  decision: DecisionRecord | null
+  current_cue: NaturalCue | null
+}
+
+/** The cue the engine displayed for this utterance, or null (no decision, or a cue that was not displayed). */
+export function naturalCueOf(r: CueUtteranceResponse): NaturalCue | null {
+  return r.decision?.outcome === 'displayed' && r.current_cue
+    ? { keyword: r.current_cue.keyword, brief_text: r.current_cue.brief_text, category: r.current_cue.category }
+    : null
+}
 
 /**
  * Natural Mode feeds the unchanged Cue Engine one turn at a time. Going back cannot "un-feed" the engine, so the

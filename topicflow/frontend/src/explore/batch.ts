@@ -4,6 +4,7 @@
 
 import type { Candidate, RepresentResult, Speaker, SuggestResult } from './types.ts'
 import type { DecisionRecord } from '../voice/cueModel.ts'
+import type { NaturalCue } from './replay.ts'
 
 export type BatchMode = 'explore' | 'natural'
 export type RepsOption = 'none' | 'first' | 'all'
@@ -19,7 +20,7 @@ export interface BatchNaturalEntry {
   turn: number
   speaker: Speaker
   decision: DecisionRecord | null
-  cue: { keyword: string; brief_text: string; category: string } | null
+  cue: NaturalCue | null
   error?: string
 }
 

@@ -7,9 +7,8 @@ import { useCallback, useRef, useState } from 'react'
 import { call } from '../explore/api'
 import { candidatesToRepresent, runSequential, type BatchExploreEntry, type BatchMode, type BatchNaturalEntry, type BatchProgress, type RepsOption } from '../explore/batch'
 import { buildBatch, type BatchAnalysis } from '../explore/exportRecord'
-import { eligibleTurns, type EligibleRule } from '../explore/replay'
+import { eligibleTurns, naturalCueOf, type CueUtteranceResponse, type EligibleRule } from '../explore/replay'
 import type { LoadedScript, RepresentResult, Speaker, SuggestResult } from '../explore/types'
-import type { DecisionRecord } from '../voice/cueModel'
 
 export interface BatchSettings {
   mode: BatchMode
@@ -90,11 +89,10 @@ export function useScenarioBatch(script: LoadedScript | null, assisted: Speaker)
                 if (t.index > 1) await pause(settings.gapS * 1000, signal)
                 if (signal.aborted) throw new DOMException('aborted', 'AbortError')
                 try {
-                  const r = await call<{ decision: DecisionRecord | null; current_cue: { keyword: string; brief_text: string; category: string } | null }>(
+                  const r = await call<CueUtteranceResponse>(
                     'POST', `/api/cue/sessions/${session.session_id}/utterances`, { speaker: t.speaker, text: t.text, wait: true }, signal,
                   )
-                  const cue = r.decision?.outcome === 'displayed' && r.current_cue ? { keyword: r.current_cue.keyword, brief_text: r.current_cue.brief_text, category: r.current_cue.category } : null
-                  return { turn: t.index, speaker: t.speaker, decision: r.decision, cue }
+                  return { turn: t.index, speaker: t.speaker, decision: r.decision, cue: naturalCueOf(r) }
                 } catch (e) {
                   if (signal.aborted) throw e
                   return { turn: t.index, speaker: t.speaker, decision: null, cue: null, error: (e as Error).message }

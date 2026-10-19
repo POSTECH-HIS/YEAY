@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { call } from '../explore/api'
 import { buildRecord, download, exportFileName, type ExampleRecord } from '../explore/exportRecord'
-import { naturalPlan } from '../explore/replay'
+import { naturalCueOf, naturalPlan, type CueUtteranceResponse, type NaturalCue } from '../explore/replay'
 import type { TurnResults } from '../explore/runRecord'
 import type { AnyFormatKey, Candidate, ExplainResult, FormatAnnotation, LoadedScript, RepresentResult, ScenarioMeta, ScriptFormat, Speaker, StrategyResult, SuggestResult } from '../explore/types'
 import type { DecisionRecord } from '../voice/cueModel'
@@ -25,7 +25,7 @@ export interface CallOpts {
 export interface NaturalTurn {
   turn: number
   decision: DecisionRecord | null // null: nothing evaluated (e.g. engine waiting) — shown as "no decision"
-  cue: { keyword: string; brief_text: string; category: string } | null
+  cue: NaturalCue | null
 }
 
 export function useExplorer() {
@@ -260,13 +260,12 @@ export function useExplorer() {
       while (fed.current < target && gen === naturalGen.current) {
         const t = script.turns[fed.current]
         setBusy(`Natural Mode: ${t.index}/${target} 턴 판단 중`)
-        const r = await call<{ decision: DecisionRecord | null; current_cue: { keyword: string; brief_text: string; category: string; decision_id: string } | null }>(
+        const r = await call<CueUtteranceResponse>(
           'POST', `/api/cue/sessions/${cueSession.current}/utterances`, { speaker: t.speaker, text: t.text, wait: true },
         )
         if (gen !== naturalGen.current) break // reset meanwhile: this result belongs to the old feed
         fed.current += 1
-        const cue = r.decision?.outcome === 'displayed' && r.current_cue ? { keyword: r.current_cue.keyword, brief_text: r.current_cue.brief_text, category: r.current_cue.category } : null
-        setNatural((prev) => [...prev.filter((x) => x.turn !== t.index), { turn: t.index, decision: r.decision, cue }])
+        setNatural((prev) => [...prev.filter((x) => x.turn !== t.index), { turn: t.index, decision: r.decision, cue: naturalCueOf(r) }])
       }
       setBusy(null)
     }
