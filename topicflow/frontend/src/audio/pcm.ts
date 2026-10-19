@@ -16,6 +16,8 @@ export class StreamingResampler {
   private readonly halfTaps: number
   private history = new Float32Array(0)
   private t = 0 // position of the next output sample, in history coordinates
+  private readonly scratch: Float64Array // kernel weights of the current fractional position
+  private weightsFrac = NaN // the position `scratch` holds (NaN: none yet)
 
   constructor(inRate: number, outRate: number = TARGET_RATE, halfTaps = 16) {
     this.inRate = inRate
@@ -25,6 +27,7 @@ export class StreamingResampler {
     this.cutoff = Math.min(1, outRate / inRate) * 0.92
     // Wider kernel when decimating so the transition band stays narrow in output terms
     this.halfTaps = Math.ceil(halfTaps * Math.max(1, this.step))
+    this.scratch = new Float64Array(2 * this.halfTaps)
   }
 
   process(input: Float32Array): Float32Array {
@@ -33,26 +36,41 @@ export class StreamingResampler {
     x.set(this.history)
     x.set(input, this.history.length)
 
-    const out: number[] = []
-    const { halfTaps, cutoff, step } = this
+    const { halfTaps, step } = this
+    let count = 0 // same accumulation as the loop below, so the size is exact
+    for (let t = this.t; t + halfTaps < x.length; t += step) count++
+    const out = new Float32Array(count)
+    let n = 0
     while (this.t + halfTaps < x.length) {
       const center = Math.floor(this.t)
+      const w = this.weights(this.t - center)
       let acc = 0
       let norm = 0
-      for (let k = center - halfTaps + 1; k <= center + halfTaps; k++) {
-        const d = this.t - k
-        const w = kernel(d, cutoff, halfTaps)
-        norm += w
-        if (k >= 0) acc += x[k] * w // before the first sample: silence
+      for (let j = 0, k = center - halfTaps + 1; j < w.length; j++, k++) {
+        norm += w[j]
+        if (k >= 0) acc += x[k] * w[j] // before the first sample: silence
       }
-      out.push(norm !== 0 ? acc / norm : 0)
+      out[n++] = norm !== 0 ? acc / norm : 0
       this.t += step
     }
     // Keep only what the next call still needs
     const drop = Math.max(0, Math.floor(this.t) - halfTaps)
     this.history = x.slice(drop)
     this.t -= drop
-    return Float32Array.from(out)
+    return out
+  }
+
+  /** Kernel weights for taps k = center-halfTaps+1 .. center+halfTaps at fractional position `frac` = t - center.
+   * frac is exact (t - floor(t)), and frac + (halfTaps-1-j) is the same real number as t - k, so every weight is
+   * bit-identical to computing kernel(t - k) per tap. With an integer step (48 kHz -> 16 kHz: step 3) frac is
+   * always 0, so the weights are computed once; otherwise (44.1 kHz) positions do not repeat and the weights are
+   * recomputed per output sample into a reused buffer (no allocation). */
+  private weights(frac: number): Float64Array {
+    if (frac === this.weightsFrac) return this.scratch
+    const { halfTaps, cutoff, scratch } = this
+    for (let j = 0; j < scratch.length; j++) scratch[j] = kernel(frac + (halfTaps - 1 - j), cutoff, halfTaps)
+    this.weightsFrac = frac
+    return scratch
   }
 }
 

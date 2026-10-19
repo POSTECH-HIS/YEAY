@@ -78,3 +78,58 @@ test('frame = uint32 LE sequence number + PCM16 LE payload', () => {
   const frame = encodeFrame(258, Int16Array.from([1, -2]))
   assert.deepEqual(Array.from(new Uint8Array(frame)), [2, 1, 0, 0, 1, 0, 0xfe, 0xff])
 })
+
+/** The resampler before the weight memo (2026-10-19): computes kernel(t - k) for every tap of every output sample.
+ * Kept as the reference: the optimized version must produce bit-identical samples. */
+function referenceResample(inRate: number, input: Float32Array, block: number): Float32Array {
+  const step = inRate / 16000
+  const cutoff = Math.min(1, 16000 / inRate) * 0.92
+  const halfTaps = Math.ceil(16 * Math.max(1, step))
+  const kernel = (d: number): number => {
+    const ad = Math.abs(d)
+    if (ad >= halfTaps) return 0
+    const sinc = ad < 1e-9 ? 1 : Math.sin(Math.PI * cutoff * d) / (Math.PI * cutoff * d)
+    const n = (d + halfTaps) / (2 * halfTaps)
+    return cutoff * sinc * (0.42 - 0.5 * Math.cos(2 * Math.PI * n) + 0.08 * Math.cos(4 * Math.PI * n))
+  }
+  let history = new Float32Array(0)
+  let t = 0
+  const all: number[] = []
+  for (let i = 0; i < input.length; i += block) {
+    const chunk = input.subarray(i, i + block)
+    const x = new Float32Array(history.length + chunk.length)
+    x.set(history)
+    x.set(chunk, history.length)
+    const out: number[] = []
+    while (t + halfTaps < x.length) {
+      const center = Math.floor(t)
+      let acc = 0
+      let norm = 0
+      for (let k = center - halfTaps + 1; k <= center + halfTaps; k++) {
+        const w = kernel(t - k)
+        norm += w
+        if (k >= 0) acc += x[k] * w
+      }
+      out.push(norm !== 0 ? acc / norm : 0)
+      t += step
+    }
+    const drop = Math.max(0, Math.floor(t) - halfTaps)
+    history = x.slice(drop)
+    t -= drop
+    all.push(...Float32Array.from(out))
+  }
+  return Float32Array.from(all)
+}
+
+test('resampler output is bit-identical to the reference implementation (noise, all block sizes, 44.1/48/22.05 kHz)', () => {
+  let seed = 7
+  const noise = new Float32Array(24000).map(() => ((seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31) * 2 - 1)
+  for (const inRate of [48000, 44100, 22050]) {
+    for (const block of [128, 1, 127, 1000, 4410]) {
+      const expected = referenceResample(inRate, noise, block)
+      const actual = resampleInBlocks(new StreamingResampler(inRate, 16000), noise, block)
+      assert.equal(actual.length, expected.length, `${inRate}/${block}: length`)
+      assert.ok(actual.every((v, i) => Object.is(v, expected[i])), `${inRate}/${block}: not bit-identical`)
+    }
+  }
+})
