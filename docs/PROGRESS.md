@@ -1,6 +1,6 @@
 # TopicFlow — progress
 
-Last updated: 2026-10-18. Status labels: **implemented** (code exists), **auto-tested** (automated tests pass),
+Last updated: 2026-10-19. Status labels: **implemented** (code exists), **auto-tested** (automated tests pass),
 **manual** (verified by a person in the browser), **unverified**. Measurements: `docs/EVALUATION.md`.
 
 ## Current State
@@ -41,6 +41,17 @@ Last updated: 2026-10-18. Status labels: **implemented** (code exists), **auto-t
     auto-tested, real-stack checked through the API on three scenarios (EVALUATION §9), components rendered with real
     results (SSR); **browser not verified**.
 
+- `feat/cue-representation` (current branch, off `feat/generation-inspector` at `87c0d16`):
+  - 2026-10-19 **Representation Design Lab** (Explorer ⑦, D24, `docs/CUE_REPRESENTATION_RATIONALE.md`): locked suggestion →
+    semantic decomposition (decompose-v2, claims observed/inferred/hypothetical, grounding validation) → deterministic,
+    configurable design-hypothesis rules (plan-rules-v1, nine families, unsupported instead of forced) → data-only specs
+    (encode-v2 words + allowlisted vocabularies, one layout per relation type) → per-component preservation checks with
+    basis, researcher corrections, optional labelled model check (verify-v1); inspector A–E per card; participant preview
+    (simulated device frames, side-by-side, five delivery behaviours, reduced motion, measured area and latency); local
+    export. Literature verified (Janaka CHI'23 and ISMAR-Adj'23, SocialMind, LlamaPIE, Rhema 2015, McCrickard IRC, Ofek
+    et al. abstract). Implemented, auto-tested, real-model runs on four library scenarios (19 suggestions + 8 with v1,
+    EVALUATION §10), components rendered with real results (SSR); **browser not verified**.
+
 ## Recently Completed
 
 | Date | Work | Commits |
@@ -62,8 +73,12 @@ Last updated: 2026-10-18. Status labels: **implemented** (code exists), **auto-t
 | 2026-10-17 | Evolution Explorer: candidate-validation refactor, evolution model + conditions, grounding fix, window tag, UI (six views), real-model integration test, docs | `abf0568`, `931f1df`, `9320fe2`, `fde3f80`, `2f37ae2`, `166ffa7`, docs commit |
 | 2026-10-18 | Generation Inspector + strategies + Fresh Inference: backend (traces, runs, strategy-v1, explain-v1), UI, docs | `b529887`, `b5bcc6d`, docs commit |
 | 2026-10-18 | strategy-v2: scaffold must end in a connective/particle; plain-ending check (invalid scaffolds 13–17 → 6–7 of 34) | see `git log` |
+| 2026-10-19 | Representation Design Lab: backend (decomposition, rules, specs, preservation), v2 prompts after the first real run, UI, instruction-form check, docs | `5c19683`, `dd4951c`, `443d145`, `e993800`, docs commit |
 
 ## Work in Progress
+
+0. `feat/cue-representation`: browser check by a person (README §8 check 8). Not pushed until the user confirms (stacked on
+   `feat/generation-inspector`; PR order unchanged).
 
 1. **Pushed 2026-10-18** (secret/personal-data scan of all 16 unpushed commits clean): `feat/live-voice` (fast-forward
    to `cd25490`), `feat/conversation-evolution` and `feat/generation-inspector` (new remote branches, stacked in that
@@ -113,10 +128,21 @@ Last updated: 2026-10-18. Status labels: **implemented** (code exists), **auto-t
   a step with representations takes ~5 s, so timed playback is slower than natural speech; traces are evicted after
   600 generations (LRU) — the inspector then says so.
 - Model explanations (explain-v1) are post-hoc, plausible but shallow; not evidence of how outputs were produced.
+- Representation Design Lab (real model, EVALUATION §10): output quality is bounded by the unchanged stage-1 suggestions
+  (off-target or miscategorised suggestions are decomposed faithfully; no "acknowledge criticism / explain limitations"
+  suggestion appeared at four Q&A turns); relation types collapse towards shared_interest and cross_domain_mapping never
+  occurred; speaker codes in labels (4/8, 4/11), instruction-form "responses" (1/8, 3/11), sentence-form question topics;
+  model constraint flags nearly constant; `uncertainty_essential` swung 5/8 → 0/19 with the v2 prompt; `fit_notes` always
+  empty; preservation checks are heuristics (missed an invented user experience); icon/arrow/"?"/scene meanings untested;
+  verify-v1 is more lenient than the deterministic checks and was wrong once. All shown, none corrected.
 - Lint: one pre-existing `react(set-state-in-effect)` warning in `useLiveVoice.ts` (initial status load).
 - Stray git-ignored leftovers (deletion needs approval): `topicflow/frontend/backend/.venv`, `topicflow/tools/__pycache__`.
 
 ## Next Steps
+
+0. Representation Design Lab: browser check by a person; then an interpretation study (rationale §9: what action /
+   referent / relation people recover from each family) before any use with participants; consider a larger model for
+   decomposition (relation-type collapse) and whether stage-1 suggestion quality must improve first.
 
 0. Generation Inspector: browser check by a person (copy buttons, lazy trace loading, timed Fresh playback, cancel,
     progressive disclosure); then decide which strategies to take into a participant study (and whether scaffolds
@@ -132,6 +158,20 @@ Last updated: 2026-10-18. Status labels: **implemented** (code exists), **auto-t
    (e.g. qwen2.5:14b on GPU 1 — check STT contention); partial-transcript early intervention.
 4. Optional: dedicated recommender instance (or aligned `num_ctx`) with quality re-check; split mixed-speaker
    utterances with word timestamps.
+
+## Verification (2026-10-19, Representation Design Lab)
+
+| What | Result | Kind |
+|---|---|---|
+| Backend unit tests | 219 passed (+27 design: hallucinated/future evidence ids, no future turns in prompts, type-table relation direction, policy flags + slip events, unusable decomposition, unsupported families, rule toggles, imageable pictorial + relation layouts, icon allowlist + stable mappings, data-only specs, preservation statuses incl. contradicted, uncertainty only when essential, locking + regeneration + cache, trace completeness + encoding input limited to decomposition and cited utterances, device budget, labelled verification, no text in logs, instruction-form responses, API incl. Origin/409/422) | auto |
+| Frontend tests, `tsc -b`, lint, build | 69 passed (+7: layouts per relation type with arrows only where directed, reduced-motion schedules, delivery times, progressive levels, corrections, stale responses, encoding map, export); type-check clean; 1 pre-existing lint warning; main bundle unchanged (294 kB); `npm audit` 0 | auto |
+| Integration (real model, GPU-1 instance) | Cue Engine 2/2, evolution 1/1 | auto |
+| `app.cue.evaluate` (8 scenarios) | same kinds of cues, repetition still one cue; display latency 1.53–2.29 s (one value above the documented 1.5–2.1 s, different GPU; Cue Engine untouched) | scripted + human reading |
+| Real-stack API runs (:8001) | 3 runs, 27 suggestions (8 v1 + 19 v2): decomposition usable 27/27, locked regeneration keeps suggestion + decomposition 24/24, cache hit 27/27, traces complete 24/24; outputs read by hand (EVALUATION §10) | scripted + human reading |
+| Components with real results (SSR) | 24 renders (8 designs × 3 devices), 0 errors, median 8.5 ms | scripted |
+| Security | secret scan of staged diffs clean; no new dependencies; no `innerHTML`/`dangerouslySetInnerHTML`; specs are data only; no conversation text in logs (tested); everything local | auto |
+| Live Voice | voice code unchanged; unit tests pass; full STT + diarization stack not re-run | unverified on real stack |
+| Browser | not verified | unverified |
 
 ## Verification (2026-10-18, Generation Inspector / strategies / Fresh Inference)
 

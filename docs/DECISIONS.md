@@ -274,3 +274,35 @@ decision was made; code is the source of truth if this log and the code disagree
   ending with examples, EVALUATION §9) and long or truncated slot labels; these are shown as invalid / warnings, never
   rewritten (EVALUATION §9). Whether any strategy is more usable or agency-preserving is untested (needs participants).
 - **Revisit:** after participant studies, or with a larger model (scaffold and slot-length compliance).
+
+### D24 · 2026-10-19 · Representation Design Lab: locked semantic decomposition, rule-based planning, data-only specs, per-component preservation
+- **Decision:** a third Explorer layer (`#explore` section ⑦) separates *meaning* from *representation*. One selected
+  suggestion is **locked** by decomposing it (decompose-v2) into action (fixed 18-act vocabulary), referent, target, a
+  typed relation, essential vs optional meaning, constraints, uncertainty and what it does not prescribe, plus claims
+  labelled observed / inferred / hypothetical with utterance ids. Code validates (hallucinated or future ids dropped and
+  reported, "observed" claims without lexical support downgraded, endpoints grounded, speaker codes / copied fields /
+  multi-concept referents reported) and stores it by id (memory, bounded). Planning is **deterministic** (plan-rules-v1):
+  eleven rules R1–R11, each a documented design hypothesis that the researcher can switch off, decide per family
+  candidate / caution / unsupported with reasons and expected loss. The model (encode-v2) writes only short words from
+  the decomposition and the cited utterances; symbols, relations, layouts and scenes are built by code from allowlisted
+  vocabularies (act→icon map, imageable icons, relation-type table that fixes direction and layout). Validation compares
+  each representation with the decomposition per component (preserved / partial / omitted / contradicted /
+  cannot_determine + basis); researcher corrections and an optional model check (verify-v1) are separate and labelled.
+  Project policy constraints (no exact wording, no invented experience) are applied by code to every decomposition.
+- **Rationale:** the existing galleries produced shorter versions of the same sentence and generic diagrams, and their
+  suitability was implicit. A locked decomposition gives every format the same meaning reference (no re-interpretation
+  per format), makes "what was lost" checkable, and lets "unsupported" be an explicit outcome. Deterministic rules keep
+  the selection inspectable and configurable; model words are limited to what needs language. Measured with decompose-v1
+  / encode-v1: the model ticked the same constraint flags in 8/8 decompositions and copied the example relation label
+  onto unrelated relations — so policy flags and relation labels moved into code (EVALUATION §10).
+- **Alternatives:** an LLM planner that chooses formats (not inspectable, and the 7B model is unreliable at meta-judgements
+  — its `applicable` verdicts were uninformative in D23); one call producing decomposition and encodings together (no
+  stable reference; regenerating would change the meaning); image generation (heavy, unstable semantics, GPU);
+  extending explore-v5/strategy-v2 (changes reproducible earlier results).
+- **Consequences:** two model calls per locked suggestion (decomposition ~2.5–2.9 s, encoding ~0.7–0.8 s median on the GPU-1
+  test instance); re-planning (rule toggles, device profile) costs no model call. Preservation verdicts are heuristics and
+  icon meanings are marked untested; nothing ranks families. The suggestion layer (explore-v5) is unchanged, so wrong or
+  miscategorised suggestions stay visible rather than corrected. Live Cue Engine untouched; the Lab never runs during a
+  live session.
+- **Revisit:** after an interpretation study (rationale §9), with a larger model (relation types collapsed towards
+  shared_interest; mapping never chosen), or before any participant-facing use of the icon/scene vocabulary.

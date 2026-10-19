@@ -395,3 +395,81 @@ Browser interaction (copy buttons, lazy trace loading, timers, progressive discl
 **Regression**: Cue Engine integration 2/2 and evolution integration 1/1 (real model); `app.cue.evaluate` (8 scenarios)
 display latency 1.6–2.1 s (documented 1.5–2.1 s), same kinds of cues, repetition scenario still one cue. Test server
 log: no Hangul / conversation text (explore lines carry turn numbers, counts and latencies).
+
+## 10. Representation Design Lab with the real model (2026-10-19)
+
+Branch `feat/cue-representation` (stacked on `feat/generation-inspector`). Model `qwen2.5:7b-instruct`. GPU 2 had only
+~4.4 GB free (other jobs), so a **temporary private Ollama on GPU 1** (`CUE_GPU=1 CUE_PORT=11436 scripts/run_cue_llm.sh`;
+STT was not running) served a test server on :8001 (`VOICE_ENABLED=false`). Library scenarios only (synthetic).
+Scripts in the session scratchpad (not committed): `design_eval.py` (API run), `compare.py`, `ssr_design.mjs`.
+Stage-1 suggestions are explore-v5 (unchanged, temperature 0.5). Everything below was read by a person (the
+assistant), not scored automatically; "valid" means the deterministic checks passed, not that the cue is good.
+
+**Runs.** Run 1 (decompose-v1 / encode-v1) and run 2 (decompose-v2 / encode-v2) used the **same 8 suggestions**
+(blind date t16/t10, professor interview t14/t28, poster t10 ×2/t28, Q&A t13; Q&A t5 produced no grounded suggestion).
+Run 3 (v2) generated new suggestions at 10 other points (blind date t16/t34, interview t10/t28, poster t11 ×2/t17,
+Q&A t3/t7/t13/t19 assisting the presenter) → 11 suggestions.
+
+| Measure | Run 1 (v1) | Run 2 (v2, same suggestions) | Run 3 (v2) |
+|---|---|---|---|
+| decompositions usable | 8/8 | 8/8 | 11/11 |
+| hallucinated evidence ids | 0 | 0 | 0 |
+| "observed" claims downgraded (not in the cited utterance) | 1 | 0 | 3 |
+| decomposition act differs from the suggestion category | 4 | 3 | 5 |
+| most common set of model constraint flags | 8/8 (same 4 flags) | 6/8 (all four non-policy flags) | 5/11 |
+| `uncertainty_essential = true` | 5/8 | 0/8 | 0/11 |
+| valid relation | 6/8 | 8/8 | 9/11 |
+| relation types | shared_interest 4, question_about 3, none 1 | shared 4, question 3, response_to 1 | shared 5, question 2, similar_experience 1, response_to 1, none 2 |
+| speaker codes (A/B) in generated words | 4/8 (not detected in v1) | 4/8 (detected, shown) | 4/11 (detected) |
+| copied example relation label "비슷함" on non-similarity relations | 3 | 0 (label from the type table) | 0 |
+| families unsupported (of 9 per suggestion) | 9 total | 6 | 18 |
+| invalid specs | 3 | 5 (more checks) | 8 |
+| instruction-form "ready responses" (final check) | — | 1/8 | 3/11 |
+
+Unsupported decisions came from the rules, not from failures: question direction for non-question suggestions (4–7),
+pictorial for abstract referents ("실험 방법", "주도권"; 7/11 in run 3), relational/structured visual when no valid
+relation existed (identical endpoints in run 1, `none` in run 3).
+
+**Locking and regeneration.** For the first suggestion at each point the representations were regenerated in a new
+run namespace: same suggestion and same decomposition id 7/7, 7/7 and 10/10 (runs 1–3), always a new encoding
+(`cache_status=miss`). Regenerated words differed in 7/7, 6/7 and 8/10 cases (anchor, scaffold, response), e.g. (run 1)
+anchor "B의 연구 주제" → "B의 로봇 경로 계획 연구", scaffold "예를 들어보니" → "예를". A repeated identical request was a cache
+hit 27/27 (≈ 2.5 ms through HTTP).
+
+**Traces.** Every checked design trace (the first suggestion per point, 24/24) contained the stages `plan:rules →
+cache_lookup → context → llm:encoding → encode:specs+validation:preservation` and the exact request body; the encoding
+request contains only the decomposition and the cited utterances (unit-tested).
+
+**Optional model check (verify-v1, 24 checks).** The model rated icon cues "preserved" for action where the deterministic
+check says "partial" (icon meaning untested) in most cases; in run 1 it once stated that a decomposition had no relation
+when it had one. Kept as a labelled, optional second opinion.
+
+**Qualitative reading (examples, real outputs).**
+- Blind date t16 (partner: eating alone is hard; v2 run 2): the stage-1 suggestion itself was off ("여행 경험을 나누며 공감",
+  category shared_interest) and the decomposition followed it (referent "부산 여행", shared_interest between the two
+  travel experiences). The Lab made the mismatch visible but cannot fix a wrong suggestion — the locked suggestion is
+  the reference by design.
+- Interview t28 (run 3, self-disclosure): similar_experience → experience-link layout (the only double arrow), act
+  label "경험 공유", scaffold "혼란해 보니", response "실시간으로 혼란을 확인해 봤다" (asserts an experience of the user;
+  the `no_invented_experience` heuristic only looks for "저도/제가…했" and returned *cannot determine* — a known gap).
+- Poster t17 (run 3): question_about "불확실성 → 불확실성이 높을 때의 전략" → question-target layout and question cue;
+  the question topic came back as a sentence fragment ("불확실성이 높을 때 어떻게 해결하려고") and was flagged invalid.
+- Q&A (presenter assisted): none of the four turns produced the hoped-for "acknowledge criticism / explain
+  limitations" suggestion; t3 suggested sharing a personal view in reply to a criticism; t19 (acknowledge + suggest
+  together) had no relation, so only text, action, symbolic and scaffold families remained.
+- `cross_domain_mapping` was never chosen, even at the poster turns where the robot/HCI analogy is explicit (t10/t11).
+- `fit_notes` (model statements of what a format loses) were empty in all v2 encodings.
+
+**Latency** (real model, GPU 1 instance, medians): decomposition 2.78 s (v1) / 2.89 s (v2 run 2) / 2.47 s (run 3,
+2.4–4.8 s); encoding 0.80 / 0.74 / 0.71 s; deterministic plan + specs + checks 0.4–1.2 ms; verify-v1 1.2–1.3 s; cache hit
+~2.6 ms through HTTP. Re-planning after a rule toggle or device change reuses the cached encoding (no model call).
+
+**Rendering.** All 8 run-2 designs rendered server-side (React SSR through Vite) in the research view and the participant
+preview for all three device profiles: 24 renders, 0 errors, median 8.5 ms (max 62.6 ms incl. first compile); no
+`<script>` or `javascript:` in the markup. **Browser not verified** (no headless browser on this server).
+
+**Regression.** Backend unit 219 passed (+27 design tests); frontend 69 passed, `tsc -b` clean, lint 1 pre-existing warning, main bundle
+unchanged (294 kB); integration Cue Engine 2/2 + evolution 1/1 on the GPU-1 instance; `app.cue.evaluate` 8 scenarios:
+same kinds of cues as before (repetition still one cue), display latency 1.53–2.29 s (documented 1.5–2.1 s on GPU 2; one
+value above the range on a different GPU — not attributed to this branch, which does not touch the Cue Engine).
+Live Voice code is unchanged on this branch; the full voice stack (STT + diarization) was not re-run.
