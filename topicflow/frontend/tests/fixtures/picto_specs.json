@@ -1,0 +1,1844 @@
+{
+ "flows": {
+  "direction_question:medium": {
+   "version": "picto-v1",
+   "operator": "direction",
+   "operator_reason": "관계 유형 '질문 대상' → 연산자 '향함'",
+   "nodes": [
+    {
+     "id": "me",
+     "glyph": {
+      "set": "picto",
+      "id": "person_me",
+      "asset": "UserRound",
+      "meaning": "나 (지원 대상)",
+      "ambiguities": [
+       "나/상대 구분은 위치(왼쪽)와 채움 관례에만 의존 (미검증)"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "person_me",
+     "component": null,
+     "optional": false,
+     "faded": false,
+     "badge": null
+    },
+    {
+     "id": "action",
+     "glyph": {
+      "set": "picto",
+      "id": "question",
+      "asset": "MessageCircleQuestion",
+      "meaning": "상대에게 묻기",
+      "ambiguities": [
+       "도움말·자주 묻는 질문으로 읽힐 수 있음",
+       "무엇을 물을지는 그림에 없음"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "action",
+     "component": "action",
+     "optional": false,
+     "faded": false,
+     "badge": null
+    },
+    {
+     "id": "partner",
+     "glyph": {
+      "set": "picto",
+      "id": "person_partner",
+      "asset": "UserRound",
+      "meaning": "상대",
+      "ambiguities": [
+       "나/상대 구분은 위치(오른쪽)와 외곽선 관례에만 의존 (미검증)"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "person_partner",
+     "component": null,
+     "optional": false,
+     "faded": false,
+     "badge": {
+      "set": "topic",
+      "id": "running",
+      "asset": "running",
+      "meaning": "러닝·운동",
+      "imageable": true,
+      "ambiguities": [],
+      "familiarity": "untested"
+     },
+     "badge_component": "referent"
+    }
+   ],
+   "relations": [
+    {
+     "op": "direction",
+     "from": "me",
+     "to": "partner",
+     "via": "action",
+     "directed": true
+    }
+   ],
+   "groups": [],
+   "ambiguities": [
+    "나/상대 구분은 위치(왼쪽)와 채움 관례에만 의존 (미검증)",
+    "도움말·자주 묻는 질문으로 읽힐 수 있음",
+    "나/상대 구분은 위치(오른쪽)와 외곽선 관례에만 의존 (미검증)"
+   ],
+   "text_free": true,
+   "operator_meaning": {
+    "ko": "향함",
+    "directed": true,
+    "drawing": "나에서 대상으로 향하는 화살표, 화살표 위에 행동",
+    "meaning": "내 행동이 상대(또는 대상)를 향함"
+   }
+  },
+  "direction_question:high": {
+   "version": "picto-v1",
+   "operator": "direction",
+   "operator_reason": "관계 유형 '질문 대상' → 연산자 '향함'",
+   "nodes": [
+    {
+     "id": "me",
+     "glyph": {
+      "set": "picto",
+      "id": "person_me",
+      "asset": "UserRound",
+      "meaning": "나 (지원 대상)",
+      "ambiguities": [
+       "나/상대 구분은 위치(왼쪽)와 채움 관례에만 의존 (미검증)"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "person_me",
+     "component": null,
+     "optional": false,
+     "faded": false,
+     "badge": null
+    },
+    {
+     "id": "action",
+     "glyph": {
+      "set": "picto",
+      "id": "question",
+      "asset": "MessageCircleQuestion",
+      "meaning": "상대에게 묻기",
+      "ambiguities": [
+       "도움말·자주 묻는 질문으로 읽힐 수 있음",
+       "무엇을 물을지는 그림에 없음"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "action",
+     "component": "action",
+     "optional": false,
+     "faded": false,
+     "badge": null
+    },
+    {
+     "id": "partner",
+     "glyph": {
+      "set": "picto",
+      "id": "person_partner",
+      "asset": "UserRound",
+      "meaning": "상대",
+      "ambiguities": [
+       "나/상대 구분은 위치(오른쪽)와 외곽선 관례에만 의존 (미검증)"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "person_partner",
+     "component": null,
+     "optional": false,
+     "faded": false,
+     "badge": {
+      "set": "topic",
+      "id": "running",
+      "asset": "running",
+      "meaning": "러닝·운동",
+      "imageable": true,
+      "ambiguities": [],
+      "familiarity": "untested"
+     },
+     "badge_component": "referent"
+    },
+    {
+     "id": "action2",
+     "glyph": {
+      "set": "picto",
+      "id": "listening",
+      "asset": "Ear",
+      "meaning": "귀 기울여 듣기·관심",
+      "ambiguities": [
+       "청각·소리 관련으로 읽힐 수 있음"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "action",
+     "component": "secondary_action",
+     "optional": true,
+     "faded": false,
+     "badge": null
+    },
+    {
+     "id": "uncertain",
+     "glyph": {
+      "set": "picto",
+      "id": "uncertainty",
+      "asset": "CircleDashed",
+      "meaning": "확실하지 않음",
+      "ambiguities": [
+       "로딩 중·빈 상태로 읽힐 수 있음",
+       "확립된 관례가 아님"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "marker",
+     "component": "uncertainty",
+     "optional": false,
+     "faded": false,
+     "badge": null
+    }
+   ],
+   "relations": [
+    {
+     "op": "direction",
+     "from": "me",
+     "to": "partner",
+     "via": "action",
+     "directed": true
+    },
+    {
+     "op": "optional_addition",
+     "from": "action",
+     "to": "action2",
+     "via": null,
+     "directed": false
+    },
+    {
+     "op": "marks",
+     "from": "uncertain",
+     "to": "action",
+     "via": null,
+     "directed": false
+    }
+   ],
+   "groups": [],
+   "ambiguities": [
+    "나/상대 구분은 위치(왼쪽)와 채움 관례에만 의존 (미검증)",
+    "도움말·자주 묻는 질문으로 읽힐 수 있음",
+    "나/상대 구분은 위치(오른쪽)와 외곽선 관례에만 의존 (미검증)",
+    "청각·소리 관련으로 읽힐 수 있음",
+    "로딩 중·빈 상태로 읽힐 수 있음"
+   ],
+   "text_free": true,
+   "operator_meaning": {
+    "ko": "향함",
+    "directed": true,
+    "drawing": "나에서 대상으로 향하는 화살표, 화살표 위에 행동",
+    "meaning": "내 행동이 상대(또는 대상)를 향함"
+   }
+  },
+  "connection_similar:medium": {
+   "version": "picto-v1",
+   "operator": "connection",
+   "operator_reason": "관계 유형 '비슷한 경험' → 연산자 '연결'",
+   "nodes": [
+    {
+     "id": "partner",
+     "glyph": {
+      "set": "picto",
+      "id": "person_partner",
+      "asset": "UserRound",
+      "meaning": "상대",
+      "ambiguities": [
+       "나/상대 구분은 위치(오른쪽)와 외곽선 관례에만 의존 (미검증)"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "person_partner",
+     "component": null,
+     "optional": false,
+     "faded": false,
+     "badge": {
+      "set": "picto",
+      "id": "personal_experience",
+      "asset": "Speech",
+      "meaning": "내 경험 이야기하기",
+      "ambiguities": [
+       "그냥 말하기·발표로 읽힐 수 있음",
+       "'경험'이라는 뜻은 그림에 드러나지 않음"
+      ],
+      "familiarity": "untested"
+     }
+    },
+    {
+     "id": "action",
+     "glyph": {
+      "set": "picto",
+      "id": "empathy",
+      "asset": "Heart",
+      "meaning": "공감",
+      "ambiguities": [
+       "좋아함·호감·애정으로 읽힐 수 있음 (소개팅에서 특히)"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "action",
+     "component": "action",
+     "optional": false,
+     "faded": false,
+     "badge": null
+    },
+    {
+     "id": "me",
+     "glyph": {
+      "set": "picto",
+      "id": "person_me",
+      "asset": "UserRound",
+      "meaning": "나 (지원 대상)",
+      "ambiguities": [
+       "나/상대 구분은 위치(왼쪽)와 채움 관례에만 의존 (미검증)"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "person_me",
+     "component": null,
+     "optional": false,
+     "faded": false,
+     "badge": {
+      "set": "picto",
+      "id": "personal_experience",
+      "asset": "Speech",
+      "meaning": "내 경험 이야기하기",
+      "ambiguities": [
+       "그냥 말하기·발표로 읽힐 수 있음",
+       "'경험'이라는 뜻은 그림에 드러나지 않음"
+      ],
+      "familiarity": "untested"
+     }
+    }
+   ],
+   "relations": [
+    {
+     "op": "connection",
+     "from": "partner",
+     "to": "me",
+     "via": "action",
+     "directed": false
+    }
+   ],
+   "groups": [],
+   "ambiguities": [
+    "무엇에 대한 행동인지(대상)가 그림에 없음",
+    "나/상대 구분은 위치(오른쪽)와 외곽선 관례에만 의존 (미검증)",
+    "좋아함·호감·애정으로 읽힐 수 있음 (소개팅에서 특히)",
+    "나/상대 구분은 위치(왼쪽)와 채움 관례에만 의존 (미검증)"
+   ],
+   "text_free": true,
+   "operator_meaning": {
+    "ko": "연결",
+    "directed": false,
+    "drawing": "두 노드를 잇는 화살촉 없는 선",
+    "meaning": "두 대상·경험이 서로 관련됨 (방향 없음)"
+   }
+  },
+  "connection_similar:high": {
+   "version": "picto-v1",
+   "operator": "connection",
+   "operator_reason": "관계 유형 '비슷한 경험' → 연산자 '연결'",
+   "nodes": [
+    {
+     "id": "partner",
+     "glyph": {
+      "set": "picto",
+      "id": "person_partner",
+      "asset": "UserRound",
+      "meaning": "상대",
+      "ambiguities": [
+       "나/상대 구분은 위치(오른쪽)와 외곽선 관례에만 의존 (미검증)"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "person_partner",
+     "component": null,
+     "optional": false,
+     "faded": false,
+     "badge": {
+      "set": "picto",
+      "id": "personal_experience",
+      "asset": "Speech",
+      "meaning": "내 경험 이야기하기",
+      "ambiguities": [
+       "그냥 말하기·발표로 읽힐 수 있음",
+       "'경험'이라는 뜻은 그림에 드러나지 않음"
+      ],
+      "familiarity": "untested"
+     }
+    },
+    {
+     "id": "action",
+     "glyph": {
+      "set": "picto",
+      "id": "empathy",
+      "asset": "Heart",
+      "meaning": "공감",
+      "ambiguities": [
+       "좋아함·호감·애정으로 읽힐 수 있음 (소개팅에서 특히)"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "action",
+     "component": "action",
+     "optional": false,
+     "faded": false,
+     "badge": null
+    },
+    {
+     "id": "me",
+     "glyph": {
+      "set": "picto",
+      "id": "person_me",
+      "asset": "UserRound",
+      "meaning": "나 (지원 대상)",
+      "ambiguities": [
+       "나/상대 구분은 위치(왼쪽)와 채움 관례에만 의존 (미검증)"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "person_me",
+     "component": null,
+     "optional": false,
+     "faded": false,
+     "badge": {
+      "set": "picto",
+      "id": "personal_experience",
+      "asset": "Speech",
+      "meaning": "내 경험 이야기하기",
+      "ambiguities": [
+       "그냥 말하기·발표로 읽힐 수 있음",
+       "'경험'이라는 뜻은 그림에 드러나지 않음"
+      ],
+      "familiarity": "untested"
+     }
+    },
+    {
+     "id": "action2",
+     "glyph": {
+      "set": "picto",
+      "id": "personal_experience",
+      "asset": "Speech",
+      "meaning": "내 경험 이야기하기",
+      "ambiguities": [
+       "그냥 말하기·발표로 읽힐 수 있음",
+       "'경험'이라는 뜻은 그림에 드러나지 않음"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "action",
+     "component": "secondary_action",
+     "optional": true,
+     "faded": false,
+     "badge": null
+    },
+    {
+     "id": "uncertain",
+     "glyph": {
+      "set": "picto",
+      "id": "uncertainty",
+      "asset": "CircleDashed",
+      "meaning": "확실하지 않음",
+      "ambiguities": [
+       "로딩 중·빈 상태로 읽힐 수 있음",
+       "확립된 관례가 아님"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "marker",
+     "component": "uncertainty",
+     "optional": false,
+     "faded": false,
+     "badge": null
+    }
+   ],
+   "relations": [
+    {
+     "op": "connection",
+     "from": "partner",
+     "to": "me",
+     "via": "action",
+     "directed": false
+    },
+    {
+     "op": "optional_addition",
+     "from": "action",
+     "to": "action2",
+     "via": null,
+     "directed": false
+    },
+    {
+     "op": "marks",
+     "from": "uncertain",
+     "to": "action",
+     "via": null,
+     "directed": false
+    }
+   ],
+   "groups": [],
+   "ambiguities": [
+    "무엇에 대한 행동인지(대상)가 그림에 없음",
+    "나/상대 구분은 위치(오른쪽)와 외곽선 관례에만 의존 (미검증)",
+    "좋아함·호감·애정으로 읽힐 수 있음 (소개팅에서 특히)",
+    "나/상대 구분은 위치(왼쪽)와 채움 관례에만 의존 (미검증)",
+    "그냥 말하기·발표로 읽힐 수 있음",
+    "로딩 중·빈 상태로 읽힐 수 있음"
+   ],
+   "text_free": true,
+   "operator_meaning": {
+    "ko": "연결",
+    "directed": false,
+    "drawing": "두 노드를 잇는 화살촉 없는 선",
+    "meaning": "두 대상·경험이 서로 관련됨 (방향 없음)"
+   }
+  },
+  "shared_interest:medium": {
+   "version": "picto-v1",
+   "operator": "direction",
+   "operator_reason": "관계·순서가 없음 → 내 행동이 향하는 쪽만 그림",
+   "nodes": [
+    {
+     "id": "me",
+     "glyph": {
+      "set": "picto",
+      "id": "person_me",
+      "asset": "UserRound",
+      "meaning": "나 (지원 대상)",
+      "ambiguities": [
+       "나/상대 구분은 위치(왼쪽)와 채움 관례에만 의존 (미검증)"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "person_me",
+     "component": null,
+     "optional": false,
+     "faded": false,
+     "badge": null
+    },
+    {
+     "id": "action",
+     "glyph": {
+      "set": "picto",
+      "id": "shared_interest",
+      "asset": "Users",
+      "meaning": "공통 관심·우리",
+      "ambiguities": [
+       "두 사람·모임으로만 읽힐 수 있음"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "action",
+     "component": "action",
+     "optional": false,
+     "faded": false,
+     "badge": null
+    },
+    {
+     "id": "partner",
+     "glyph": {
+      "set": "picto",
+      "id": "person_partner",
+      "asset": "UserRound",
+      "meaning": "상대",
+      "ambiguities": [
+       "나/상대 구분은 위치(오른쪽)와 외곽선 관례에만 의존 (미검증)"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "person_partner",
+     "component": null,
+     "optional": false,
+     "faded": false,
+     "badge": {
+      "set": "topic",
+      "id": "running",
+      "asset": "running",
+      "meaning": "러닝·운동",
+      "imageable": true,
+      "ambiguities": [],
+      "familiarity": "untested"
+     },
+     "badge_component": "referent"
+    }
+   ],
+   "relations": [
+    {
+     "op": "direction",
+     "from": "me",
+     "to": "partner",
+     "via": "action",
+     "directed": true
+    }
+   ],
+   "groups": [],
+   "ambiguities": [
+    "나/상대 구분은 위치(왼쪽)와 채움 관례에만 의존 (미검증)",
+    "두 사람·모임으로만 읽힐 수 있음",
+    "나/상대 구분은 위치(오른쪽)와 외곽선 관례에만 의존 (미검증)"
+   ],
+   "text_free": true,
+   "operator_meaning": {
+    "ko": "향함",
+    "directed": true,
+    "drawing": "나에서 대상으로 향하는 화살표, 화살표 위에 행동",
+    "meaning": "내 행동이 상대(또는 대상)를 향함"
+   }
+  },
+  "shared_interest:high": {
+   "version": "picto-v1",
+   "operator": "direction",
+   "operator_reason": "관계·순서가 없음 → 내 행동이 향하는 쪽만 그림",
+   "nodes": [
+    {
+     "id": "me",
+     "glyph": {
+      "set": "picto",
+      "id": "person_me",
+      "asset": "UserRound",
+      "meaning": "나 (지원 대상)",
+      "ambiguities": [
+       "나/상대 구분은 위치(왼쪽)와 채움 관례에만 의존 (미검증)"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "person_me",
+     "component": null,
+     "optional": false,
+     "faded": false,
+     "badge": null
+    },
+    {
+     "id": "action",
+     "glyph": {
+      "set": "picto",
+      "id": "shared_interest",
+      "asset": "Users",
+      "meaning": "공통 관심·우리",
+      "ambiguities": [
+       "두 사람·모임으로만 읽힐 수 있음"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "action",
+     "component": "action",
+     "optional": false,
+     "faded": false,
+     "badge": null
+    },
+    {
+     "id": "partner",
+     "glyph": {
+      "set": "picto",
+      "id": "person_partner",
+      "asset": "UserRound",
+      "meaning": "상대",
+      "ambiguities": [
+       "나/상대 구분은 위치(오른쪽)와 외곽선 관례에만 의존 (미검증)"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "person_partner",
+     "component": null,
+     "optional": false,
+     "faded": false,
+     "badge": {
+      "set": "topic",
+      "id": "running",
+      "asset": "running",
+      "meaning": "러닝·운동",
+      "imageable": true,
+      "ambiguities": [],
+      "familiarity": "untested"
+     },
+     "badge_component": "referent"
+    },
+    {
+     "id": "action2",
+     "glyph": {
+      "set": "picto",
+      "id": "listening",
+      "asset": "Ear",
+      "meaning": "귀 기울여 듣기·관심",
+      "ambiguities": [
+       "청각·소리 관련으로 읽힐 수 있음"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "action",
+     "component": "secondary_action",
+     "optional": true,
+     "faded": false,
+     "badge": null
+    },
+    {
+     "id": "uncertain",
+     "glyph": {
+      "set": "picto",
+      "id": "uncertainty",
+      "asset": "CircleDashed",
+      "meaning": "확실하지 않음",
+      "ambiguities": [
+       "로딩 중·빈 상태로 읽힐 수 있음",
+       "확립된 관례가 아님"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "marker",
+     "component": "uncertainty",
+     "optional": false,
+     "faded": false,
+     "badge": null
+    }
+   ],
+   "relations": [
+    {
+     "op": "direction",
+     "from": "me",
+     "to": "partner",
+     "via": "action",
+     "directed": true
+    },
+    {
+     "op": "optional_addition",
+     "from": "action",
+     "to": "action2",
+     "via": null,
+     "directed": false
+    },
+    {
+     "op": "marks",
+     "from": "uncertain",
+     "to": "action",
+     "via": null,
+     "directed": false
+    }
+   ],
+   "groups": [],
+   "ambiguities": [
+    "나/상대 구분은 위치(왼쪽)와 채움 관례에만 의존 (미검증)",
+    "두 사람·모임으로만 읽힐 수 있음",
+    "나/상대 구분은 위치(오른쪽)와 외곽선 관례에만 의존 (미검증)",
+    "청각·소리 관련으로 읽힐 수 있음",
+    "로딩 중·빈 상태로 읽힐 수 있음"
+   ],
+   "text_free": true,
+   "operator_meaning": {
+    "ko": "향함",
+    "directed": true,
+    "drawing": "나에서 대상으로 향하는 화살표, 화살표 위에 행동",
+    "meaning": "내 행동이 상대(또는 대상)를 향함"
+   }
+  },
+  "contrast:medium": {
+   "version": "picto-v1",
+   "operator": "contrast",
+   "operator_reason": "관계 유형 '관점·경험 차이' → 연산자 '대비'",
+   "nodes": [
+    {
+     "id": "partner",
+     "glyph": {
+      "set": "picto",
+      "id": "person_partner",
+      "asset": "UserRound",
+      "meaning": "상대",
+      "ambiguities": [
+       "나/상대 구분은 위치(오른쪽)와 외곽선 관례에만 의존 (미검증)"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "person_partner",
+     "component": null,
+     "optional": false,
+     "faded": false,
+     "badge": {
+      "set": "picto",
+      "id": "personal_experience",
+      "asset": "Speech",
+      "meaning": "내 경험 이야기하기",
+      "ambiguities": [
+       "그냥 말하기·발표로 읽힐 수 있음",
+       "'경험'이라는 뜻은 그림에 드러나지 않음"
+      ],
+      "familiarity": "untested"
+     }
+    },
+    {
+     "id": "me",
+     "glyph": {
+      "set": "picto",
+      "id": "person_me",
+      "asset": "UserRound",
+      "meaning": "나 (지원 대상)",
+      "ambiguities": [
+       "나/상대 구분은 위치(왼쪽)와 채움 관례에만 의존 (미검증)"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "person_me",
+     "component": null,
+     "optional": false,
+     "faded": false,
+     "badge": {
+      "set": "picto",
+      "id": "personal_experience",
+      "asset": "Speech",
+      "meaning": "내 경험 이야기하기",
+      "ambiguities": [
+       "그냥 말하기·발표로 읽힐 수 있음",
+       "'경험'이라는 뜻은 그림에 드러나지 않음"
+      ],
+      "familiarity": "untested"
+     }
+    },
+    {
+     "id": "action",
+     "glyph": {
+      "set": "picto",
+      "id": "question",
+      "asset": "MessageCircleQuestion",
+      "meaning": "상대에게 묻기",
+      "ambiguities": [
+       "도움말·자주 묻는 질문으로 읽힐 수 있음",
+       "무엇을 물을지는 그림에 없음"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "action",
+     "component": "action",
+     "optional": false,
+     "faded": false,
+     "badge": null
+    }
+   ],
+   "relations": [
+    {
+     "op": "contrast",
+     "from": "partner",
+     "to": "me",
+     "via": null,
+     "directed": false
+    }
+   ],
+   "groups": [],
+   "ambiguities": [
+    "무엇이 다른지(관점의 내용)는 그림에 없음",
+    "무엇에 대한 행동인지(대상)가 그림에 없음",
+    "나/상대 구분은 위치(오른쪽)와 외곽선 관례에만 의존 (미검증)",
+    "나/상대 구분은 위치(왼쪽)와 채움 관례에만 의존 (미검증)",
+    "도움말·자주 묻는 질문으로 읽힐 수 있음"
+   ],
+   "text_free": true,
+   "operator_meaning": {
+    "ko": "대비",
+    "directed": false,
+    "drawing": "두 노드 사이의 굵은 세로 칸막이, 잇는 선 없음",
+    "meaning": "두 관점·경험이 다름"
+   }
+  },
+  "contrast:high": {
+   "version": "picto-v1",
+   "operator": "contrast",
+   "operator_reason": "관계 유형 '관점·경험 차이' → 연산자 '대비'",
+   "nodes": [
+    {
+     "id": "partner",
+     "glyph": {
+      "set": "picto",
+      "id": "person_partner",
+      "asset": "UserRound",
+      "meaning": "상대",
+      "ambiguities": [
+       "나/상대 구분은 위치(오른쪽)와 외곽선 관례에만 의존 (미검증)"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "person_partner",
+     "component": null,
+     "optional": false,
+     "faded": false,
+     "badge": {
+      "set": "picto",
+      "id": "personal_experience",
+      "asset": "Speech",
+      "meaning": "내 경험 이야기하기",
+      "ambiguities": [
+       "그냥 말하기·발표로 읽힐 수 있음",
+       "'경험'이라는 뜻은 그림에 드러나지 않음"
+      ],
+      "familiarity": "untested"
+     }
+    },
+    {
+     "id": "me",
+     "glyph": {
+      "set": "picto",
+      "id": "person_me",
+      "asset": "UserRound",
+      "meaning": "나 (지원 대상)",
+      "ambiguities": [
+       "나/상대 구분은 위치(왼쪽)와 채움 관례에만 의존 (미검증)"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "person_me",
+     "component": null,
+     "optional": false,
+     "faded": false,
+     "badge": {
+      "set": "picto",
+      "id": "personal_experience",
+      "asset": "Speech",
+      "meaning": "내 경험 이야기하기",
+      "ambiguities": [
+       "그냥 말하기·발표로 읽힐 수 있음",
+       "'경험'이라는 뜻은 그림에 드러나지 않음"
+      ],
+      "familiarity": "untested"
+     }
+    },
+    {
+     "id": "action",
+     "glyph": {
+      "set": "picto",
+      "id": "question",
+      "asset": "MessageCircleQuestion",
+      "meaning": "상대에게 묻기",
+      "ambiguities": [
+       "도움말·자주 묻는 질문으로 읽힐 수 있음",
+       "무엇을 물을지는 그림에 없음"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "action",
+     "component": "action",
+     "optional": false,
+     "faded": false,
+     "badge": null
+    },
+    {
+     "id": "action2",
+     "glyph": {
+      "set": "picto",
+      "id": "listening",
+      "asset": "Ear",
+      "meaning": "귀 기울여 듣기·관심",
+      "ambiguities": [
+       "청각·소리 관련으로 읽힐 수 있음"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "action",
+     "component": "secondary_action",
+     "optional": true,
+     "faded": false,
+     "badge": null
+    },
+    {
+     "id": "uncertain",
+     "glyph": {
+      "set": "picto",
+      "id": "uncertainty",
+      "asset": "CircleDashed",
+      "meaning": "확실하지 않음",
+      "ambiguities": [
+       "로딩 중·빈 상태로 읽힐 수 있음",
+       "확립된 관례가 아님"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "marker",
+     "component": "uncertainty",
+     "optional": false,
+     "faded": false,
+     "badge": null
+    }
+   ],
+   "relations": [
+    {
+     "op": "contrast",
+     "from": "partner",
+     "to": "me",
+     "via": null,
+     "directed": false
+    },
+    {
+     "op": "optional_addition",
+     "from": "action",
+     "to": "action2",
+     "via": null,
+     "directed": false
+    },
+    {
+     "op": "marks",
+     "from": "uncertain",
+     "to": "action",
+     "via": null,
+     "directed": false
+    }
+   ],
+   "groups": [],
+   "ambiguities": [
+    "무엇이 다른지(관점의 내용)는 그림에 없음",
+    "무엇에 대한 행동인지(대상)가 그림에 없음",
+    "나/상대 구분은 위치(오른쪽)와 외곽선 관례에만 의존 (미검증)",
+    "나/상대 구분은 위치(왼쪽)와 채움 관례에만 의존 (미검증)",
+    "도움말·자주 묻는 질문으로 읽힐 수 있음",
+    "청각·소리 관련으로 읽힐 수 있음",
+    "로딩 중·빈 상태로 읽힐 수 있음"
+   ],
+   "text_free": true,
+   "operator_meaning": {
+    "ko": "대비",
+    "directed": false,
+    "drawing": "두 노드 사이의 굵은 세로 칸막이, 잇는 선 없음",
+    "meaning": "두 관점·경험이 다름"
+   }
+  },
+  "return:medium": {
+   "version": "picto-v1",
+   "operator": "return",
+   "operator_reason": "앞 화제로 돌아가기 행동 → 되돌아감",
+   "nodes": [
+    {
+     "id": "earlier",
+     "glyph": {
+      "set": "topic",
+      "id": "travel",
+      "asset": "travel",
+      "meaning": "여행",
+      "imageable": true,
+      "ambiguities": [],
+      "familiarity": "untested"
+     },
+     "role": "object",
+     "component": "referent",
+     "optional": false,
+     "faded": true,
+     "badge": null
+    },
+    {
+     "id": "action",
+     "glyph": {
+      "set": "picto",
+      "id": "return_topic",
+      "asset": "History",
+      "meaning": "앞 이야기로 돌아가기",
+      "ambiguities": [
+       "기록·시간·되돌리기(실행 취소)로 읽힐 수 있음"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "action",
+     "component": "action",
+     "optional": false,
+     "faded": false,
+     "badge": null
+    },
+    {
+     "id": "me",
+     "glyph": {
+      "set": "picto",
+      "id": "person_me",
+      "asset": "UserRound",
+      "meaning": "나 (지원 대상)",
+      "ambiguities": [
+       "나/상대 구분은 위치(왼쪽)와 채움 관례에만 의존 (미검증)"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "person_me",
+     "component": null,
+     "optional": false,
+     "faded": false,
+     "badge": null
+    }
+   ],
+   "relations": [
+    {
+     "op": "return",
+     "from": "me",
+     "to": "earlier",
+     "via": "action",
+     "directed": true
+    }
+   ],
+   "groups": [],
+   "ambiguities": [
+    "기록·시간·되돌리기(실행 취소)로 읽힐 수 있음",
+    "나/상대 구분은 위치(왼쪽)와 채움 관례에만 의존 (미검증)"
+   ],
+   "text_free": true,
+   "operator_meaning": {
+    "ko": "되돌아감",
+    "directed": true,
+    "drawing": "지금 노드에서 왼쪽의 흐린 이전 노드로 휘어 돌아가는 화살표",
+    "meaning": "앞에서 나온 이야기로 돌아감"
+   }
+  },
+  "return:high": {
+   "version": "picto-v1",
+   "operator": "return",
+   "operator_reason": "앞 화제로 돌아가기 행동 → 되돌아감",
+   "nodes": [
+    {
+     "id": "earlier",
+     "glyph": {
+      "set": "topic",
+      "id": "travel",
+      "asset": "travel",
+      "meaning": "여행",
+      "imageable": true,
+      "ambiguities": [],
+      "familiarity": "untested"
+     },
+     "role": "object",
+     "component": "referent",
+     "optional": false,
+     "faded": true,
+     "badge": null
+    },
+    {
+     "id": "action",
+     "glyph": {
+      "set": "picto",
+      "id": "return_topic",
+      "asset": "History",
+      "meaning": "앞 이야기로 돌아가기",
+      "ambiguities": [
+       "기록·시간·되돌리기(실행 취소)로 읽힐 수 있음"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "action",
+     "component": "action",
+     "optional": false,
+     "faded": false,
+     "badge": null
+    },
+    {
+     "id": "me",
+     "glyph": {
+      "set": "picto",
+      "id": "person_me",
+      "asset": "UserRound",
+      "meaning": "나 (지원 대상)",
+      "ambiguities": [
+       "나/상대 구분은 위치(왼쪽)와 채움 관례에만 의존 (미검증)"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "person_me",
+     "component": null,
+     "optional": false,
+     "faded": false,
+     "badge": null
+    },
+    {
+     "id": "uncertain",
+     "glyph": {
+      "set": "picto",
+      "id": "uncertainty",
+      "asset": "CircleDashed",
+      "meaning": "확실하지 않음",
+      "ambiguities": [
+       "로딩 중·빈 상태로 읽힐 수 있음",
+       "확립된 관례가 아님"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "marker",
+     "component": "uncertainty",
+     "optional": false,
+     "faded": false,
+     "badge": null
+    }
+   ],
+   "relations": [
+    {
+     "op": "return",
+     "from": "me",
+     "to": "earlier",
+     "via": "action",
+     "directed": true
+    },
+    {
+     "op": "marks",
+     "from": "uncertain",
+     "to": "action",
+     "via": null,
+     "directed": false
+    }
+   ],
+   "groups": [],
+   "ambiguities": [
+    "기록·시간·되돌리기(실행 취소)로 읽힐 수 있음",
+    "나/상대 구분은 위치(왼쪽)와 채움 관례에만 의존 (미검증)",
+    "로딩 중·빈 상태로 읽힐 수 있음"
+   ],
+   "text_free": true,
+   "operator_meaning": {
+    "ko": "되돌아감",
+    "directed": true,
+    "drawing": "지금 노드에서 왼쪽의 흐린 이전 노드로 휘어 돌아가는 화살표",
+    "meaning": "앞에서 나온 이야기로 돌아감"
+   }
+  },
+  "sequence:medium": {
+   "version": "picto-v1",
+   "operator": "sequence",
+   "operator_reason": "분해에 순서 단계가 있음",
+   "nodes": [
+    {
+     "id": "step1",
+     "glyph": {
+      "set": "topic",
+      "id": "running",
+      "asset": "running",
+      "meaning": "러닝·운동",
+      "imageable": true,
+      "ambiguities": [],
+      "familiarity": "untested"
+     },
+     "role": "object",
+     "component": "sequence",
+     "optional": false,
+     "faded": false,
+     "badge": null
+    },
+    {
+     "id": "step2",
+     "glyph": {
+      "set": "topic",
+      "id": "travel",
+      "asset": "travel",
+      "meaning": "여행",
+      "imageable": true,
+      "ambiguities": [],
+      "familiarity": "untested"
+     },
+     "role": "object",
+     "component": "sequence",
+     "optional": false,
+     "faded": false,
+     "badge": null
+    },
+    {
+     "id": "action",
+     "glyph": {
+      "set": "picto",
+      "id": "question",
+      "asset": "MessageCircleQuestion",
+      "meaning": "상대에게 묻기",
+      "ambiguities": [
+       "도움말·자주 묻는 질문으로 읽힐 수 있음",
+       "무엇을 물을지는 그림에 없음"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "action",
+     "component": "action",
+     "optional": false,
+     "faded": false,
+     "badge": null
+    }
+   ],
+   "relations": [
+    {
+     "op": "sequence",
+     "from": "step1",
+     "to": "step2",
+     "via": null,
+     "directed": true
+    }
+   ],
+   "groups": [],
+   "ambiguities": [
+    "무엇에 대한 행동인지(대상)가 그림에 없음",
+    "도움말·자주 묻는 질문으로 읽힐 수 있음"
+   ],
+   "text_free": true,
+   "operator_meaning": {
+    "ko": "순서",
+    "directed": true,
+    "drawing": "왼쪽에서 오른쪽으로 화살표로 이은 단계",
+    "meaning": "앞 행동 뒤에 다음 행동이 이어짐 (순서가 본질일 때만)"
+   }
+  },
+  "sequence:high": {
+   "version": "picto-v1",
+   "operator": "sequence",
+   "operator_reason": "분해에 순서 단계가 있음",
+   "nodes": [
+    {
+     "id": "step1",
+     "glyph": {
+      "set": "topic",
+      "id": "running",
+      "asset": "running",
+      "meaning": "러닝·운동",
+      "imageable": true,
+      "ambiguities": [],
+      "familiarity": "untested"
+     },
+     "role": "object",
+     "component": "sequence",
+     "optional": false,
+     "faded": false,
+     "badge": null
+    },
+    {
+     "id": "step2",
+     "glyph": {
+      "set": "topic",
+      "id": "travel",
+      "asset": "travel",
+      "meaning": "여행",
+      "imageable": true,
+      "ambiguities": [],
+      "familiarity": "untested"
+     },
+     "role": "object",
+     "component": "sequence",
+     "optional": false,
+     "faded": false,
+     "badge": null
+    },
+    {
+     "id": "action",
+     "glyph": {
+      "set": "picto",
+      "id": "question",
+      "asset": "MessageCircleQuestion",
+      "meaning": "상대에게 묻기",
+      "ambiguities": [
+       "도움말·자주 묻는 질문으로 읽힐 수 있음",
+       "무엇을 물을지는 그림에 없음"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "action",
+     "component": "action",
+     "optional": false,
+     "faded": false,
+     "badge": null
+    },
+    {
+     "id": "action2",
+     "glyph": {
+      "set": "picto",
+      "id": "listening",
+      "asset": "Ear",
+      "meaning": "귀 기울여 듣기·관심",
+      "ambiguities": [
+       "청각·소리 관련으로 읽힐 수 있음"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "action",
+     "component": "secondary_action",
+     "optional": true,
+     "faded": false,
+     "badge": null
+    },
+    {
+     "id": "uncertain",
+     "glyph": {
+      "set": "picto",
+      "id": "uncertainty",
+      "asset": "CircleDashed",
+      "meaning": "확실하지 않음",
+      "ambiguities": [
+       "로딩 중·빈 상태로 읽힐 수 있음",
+       "확립된 관례가 아님"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "marker",
+     "component": "uncertainty",
+     "optional": false,
+     "faded": false,
+     "badge": null
+    }
+   ],
+   "relations": [
+    {
+     "op": "sequence",
+     "from": "step1",
+     "to": "step2",
+     "via": null,
+     "directed": true
+    },
+    {
+     "op": "optional_addition",
+     "from": "action",
+     "to": "action2",
+     "via": null,
+     "directed": false
+    },
+    {
+     "op": "marks",
+     "from": "uncertain",
+     "to": "action",
+     "via": null,
+     "directed": false
+    }
+   ],
+   "groups": [],
+   "ambiguities": [
+    "무엇에 대한 행동인지(대상)가 그림에 없음",
+    "도움말·자주 묻는 질문으로 읽힐 수 있음",
+    "청각·소리 관련으로 읽힐 수 있음",
+    "로딩 중·빈 상태로 읽힐 수 있음"
+   ],
+   "text_free": true,
+   "operator_meaning": {
+    "ko": "순서",
+    "directed": true,
+    "drawing": "왼쪽에서 오른쪽으로 화살표로 이은 단계",
+    "meaning": "앞 행동 뒤에 다음 행동이 이어짐 (순서가 본질일 때만)"
+   }
+  },
+  "alternative:medium": {
+   "version": "picto-v1",
+   "operator": "alternative",
+   "operator_reason": "분해가 두 행동 중 선택을 말함 (선택 표현 휴리스틱)",
+   "nodes": [
+    {
+     "id": "action",
+     "glyph": {
+      "set": "picto",
+      "id": "question",
+      "asset": "MessageCircleQuestion",
+      "meaning": "상대에게 묻기",
+      "ambiguities": [
+       "도움말·자주 묻는 질문으로 읽힐 수 있음",
+       "무엇을 물을지는 그림에 없음"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "action",
+     "component": "action",
+     "optional": true,
+     "faded": false,
+     "badge": null
+    },
+    {
+     "id": "action2",
+     "glyph": {
+      "set": "picto",
+      "id": "listening",
+      "asset": "Ear",
+      "meaning": "귀 기울여 듣기·관심",
+      "ambiguities": [
+       "청각·소리 관련으로 읽힐 수 있음"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "action",
+     "component": "secondary_action",
+     "optional": true,
+     "faded": false,
+     "badge": null
+    }
+   ],
+   "relations": [
+    {
+     "op": "alternative",
+     "from": "action",
+     "to": "action2",
+     "via": null,
+     "directed": false
+    }
+   ],
+   "groups": [
+    {
+     "kind": "fork",
+     "members": [
+      "action",
+      "action2"
+     ]
+    }
+   ],
+   "ambiguities": [
+    "무엇에 대한 행동인지(대상)가 그림에 없음",
+    "도움말·자주 묻는 질문으로 읽힐 수 있음",
+    "청각·소리 관련으로 읽힐 수 있음"
+   ],
+   "text_free": true,
+   "operator_meaning": {
+    "ko": "선택지",
+    "directed": false,
+    "drawing": "한 점에서 갈라지는 두 선, 두 행동 모두 점선 테두리",
+    "meaning": "둘 중 하나를 고를 수 있음, 어느 쪽도 의무 아님"
+   }
+  },
+  "alternative:high": {
+   "version": "picto-v1",
+   "operator": "alternative",
+   "operator_reason": "분해가 두 행동 중 선택을 말함 (선택 표현 휴리스틱)",
+   "nodes": [
+    {
+     "id": "action",
+     "glyph": {
+      "set": "picto",
+      "id": "question",
+      "asset": "MessageCircleQuestion",
+      "meaning": "상대에게 묻기",
+      "ambiguities": [
+       "도움말·자주 묻는 질문으로 읽힐 수 있음",
+       "무엇을 물을지는 그림에 없음"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "action",
+     "component": "action",
+     "optional": true,
+     "faded": false,
+     "badge": null
+    },
+    {
+     "id": "action2",
+     "glyph": {
+      "set": "picto",
+      "id": "listening",
+      "asset": "Ear",
+      "meaning": "귀 기울여 듣기·관심",
+      "ambiguities": [
+       "청각·소리 관련으로 읽힐 수 있음"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "action",
+     "component": "secondary_action",
+     "optional": true,
+     "faded": false,
+     "badge": null
+    },
+    {
+     "id": "uncertain",
+     "glyph": {
+      "set": "picto",
+      "id": "uncertainty",
+      "asset": "CircleDashed",
+      "meaning": "확실하지 않음",
+      "ambiguities": [
+       "로딩 중·빈 상태로 읽힐 수 있음",
+       "확립된 관례가 아님"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "marker",
+     "component": "uncertainty",
+     "optional": false,
+     "faded": false,
+     "badge": null
+    }
+   ],
+   "relations": [
+    {
+     "op": "alternative",
+     "from": "action",
+     "to": "action2",
+     "via": null,
+     "directed": false
+    },
+    {
+     "op": "marks",
+     "from": "uncertain",
+     "to": "action",
+     "via": null,
+     "directed": false
+    }
+   ],
+   "groups": [
+    {
+     "kind": "fork",
+     "members": [
+      "action",
+      "action2"
+     ]
+    }
+   ],
+   "ambiguities": [
+    "무엇에 대한 행동인지(대상)가 그림에 없음",
+    "도움말·자주 묻는 질문으로 읽힐 수 있음",
+    "청각·소리 관련으로 읽힐 수 있음",
+    "로딩 중·빈 상태로 읽힐 수 있음"
+   ],
+   "text_free": true,
+   "operator_meaning": {
+    "ko": "선택지",
+    "directed": false,
+    "drawing": "한 점에서 갈라지는 두 선, 두 행동 모두 점선 테두리",
+    "meaning": "둘 중 하나를 고를 수 있음, 어느 쪽도 의무 아님"
+   }
+  },
+  "clarification:medium": {
+   "version": "picto-v1",
+   "operator": "clarification_target",
+   "operator_reason": "확인하기 행동 → 확인 대상",
+   "nodes": [
+    {
+     "id": "action",
+     "glyph": {
+      "set": "picto",
+      "id": "clarification",
+      "asset": "CircleHelp",
+      "meaning": "되묻기·확인",
+      "ambiguities": [
+       "질문하기 아이콘과 구별하기 어려움",
+       "도움말로 읽힐 수 있음"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "action",
+     "component": "action",
+     "optional": false,
+     "faded": false,
+     "badge": null
+    },
+    {
+     "id": "object",
+     "glyph": {
+      "set": "topic",
+      "id": "data",
+      "asset": "data",
+      "meaning": "데이터·결과·지표",
+      "imageable": true,
+      "ambiguities": [],
+      "familiarity": "untested"
+     },
+     "role": "object",
+     "component": "referent",
+     "optional": false,
+     "faded": false,
+     "badge": null
+    },
+    {
+     "id": "partner",
+     "glyph": {
+      "set": "picto",
+      "id": "person_partner",
+      "asset": "UserRound",
+      "meaning": "상대",
+      "ambiguities": [
+       "나/상대 구분은 위치(오른쪽)와 외곽선 관례에만 의존 (미검증)"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "person_partner",
+     "component": null,
+     "optional": false,
+     "faded": false,
+     "badge": null
+    }
+   ],
+   "relations": [
+    {
+     "op": "clarification_target",
+     "from": "action",
+     "to": "object",
+     "via": null,
+     "directed": true
+    }
+   ],
+   "groups": [],
+   "ambiguities": [
+    "질문하기 아이콘과 구별하기 어려움",
+    "나/상대 구분은 위치(오른쪽)와 외곽선 관례에만 의존 (미검증)"
+   ],
+   "text_free": true,
+   "operator_meaning": {
+    "ko": "확인 대상",
+    "directed": true,
+    "drawing": "확인 기호에서 대상으로 점선 화살표",
+    "meaning": "상대가 말한 특정 대상을 되묻거나 확인함"
+   }
+  },
+  "clarification:high": {
+   "version": "picto-v1",
+   "operator": "clarification_target",
+   "operator_reason": "확인하기 행동 → 확인 대상",
+   "nodes": [
+    {
+     "id": "action",
+     "glyph": {
+      "set": "picto",
+      "id": "clarification",
+      "asset": "CircleHelp",
+      "meaning": "되묻기·확인",
+      "ambiguities": [
+       "질문하기 아이콘과 구별하기 어려움",
+       "도움말로 읽힐 수 있음"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "action",
+     "component": "action",
+     "optional": false,
+     "faded": false,
+     "badge": null
+    },
+    {
+     "id": "object",
+     "glyph": {
+      "set": "topic",
+      "id": "data",
+      "asset": "data",
+      "meaning": "데이터·결과·지표",
+      "imageable": true,
+      "ambiguities": [],
+      "familiarity": "untested"
+     },
+     "role": "object",
+     "component": "referent",
+     "optional": false,
+     "faded": false,
+     "badge": null
+    },
+    {
+     "id": "partner",
+     "glyph": {
+      "set": "picto",
+      "id": "person_partner",
+      "asset": "UserRound",
+      "meaning": "상대",
+      "ambiguities": [
+       "나/상대 구분은 위치(오른쪽)와 외곽선 관례에만 의존 (미검증)"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "person_partner",
+     "component": null,
+     "optional": false,
+     "faded": false,
+     "badge": null
+    },
+    {
+     "id": "uncertain",
+     "glyph": {
+      "set": "picto",
+      "id": "uncertainty",
+      "asset": "CircleDashed",
+      "meaning": "확실하지 않음",
+      "ambiguities": [
+       "로딩 중·빈 상태로 읽힐 수 있음",
+       "확립된 관례가 아님"
+      ],
+      "familiarity": "untested"
+     },
+     "role": "marker",
+     "component": "uncertainty",
+     "optional": false,
+     "faded": false,
+     "badge": null
+    }
+   ],
+   "relations": [
+    {
+     "op": "clarification_target",
+     "from": "action",
+     "to": "object",
+     "via": null,
+     "directed": true
+    },
+    {
+     "op": "marks",
+     "from": "uncertain",
+     "to": "action",
+     "via": null,
+     "directed": false
+    }
+   ],
+   "groups": [],
+   "ambiguities": [
+    "질문하기 아이콘과 구별하기 어려움",
+    "나/상대 구분은 위치(오른쪽)와 외곽선 관례에만 의존 (미검증)",
+    "로딩 중·빈 상태로 읽힐 수 있음"
+   ],
+   "text_free": true,
+   "operator_meaning": {
+    "ko": "확인 대상",
+    "directed": true,
+    "drawing": "확인 기호에서 대상으로 점선 화살표",
+    "meaning": "상대가 말한 특정 대상을 되묻거나 확인함"
+   }
+  }
+ },
+ "icons": {
+  "low": {
+   "icons": [
+    {
+     "component": "action",
+     "set": "picto",
+     "id": "question",
+     "asset": "MessageCircleQuestion",
+     "meaning": "상대에게 묻기",
+     "ambiguities": [
+      "도움말·자주 묻는 질문으로 읽힐 수 있음",
+      "무엇을 물을지는 그림에 없음"
+     ],
+     "familiarity": "untested"
+    }
+   ],
+   "label": null,
+   "text_free": true
+  },
+  "medium": {
+   "icons": [
+    {
+     "component": "action",
+     "set": "picto",
+     "id": "question",
+     "asset": "MessageCircleQuestion",
+     "meaning": "상대에게 묻기",
+     "ambiguities": [
+      "도움말·자주 묻는 질문으로 읽힐 수 있음",
+      "무엇을 물을지는 그림에 없음"
+     ],
+     "familiarity": "untested"
+    },
+    {
+     "component": "referent",
+     "set": "topic",
+     "id": "running",
+     "asset": "running",
+     "meaning": "러닝·운동",
+     "imageable": true,
+     "ambiguities": [],
+     "familiarity": "untested"
+    }
+   ],
+   "label": null,
+   "text_free": true
+  }
+ },
+ "assets": [
+  "CircleDashed",
+  "CircleHelp",
+  "Ear",
+  "HandHeart",
+  "Handshake",
+  "Heart",
+  "History",
+  "Lightbulb",
+  "Link",
+  "MessageCircleQuestion",
+  "Scale",
+  "Shield",
+  "Shuffle",
+  "Speech",
+  "ThumbsUp",
+  "UserRound",
+  "Users"
+ ]
+}
