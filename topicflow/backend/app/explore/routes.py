@@ -16,7 +16,7 @@ from ..voice.routes import origin_allowed
 from .evolution import EvolutionService
 from .schemas import (
     ICONS, PROMPT_VERSION, RELATIONAL_STRUCTURES, RUN_PATTERN, SOCIAL_ACTS, STRATEGY_PROMPT_VERSION, ConditionSuggestRequest,
-    DesignRequest, EvolutionRequest, ExplainRequest, ParseRequest, RepresentRequest, SuggestRequest, VerifyRequest,
+    DensityRequest, DesignRequest, EvolutionRequest, ExplainRequest, ParseRequest, RepresentRequest, SuggestRequest, VerifyRequest,
 )
 from .design import DesignService
 from .library import ScenarioLibrary
@@ -197,6 +197,21 @@ def add_explore_routes(app: FastAPI, service: ExploreService | None, settings: S
         script = script_or_404(body.script, body.turn)
         try:
             return await design.verify(script, body.turn, body.assisted_speaker, body.decomposition_id, body.family, body.run)
+        except LookupError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from None
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
+
+    @app.post("/api/explore/design/density")
+    async def design_density(request: Request, body: DensityRequest) -> dict:
+        """Encoding density (low/medium/high) × modality (text, icon only, icon + text, text-free pictographic flow) ×
+        linguistic granularity, all from the locked decomposition; unsupported combinations come with their reason."""
+        check_origin(request)
+        require()
+        script = script_or_404(body.script, body.turn)
+        limits = body.limits.model_dump(exclude_none=True) if body.limits else None
+        try:
+            return await design.density(script, body.turn, body.assisted_speaker, body.decomposition_id, limits, body.run)
         except LookupError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from None
         except ValueError as exc:

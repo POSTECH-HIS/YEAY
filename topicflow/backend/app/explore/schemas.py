@@ -321,6 +321,19 @@ class VerifyRequest(SuggestRequest):
                     "structured_visual", "pictorial"]
 
 
+class DensityLimits(BaseModel):
+    phrase_max_words: int | None = Field(default=None, ge=1, le=100)
+    sentence_max_words: int | None = Field(default=None, ge=1, le=100)
+    two_sentences_max_words: int | None = Field(default=None, ge=1, le=200)
+
+
+class DensityRequest(SuggestRequest):
+    """Encoding density × modality × granularity of one locked decomposition (limits are clamped server-side)."""
+
+    decomposition_id: str = Field(pattern=r"^[0-9a-f]{16}$")
+    limits: DensityLimits | None = None
+
+
 class ParseRequest(BaseModel):
     """Uploaded file contents or pasted text (the browser reads the file; nothing is stored)."""
 

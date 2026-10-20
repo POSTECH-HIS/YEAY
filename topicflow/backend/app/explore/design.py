@@ -21,6 +21,11 @@ from .encoding import (
     ENCODE_PROMPT, ENCODE_PROMPT_VERSION, ENCODING_SCHEMA, VERIFICATION_SCHEMA, VERIFY_PROMPT, VERIFY_PROMPT_VERSION, LLMEncoding,
     LLMVerification, build_specs, describe_for_verification, preservation, properties,
 )
+from .density import (
+    DENSITIES, DENSITY_OPTIONS, DENSITY_PROMPT, DENSITY_PROMPT_VERSION, DENSITY_SCHEMA, GRANULARITIES, MODALITIES,
+    RULES as DENSITY_RULES, LLMDensityText, build_matrix, clamp_limits, coverage_plan, select,
+)
+from .pictograms import PICTO_VERSION, vocabulary
 from .planner import DEVICES, FAMILIES, PLAN_RULES_VERSION, RULES, device_check, plan
 from .schemas import SOCIAL_ACTS, SuggestionIn
 from .script import Script, Turn, context_hash
@@ -265,3 +270,71 @@ class DesignService:
                          "verdicts": [x.model_dump() for x in v.verdicts]} | self.x.finish(trace)
         self._put(self._cache, vkey, result)
         return result
+
+    # ---- encoding density × modality × granularity (density-v1 words, picto-v1 pictographs) ----
+
+    def density_config(self, limits: dict) -> dict:
+        return {"prompt_version": DENSITY_PROMPT_VERSION, "picto_version": PICTO_VERSION, "options": DENSITY_OPTIONS,
+                "model": self.x.client.model, "limits": limits, "densities": DENSITIES, "modalities": MODALITIES,
+                "granularities": GRANULARITIES, "rules": DENSITY_RULES, "vocabulary": vocabulary()}
+
+    async def density(self, script: Script, turn: int, assisted: str, did: str, limits: dict | None = None,
+                      run: str | None = None) -> dict:
+        """Density levels, text granularities and pictographic conditions of ONE locked decomposition. One model call
+        writes the medium/high texts from per-field component lists; low texts, icons and flows are deterministic."""
+        rec = self._locked(did, script, turn, assisted)
+        d = rec["decomposition"]
+        lim = clamp_limits(limits)
+        visible = script.upto(turn)
+        trace = self.x.trace("density", run, script_id=script.id, turn=turn, assisted_speaker=assisted, decomposition_id=did)
+        t = trace.timer()
+        sel = select(d)
+        plan_ = coverage_plan(d, sel)
+        trace.stage("plan:coverage", "ok", trace.since(t), low=sel["low"]["components"], medium=sel["medium"]["components"],
+                    high=sel["high"]["components"], note="deterministic selection from the locked decomposition (DR1–DR4)")
+        enc = self._cache.get(_hash(["encode", ENCODE_PROMPT_VERSION, self.x.client.model, did, run]))
+        baseline = enc["encoding"]["full_response"].strip() if enc else None
+        key = _hash(["density", DENSITY_PROMPT_VERSION, self.x.client.model, did, lim, run])
+        base = {"decomposition_id": did, "turn": turn, "assisted_speaker": assisted, "script_id": script.id, "run": run,
+                "prompt_version": DENSITY_PROMPT_VERSION, "model": self.x.client.model, "config": self.density_config(lim),
+                "suggestion": rec["suggestion"], "coverage_plan": plan_}
+        cached = self.x.lookup(trace, key, self._cache.get(key), run)
+        if cached is not None:
+            gen_rec = cached
+        else:
+            view = {k: d[k] for k in ("action", "action_ko", "secondary_action", "secondary_action_ko", "referent", "target",
+                                      "essential_meaning", "optional_context", "constraints", "uncertainty", "does_not_prescribe")}
+            view["relation"] = {k: d["relation"].get(k) for k in ("type", "ko", "source", "target")}
+            view["claims"] = [{"text": c["text"], "status": c["status"]} for c in d["claims"]]
+            user = ("<decomposition>\n" + _sanitize_for_prompt(json.dumps(view, ensure_ascii=False)) + "\n</decomposition>\n"
+                    + "<coverage_plan>\n" + _sanitize_for_prompt(json.dumps(plan_, ensure_ascii=False)) + "\n</coverage_plan>\n"
+                    + "위 분해 하나를 바꾸지 말고, 각 칸을 그 칸의 요소만으로 쓰세요.")
+            system = (DENSITY_PROMPT.replace("{phrase_max}", str(lim["phrase_max_words"]))
+                      .replace("{sentence_max}", str(lim["sentence_max_words"])).replace("{two_max}", str(lim["two_sentences_max_words"])))
+            trace.stage("context", "ok", 0.0, sent_turn_ids=[],
+                        note="the model sees the locked decomposition and the coverage plan only (no conversation turns)")
+            try:
+                gen, ms, stats = await self.x._call([{"role": "system", "content": system}, {"role": "user", "content": user}],
+                                                    DENSITY_SCHEMA, LLMDensityText, **DENSITY_OPTIONS, trace=trace,
+                                                    stage="llm:density_text", prompt_version=DENSITY_PROMPT_VERSION, run=run)
+                gen_rec = {"generated": gen.model_dump(), "latency_ms": ms, "prompt_tokens": stats.get("prompt_tokens"),
+                           "output_tokens": stats.get("output_tokens"), "cached": False, "text_error": None}
+            except LLMError as exc:
+                gen_rec = {"generated": None, "cached": False, "text_error": exc.error_type}
+        t0 = time.perf_counter()
+        gen = LLMDensityText.model_validate(gen_rec["generated"]) if gen_rec.get("generated") else None
+        mine = " ".join(x.text for x in visible if x.speaker == assisted)
+        m = build_matrix(d, gen, baseline, lim, " ".join(x.text for x in visible), mine)
+        validate_ms = round((time.perf_counter() - t0) * 1000, 2)
+        trace.stage("build:matrix+validation:coverage", "ok", validate_ms,
+                    cells={c["id"]: c["status"] for c in m["cells"]},
+                    note="deterministic: text checks (form, prefix, padding, advice vs response), allowlisted pictograms, picto-v1 grammar")
+        if cached is None and gen_rec.get("generated") is not None:
+            gen_rec |= self.x.finish(trace)
+            self._put(self._cache, key, gen_rec)
+        out = base | gen_rec | {"status": "ok" if gen is not None else "partial", "validation_ms": validate_ms, **m,
+                                "baseline_available": baseline is not None}
+        if cached is None and gen_rec.get("generated") is None:
+            out |= self.x.finish(trace)
+        log.info("explore density turn=%d cells=%d ms=%s", turn, len(m["cells"]), gen_rec.get("latency_ms"))
+        return out
