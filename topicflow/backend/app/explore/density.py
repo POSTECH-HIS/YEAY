@@ -29,7 +29,7 @@ from .schemas import SOCIAL_ACTS
 from .semantics import _stems, overlaps
 from .service import _SENTENCE_END, _SPEAKER_LABEL, _words
 
-DENSITY_PROMPT_VERSION = "density-v1"
+DENSITY_PROMPT_VERSION = "density-v3"  # v2 sentence-count/address rules; medium_phrase wording of v1 (v2's "must include the action" lengthened phrases)
 DENSITY_OPTIONS = {"temperature": 0.3, "num_predict": 520}
 DENSITIES = ("low", "medium", "high")
 MODALITIES = ("text", "icon_only", "icon_text", "pictographic_flow")
@@ -87,14 +87,18 @@ DENSITY_PROMPT = """\
 
 [칸]
 - medium_phrase: {phrase_max}어절 이하의 명사구. 문장이나 조사로 끝내지 마세요. 요소 사이는 " · "로 나눌 수 있습니다.
-- medium_sentence: 사용자에게 주는 조언 한 문장 ({sentence_max}어절 이하), "~해 보세요" 꼴.
-- high_sentence: 이유와 조건까지 담은 조언 한 문장 ({sentence_max}어절 이하).
-- high_two: 조언 두 문장(합계 {two_max}어절 이하). 첫 문장은 sentence_1 요소만, 둘째 문장은 sentence_2 요소만 담으세요.
+- medium_sentence: 사용자에게 주는 조언 '정확히 한 문장'({sentence_max}어절 이하, 마침표 하나), "~해 보세요" 꼴.
+- high_sentence: 이유와 조건까지 담은 조언 '정확히 한 문장'({sentence_max}어절 이하, 마침표 하나).
+  이유·조건은 새 문장을 시작하지 말고 "~했으니", "~라면", "~하되" 같은 연결 어미로 같은 문장 안에 넣으세요.
+- high_two: 배열에 문장 두 개(합계 {two_max}어절 이하). 각 칸에는 마침표가 하나인 문장 하나만 넣으세요.
+  첫 문장은 sentence_1 요소만, 둘째 문장은 sentence_2 요소만 담으세요.
   둘째 문장은 첫 문장을 되풀이하거나 늘인 말이 아니라 새 요소를 전해야 합니다.
   선택적인 행동(예: 비슷한 경험 나누기)은 "~이 있다면 ~할 수도 있어요"처럼 선택으로 쓰고 의무처럼 쓰지 마세요.
 [모든 칸 공통]
 - 사용자에게 주는 '조언'입니다. 사용자가 상대에게 그대로 소리 내어 말할 대사가 아닙니다:
-  따옴표, "저도/제가/저는"으로 시작하는 1인칭 대사, 상대에게 직접 묻는 말투를 쓰지 마세요. 상대는 "상대"라고 부르세요.
+  따옴표, "저도/제가/저는"으로 시작하는 1인칭 대사, "당신", 상대에게 직접 묻는 물음표 문장, "~해 주시면 감사하겠습니다" 같은
+  상대에게 하는 말투를 쓰지 마세요. 상대는 "상대"라고 부르고, 문장은 "상대가 ~했으니 ~해 보세요"처럼 사용자에게 말하세요.
+- 요소 목록의 행동 이름(예: "답하기", "생각 묻기")을 그대로 붙여 쓰지 말고, 문장 속 동사로 풀어 쓰세요.
 - 화자 기호 "A", "B"를 쓰지 마세요. 분해에 없는 경험·사실·감정을 지어내지 마세요.
 - 채움말(정말, 진짜, 아주, 그냥 등)로 길이를 늘리지 마세요.
 - 형식 예(다른 대화의 예, 내용은 따라 하지 말 것): 요소 [공감, 화분 분갈이, 경험 공유] → medium_phrase "분갈이 어려움 공감 · 내 경험"
