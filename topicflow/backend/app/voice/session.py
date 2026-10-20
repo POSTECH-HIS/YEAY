@@ -38,6 +38,7 @@ log = logging.getLogger("topicflow.voice")
 MAX_QUEUED_MS = 5000  # inbound audio waiting for VAD; beyond this, frames are dropped and counted as overruns
 MIN_PARTIAL_MS = 500  # don't transcribe partials shorter than this
 FINAL_WAIT_S = 60  # on stop, how long to wait for outstanding finals
+STOP_WAIT_S = FINAL_WAIT_S + 30  # a second stop/abort waits at most this long for the first (diarizer close + finals)
 STATUS_INTERVAL_S = 0.5
 
 Send = Callable[[dict[str, Any]], Awaitable[None]]
@@ -123,6 +124,7 @@ class LiveVoiceSession:
         self.started_mono = time.monotonic()
         self.closed = False
         self.stop_reason: str | None = None
+        self._stopped = asyncio.Event()  # set when the (first) stop/abort has finished flushing
         self._event_seq = 0
         self._inbound: asyncio.Queue[_Frame | None] = asyncio.Queue()
         self._queued_samples = 0
@@ -181,28 +183,45 @@ class LiveVoiceSession:
     async def stop(self, reason: str) -> None:
         """Explicit stop: process everything received, flush the open utterance, wait for its final, report."""
         if self.stop_reason is not None:
+            await self._wait_stopped()
             return
         self.stop_reason = reason
-        await self._inbound.put(None)
-        if self._processor is not None:
-            await asyncio.gather(self._processor, return_exceptions=True)
-        await self._flush_and_close(notify=True)
+        try:
+            await self._inbound.put(None)
+            if self._processor is not None:
+                await asyncio.gather(self._processor, return_exceptions=True)
+            await self._flush_and_close(notify=True)
+        finally:
+            self._stopped.set()
 
     async def abort(self, reason: str) -> None:
         """Connection lost: stop processing new audio, still commit the utterance in progress (not sent)."""
         if self.stop_reason is not None:
+            await self._wait_stopped()
             return
         self.stop_reason = reason
         self.closed = True
-        # Drop queued audio, then let the processor finish its current batch. (Cancelling it would not stop a
-        # VAD batch already running in its worker thread, which would then race with the flush below.)
-        while not self._inbound.empty():
-            self._inbound.get_nowait()
-        self._queued_samples = 0
-        await self._inbound.put(None)
-        if self._processor is not None:
-            await asyncio.gather(self._processor, return_exceptions=True)
-        await self._flush_and_close(notify=False)
+        try:
+            # Drop queued audio, then let the processor finish its current batch. (Cancelling it would not stop a
+            # VAD batch already running in its worker thread, which would then race with the flush below.)
+            while not self._inbound.empty():
+                self._inbound.get_nowait()
+            self._queued_samples = 0
+            await self._inbound.put(None)
+            if self._processor is not None:
+                await asyncio.gather(self._processor, return_exceptions=True)
+            await self._flush_and_close(notify=False)
+        finally:
+            self._stopped.set()
+
+    async def _wait_stopped(self) -> None:
+        """A stop is already running (e.g. the max-duration stop when the client disconnects): wait until its final
+        utterance is committed and the session is recorded as ended, so callers never close the cue session or the
+        store underneath it. Bounded by the flush's own waits."""
+        try:
+            await asyncio.wait_for(self._stopped.wait(), STOP_WAIT_S)
+        except TimeoutError:
+            log.warning("session %s: stop still running after %d s", self.id, STOP_WAIT_S)
 
     async def _flush_and_close(self, notify: bool) -> None:
         if self._status is not None:

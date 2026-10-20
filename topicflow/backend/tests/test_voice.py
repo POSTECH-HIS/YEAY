@@ -467,3 +467,36 @@ def test_status_reports_configuration(tmp_path):
         assert status["available"] and status["protocol"] == 1
         assert status["stt"]["internal_vad_filter"] is False and status["vad"]["min_silence_ms"] == 320
         assert client.get("/api/health").json()["voice"] is True
+
+
+def test_second_stop_waits_for_the_stop_already_running(tmp_path):
+    """The max-duration stop runs as its own task; a disconnect arriving meanwhile must not return (and let the
+    caller close the cue session / store) before that stop has committed the last utterance."""
+    async def scenario():
+        sent = []
+
+        async def send(event):
+            sent.append(event)
+
+        voice = make_service(tmp_path, FakeEngine(delay=0.3))
+        await voice.start()
+        session = LiveVoiceSession(
+            "lv_stop", SessionStart.model_validate(START), default_language="auto", default_vad=voice.default_vad(),
+            vad_model=energy_vad, scheduler=voice.scheduler, bus=voice.bus, store=None, send=send,
+            stt_info={}, partial_interval_ms=200, max_session_s=60,
+        )
+        await session.open()
+        for f in frames(np.concatenate([silence(200), tone(800)])):  # still talking
+            session.enqueue_frame(f)
+        first = asyncio.create_task(session.stop("max_session_duration"))
+        await asyncio.sleep(0.01)
+        await session.abort("disconnect")
+        done_when_abort_returned = first.done()
+        await first
+        await voice.stop()
+        return done_when_abort_returned, sent
+
+    done, sent = asyncio.run(scenario())
+    assert done
+    assert [e["type"] for e in sent].count("transcript.final") == 1
+    assert sent[-1]["type"] == "session.stopped" and sent[-1]["reason"] == "max_session_duration"
