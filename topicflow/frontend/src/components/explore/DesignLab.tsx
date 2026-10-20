@@ -13,6 +13,7 @@ import {
 } from '../../explore/design'
 import type { DesignLab as Lab } from '../../hooks/useDesignLab'
 import type { Candidate, ScriptTurn, Speaker } from '../../explore/types'
+import { DensityPanel } from './DensityLab'
 import { DesignCue } from './DesignCues'
 import { TraceView } from './Inspector'
 
@@ -412,6 +413,7 @@ export function DesignLabView({ lab, scriptId, turn, assisted, selected, turns }
           </div>
           <textarea className="xg-note" rows={2} maxLength={2000} placeholder="연구자 메모 (이 제안 전체)" value={lab.notes.general ?? ''}
             onChange={(e) => lab.setNotes((n) => ({ ...n, general: e.target.value }))} />
+          <DensityPanel lab={lab} d={d} />
         </>
       )}
       {r && d && view === 'participant' && <ParticipantPreview lab={lab} r={r} d={d} onMeasure={(f, px, pct) => areas.current.set(f, { px, pct })} />}

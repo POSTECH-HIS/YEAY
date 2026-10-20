@@ -10,6 +10,7 @@ import {
   acceptDesign, buildDesignExport, type Component, type Corrections, type DecomposeResult, type DesignResult, type DeviceId,
   type FamilyId, type PreservationStatus, type VerifyResult,
 } from '../explore/design'
+import { acceptDensity, type DensityResult } from '../explore/density'
 import { download } from '../explore/exportRecord'
 import type { Candidate, Speaker } from '../explore/types'
 
@@ -40,6 +41,11 @@ export function useDesignLab() {
   const [run, setRun] = useState<string | null>(null)
   const designRef = useRef<DesignResult | null>(null)
   const [previous, setPrevious] = useState<DesignResult | null>(null) // last design of the previously locked suggestion
+  // Encoding-density matrix: generated on request only (never automatically, never during a live session); its own
+  // token so it cannot overwrite or be overwritten by a design request.
+  const [density, setDensity] = useState<DensityResult | null>(null)
+  const [densityBusy, setDensityBusy] = useState(false)
+  const densityToken = useRef(0)
 
   const body = (t: DesignTarget) => ({ script: t.script, turn: t.turn, assisted_speaker: t.assisted })
 
@@ -74,6 +80,9 @@ export function useDesignLab() {
     setHistory([])
     setVerifications([])
     setCorrections({})
+    densityToken.current++
+    setDensity(null)
+    setDensityBusy(false)
     lockedId.current = null
     runRef.current = null
     setRun(null)
@@ -127,6 +136,25 @@ export function useDesignLab() {
     }
   }, [target])
 
+  /** Density × modality × granularity of the locked decomposition (one model call for the medium/high texts). */
+  const densify = useCallback(async (limits?: Record<string, number>) => {
+    if (!target || !lockedId.current) return
+    const did = lockedId.current
+    const my = ++densityToken.current
+    setDensityBusy(true)
+    const requested = performance.now()
+    try {
+      const r = await call<DensityResult>('POST', '/api/explore/design/density',
+        { ...body(target), decomposition_id: did, ...(limits ? { limits } : {}), ...(runRef.current ? { run: runRef.current } : {}) })
+      if (!acceptDensity(r, lockedId.current, my, densityToken.current)) return // another suggestion or a newer request won
+      setDensity({ ...r, requested_at: requested, received_at: performance.now() })
+    } catch (e) {
+      if (my === densityToken.current) setError((e as Error).message)
+    } finally {
+      if (my === densityToken.current) setDensityBusy(false)
+    }
+  }, [target])
+
   const correct = useCallback((family: FamilyId, component: Component, status: PreservationStatus | null) => {
     setCorrections((c) => {
       const f = { ...(c[family] ?? {}) }
@@ -139,9 +167,10 @@ export function useDesignLab() {
   const exportJson = useCallback((rendering: { family: FamilyId; device: DeviceId; area_px: number | null; area_pct: number | null }[]) => {
     if (!target || !decomp) return
     const e = buildDesignExport({ script_id: target.script, turn: target.turn, assisted_speaker: target.assisted, decomposition: decomp,
-                                  designs: [...history, ...(design ? [design] : [])], verifications, corrections, notes, rendering })
+                                  designs: [...history, ...(design ? [design] : [])], verifications, corrections, notes, rendering,
+                                  ...(density ? { density } : {}) })
     download(JSON.stringify(e, null, 2), `topicflow-design-t${target.turn}-${decomp.decomposition_id.slice(0, 8)}.json`, 'application/json')
-  }, [target, decomp, history, design, verifications, corrections, notes])
+  }, [target, decomp, history, design, verifications, corrections, notes, density])
 
   const clear = useCallback(() => {
     token.current++
@@ -151,12 +180,14 @@ export function useDesignLab() {
     setDesign(null)
     designRef.current = null
     setVerifications([])
+    densityToken.current++
+    setDensity(null)
     setBusy(null)
   }, [])
 
   return {
-    target, decomp, design, history, previous, verifications, rules, device, corrections, notes, busy, error, run,
-    lock, regenerate, replan, verify, correct, setNotes, exportJson, clear, dismissError: () => setError(null),
+    target, decomp, design, history, previous, verifications, rules, device, corrections, notes, busy, error, run, density, densityBusy,
+    lock, regenerate, replan, verify, densify, correct, setNotes, exportJson, clear, dismissError: () => setError(null),
   }
 }
 

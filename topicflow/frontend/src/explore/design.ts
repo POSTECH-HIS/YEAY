@@ -5,6 +5,7 @@
 // Numbers produced here are design parameters or counts, not perception measurements.
 
 import { box, wrap, REL_W, type Shape } from './relationalLayout.ts'
+import type { DensityResult } from './density.ts'
 import type { Candidate, Provenance, Speaker } from './types.ts'
 
 export type FamilyId =
@@ -384,6 +385,7 @@ export interface DesignExport {
   corrections: Corrections
   notes: Partial<Record<FamilyId | 'general', string>>
   rendering: { family: FamilyId; device: DeviceId; area_px: number | null; area_pct: number | null }[]
+  density?: DensityResult // optional, additive (2026-10-20): the encoding-density matrix of the same decomposition
 }
 
 export function buildDesignExport(a: Omit<DesignExport, 'schema' | 'note' | 'exported_at'>, at = new Date().toISOString()): DesignExport {
