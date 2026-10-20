@@ -30,6 +30,7 @@ export const CHECK_KO: Record<string, string> = {
   full_response_too_short: '응답이 너무 짧음', full_response_is_an_instruction: '대사가 아니라 안내문임',
 }
 export function checkKo(code: string): string {
+  if (code.startsWith('label:')) return `라벨: ${checkKo(code.slice(6))}`
   if (code.startsWith('same_first_sentence_as:')) return `더 밀도 높은 글(${code.slice(23)})의 첫 문장과 같음 (잘라 만든 것은 아님)`
   if (code.startsWith('prefix_of:')) return `더 밀도 높은 글(${code.slice(10)})의 앞부분과 같음 — 잘라 만든 것처럼 보임`
   if (code.startsWith('possible_filler:')) return `채움말 가능성: ${code.slice(16)}`

@@ -390,3 +390,26 @@ def test_direction_arrows_start_at_the_actor_never_point_at_me():
     rt = build_flow(dec(relation={"type": "response_to", "source": "부산 바다 러닝", "target": "러닝 이야기"}), "medium")
     assert any("응답" in a for a in rt["ambiguities"]) and "relation" not in rt["components"]
     assert any(o["component"] == "relation" and "구별" in o["reason"] for o in rt["omitted"])
+
+
+def test_spoken_endings_count_as_sentences():
+    # measured in the third real run: "나누자" / "알아보자" phrases passed as phrases and baselines were called fragments
+    assert sentence_count("부산 여행 경험 나누자") == 1 and sentence_count("공통 관심사에 대해 더 자세히 알아보자") == 1
+    assert sentence_count("연구자 · 참가자 모집") == 0  # nouns ending in 자 are not sentences
+    assert "phrase_is_a_sentence" in cell(matrix(GOOD | {"medium_phrase": "공통 관심사 더 알아보자"}), "text:medium:phrase")["errors"]
+    assert cell(matrix(baseline="부산 여행 경험 나누자"), "text:-:full_response")["status"] == "ok"
+
+
+def test_similar_experience_flow_draws_the_referent_as_the_partners_experience():
+    d = dec(action="share_experience", secondary_action="none", referent="부산 여행",
+            relation={"type": "similar_experience", "source": "부산 여행 경험", "target": "비슷한 여행"})
+    f = build_flow(d, "medium")
+    partner = next(n for n in f["nodes"] if n["role"] == "person_partner")
+    assert partner["badge"]["id"] == "travel" and "referent" in f["components"] and f["status"] == "ok"
+
+
+def test_icon_text_label_inherits_the_form_errors_of_its_phrase():
+    m = matrix(GOOD | {"medium_phrase": "공통 관심사 더 알아보자"})
+    c = cell(m, "icon_text:medium:phrase")
+    assert c["status"] == "invalid" and c["errors"] == ["label:phrase_is_a_sentence"]
+    assert cell(m, "icon_only:medium:-")["status"] == "ok"  # the icons alone are unaffected

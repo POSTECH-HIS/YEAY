@@ -232,7 +232,7 @@
     "DR7_sentence_count_is_a_variable"
    ],
    "baseline": false,
-   "generator": "model (density-v1)",
+   "generator": "model (density-v3)",
    "intended": [
     "action",
     "referent",
@@ -306,7 +306,7 @@
     "DR7_sentence_count_is_a_variable"
    ],
    "baseline": false,
-   "generator": "model (density-v1)",
+   "generator": "model (density-v3)",
    "intended": [
     "action",
     "referent",
@@ -397,7 +397,7 @@
     "DR6_high_is_advice_not_response"
    ],
    "baseline": false,
-   "generator": "model (density-v1)",
+   "generator": "model (density-v3)",
    "intended": [
     "action",
     "referent",
@@ -522,7 +522,7 @@
     "DR6_high_is_advice_not_response"
    ],
    "baseline": false,
-   "generator": "model (density-v1)",
+   "generator": "model (density-v3)",
    "intended": [
     "action",
     "referent",

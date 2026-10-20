@@ -222,8 +222,11 @@ def build_flow(d: dict, level: str) -> dict:
                 comps += ["relation"]
     elif op == "connection":
         if rel.get("type") == "similar_experience":
+            # the partner's experience OF the referent (when it can be drawn) <-> my similar experience
             exp = pictogram("personal_experience")
-            nodes += [partner | {"badge": exp}, action, me | {"badge": exp}]
+            nodes += [partner | ({"badge": ref, "badge_component": "referent"} if ref else {"badge": exp}), action, me | {"badge": exp}]
+            if ref:
+                comps.append("referent")
             relations.append({"op": "connection", "from": "partner", "to": "me", "via": "action", "directed": False})
             comps += ["relation"]
         else:  # cross_domain_mapping: two concepts
@@ -290,7 +293,8 @@ def build_flow(d: dict, level: str) -> dict:
             holder["badge_component"] = "referent"
             comps.append("referent")
     if "referent" not in comps:
-        out["omitted"].append({"component": "referent", "reason": "대상에 맞는 픽토그램이 없음 (추상적 개념) — 대체하지 않음"})
+        out["omitted"].append({"component": "referent", "reason": "대상에 맞는 픽토그램이 없음 (추상적 개념) — 대체하지 않음" if ref is None
+                               else f"대상 아이콘({ref['id']})은 있으나 이 연산자 배치에 놓을 자리가 없음"})
         ambiguous.append("무엇에 대한 행동인지(대상)가 그림에 없음")
     if rel.get("valid") and "relation" not in comps:
         out["omitted"].append({"component": "relation", "reason": f"관계 '{rel['ko']}'를 그림에서 구별할 수 없음 — 연산자 '{OPERATORS[op]['ko']}'만 보임"})

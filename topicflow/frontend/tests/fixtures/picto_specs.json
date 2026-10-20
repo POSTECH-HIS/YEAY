@@ -261,16 +261,15 @@
      "optional": false,
      "faded": false,
      "badge": {
-      "set": "picto",
-      "id": "personal_experience",
-      "asset": "Speech",
-      "meaning": "내 경험 이야기하기",
-      "ambiguities": [
-       "그냥 말하기·발표로 읽힐 수 있음",
-       "'경험'이라는 뜻은 그림에 드러나지 않음"
-      ],
+      "set": "topic",
+      "id": "food",
+      "asset": "food",
+      "meaning": "음식·식사",
+      "imageable": true,
+      "ambiguities": [],
       "familiarity": "untested"
-     }
+     },
+     "badge_component": "referent"
     },
     {
      "id": "action",
@@ -330,7 +329,6 @@
    ],
    "groups": [],
    "ambiguities": [
-    "무엇에 대한 행동인지(대상)가 그림에 없음",
     "나/상대 구분은 위치(오른쪽)와 외곽선 관례에만 의존 (미검증)",
     "좋아함·호감·애정으로 읽힐 수 있음 (소개팅에서 특히)",
     "나/상대 구분은 위치(왼쪽)와 채움 관례에만 의존 (미검증)"
@@ -365,16 +363,15 @@
      "optional": false,
      "faded": false,
      "badge": {
-      "set": "picto",
-      "id": "personal_experience",
-      "asset": "Speech",
-      "meaning": "내 경험 이야기하기",
-      "ambiguities": [
-       "그냥 말하기·발표로 읽힐 수 있음",
-       "'경험'이라는 뜻은 그림에 드러나지 않음"
-      ],
+      "set": "topic",
+      "id": "food",
+      "asset": "food",
+      "meaning": "음식·식사",
+      "imageable": true,
+      "ambiguities": [],
       "familiarity": "untested"
-     }
+     },
+     "badge_component": "referent"
     },
     {
      "id": "action",
@@ -486,7 +483,6 @@
    ],
    "groups": [],
    "ambiguities": [
-    "무엇에 대한 행동인지(대상)가 그림에 없음",
     "나/상대 구분은 위치(오른쪽)와 외곽선 관례에만 의존 (미검증)",
     "좋아함·호감·애정으로 읽힐 수 있음 (소개팅에서 특히)",
     "나/상대 구분은 위치(왼쪽)와 채움 관례에만 의존 (미검증)",

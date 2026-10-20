@@ -178,6 +178,9 @@ def coverage_plan(d: dict, sel: dict) -> dict:
 
 _SPLIT = re.compile(r"(?<=[.!?。？！])\s+")
 _FINAL = re.compile(r"([.!?。？！]|(다|요|죠|까|니다))$")
+# Spoken sentence-final endings without punctuation ("나누자", "알아보자", "궁금해"): measured in the third real run as
+# phrases that were really sentences and baselines wrongly called "not a sentence". Bare "자" is not used (연구자, 참가자).
+_SPOKEN_END = re.compile(r"(보자|하자|나누자|가자|먹자|해 봐|해봐|봐요|해요|어요|아요|싶어|궁금해|좋아|할까|볼까|군요|네요)[.!?~]*$")
 _ADVICE = re.compile(r"(보세요|세요\.?$|수 있|좋아요|좋습니다|좋겠|해 보|하면|상대)")
 _UTTERANCE = re.compile(r"(^[\"“'‘「]|[\"”]|^(저도|제가|저는|나도|내가|저희)\b|당신|[?？]\s*$)")  # quotes, first person, direct address or a closing question
 # Superset of encoding._FIRST_PERSON_EXPERIENCE (that one, used by the ⑦ preservation checks and left unchanged, misses
@@ -188,7 +191,7 @@ _FILLER = ("정말", "진짜", "아주", "매우", "그냥", "약간", "굉장�
 
 def sentence_count(text: str) -> int:
     parts = [p.strip() for p in _SPLIT.split(text.strip()) if p.strip()]
-    return sum(1 for p in parts if _FINAL.search(p.rstrip(" ~")) or _SENTENCE_END.search(p))
+    return sum(1 for p in parts if _FINAL.search(p.rstrip(" ~")) or _SENTENCE_END.search(p) or _SPOKEN_END.search(p))
 
 
 def reads_as_response(text: str) -> bool:
@@ -320,6 +323,7 @@ def build_matrix(d: dict, gen: LLMDensityText | None, baseline: str | None, limi
         texts |= {"text:medium:phrase": gen.medium_phrase.strip(), "text:medium:one_sentence": gen.medium_sentence.strip(),
                   "text:high:one_sentence": gen.high_sentence.strip(), "text:high:two_sentences": " ".join(s.strip() for s in gen.high_two)}
     checks = text_checks(d, texts, visible_text, mine)
+    text_errors: dict[str, list[str]] = {}
     form = {"phrase": "phrase", "one_sentence": "sentence", "two_sentences": "two_sentences"}
     for density, gran, rule_extra in (("low", "phrase", []), ("medium", "phrase", []), ("medium", "one_sentence", []),
                                       ("high", "one_sentence", []), ("high", "two_sentences", ["DR5_no_padding"])):
@@ -371,6 +375,7 @@ def build_matrix(d: dict, gen: LLMDensityText | None, baseline: str | None, limi
                                   "planned": sel["high"]["sentence_1" if i == 0 else "sentence_2"]} for i, s in enumerate(gen.high_two)]
         cov = contract(sel[density]["components"], found, comps)
         cov["contradicted_components"] = chk["contradicted"]
+        text_errors[key] = errors
         cell("text", density, gran, status="invalid" if errors else "ok", errors=errors, warnings=warnings, spec=spec,
              coverage=cov, properties=_text_props(t), rules=rules,
              generator="deterministic (act label)" if density == "low" else f"model ({DENSITY_PROMPT_VERSION})")
@@ -417,10 +422,13 @@ def build_matrix(d: dict, gen: LLMDensityText | None, baseline: str | None, limi
                     if detect(c, label, d) == "included" or (density == "low" and c["id"] == "action"):
                         found[c["id"]] = "included"
             cov = contract(sel[density]["components"], found, comps, reasons) | {"contradicted_components": []}
+            # the label IS the text cell of this density: its form errors apply here too (measured: a sentence label)
+            label_errors = [f"label:{e}" for e in text_errors.get(f"text:{density}:phrase", [])] if modality == "icon_text" else []
             n = len(s["icons"])
             spec = {"icons": [{"component": i["component"], **i["glyph"]} for i in s["icons"]], "label": label,
                     "text_free": modality == "icon_only"}
             cell(modality, density, gran, spec=spec, coverage=cov, rules=rules, generator="deterministic (allowlist)",
+                 status="invalid" if label_errors else "ok", errors=label_errors,
                  warnings=["icon_familiarity_untested"],
                  properties={"visible_text": bool(label), "chars": len((label or "").replace(" ", "")), "words": len(_words(label or "")),
                              "sentence_count": 0, "icon_count": n, "visual_elements": n + (1 if label else 0), "relationships": [],
