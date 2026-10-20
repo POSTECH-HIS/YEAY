@@ -23,7 +23,7 @@ import re
 from pydantic import BaseModel, Field
 
 from ..recommender import _FOREIGN_SCRIPT, normalize_topic
-from .encoding import ACT_WORDS, _EMOTION, _FIRST_PERSON_EXPERIENCE, _HEDGE
+from .encoding import ACT_WORDS, _EMOTION, _HEDGE, is_instruction
 from .pictograms import OPERATORS, build_flow, icon_set
 from .schemas import SOCIAL_ACTS
 from .semantics import _stems, overlaps
@@ -175,7 +175,10 @@ def coverage_plan(d: dict, sel: dict) -> dict:
 _SPLIT = re.compile(r"(?<=[.!?。？！])\s+")
 _FINAL = re.compile(r"([.!?。？！]|(다|요|죠|까|니다))$")
 _ADVICE = re.compile(r"(보세요|세요\.?$|수 있|좋아요|좋습니다|좋겠|해 보|하면|상대)")
-_UTTERANCE = re.compile(r"(^[\"“'‘「]|[\"”]|^(저도|제가|저는|나도|내가|저희)\b)")
+_UTTERANCE = re.compile(r"(^[\"“'‘「]|[\"”]|^(저도|제가|저는|나도|내가|저희)\b|당신|[?？]\s*$)")  # quotes, first person, direct address or a closing question
+# Superset of encoding._FIRST_PERSON_EXPERIENCE (that one, used by the ⑦ preservation checks and left unchanged, misses
+# "나는 … 다녀왔어요" — measured in the first real run).
+_MY_EXPERIENCE = re.compile(r"(저도|제가|저는|나도|내가|나는|저희).{0,20}(했|었|였|갔|왔|봤|먹|해 봤|처음|다녀)")
 _FILLER = ("정말", "진짜", "아주", "매우", "그냥", "약간", "굉장히", "너무")
 
 
@@ -185,9 +188,12 @@ def sentence_count(text: str) -> int:
 
 
 def reads_as_response(text: str) -> bool:
-    """A line the user could say verbatim (quotes, first-person opening) rather than advice about the partner."""
-    t = text.strip()
-    return bool(_UTTERANCE.search(t)) and not (_ADVICE.search(t) and not re.search(r"[\"“”]", t))
+    """A line the user could say verbatim (quotes, first-person opening, "당신", a question addressed to the partner)
+    rather than advice about the partner. Each sentence is checked: one spoken line inside advice is enough."""
+    for t in (p.strip() for p in _SPLIT.split(text.strip()) if p.strip()):
+        if _UTTERANCE.search(t) and not (_ADVICE.search(t) and not re.search(r"[\"“”]", t) and "당신" not in t):
+            return True
+    return False
 
 
 # Advice wording for each act (cues are verbs/nouns of ADVICE, e.g. "물어보세요"); separate from encoding.ACT_WORDS,
@@ -264,15 +270,19 @@ def text_checks(d: dict, texts: dict[str, str], context: str, mine: str) -> dict
         if k != "text:low:phrase" and reads_as_response(t):
             r["errors"].append("reads_as_response")
             r["contradicted"].append("no_exact_wording")
-        if _FIRST_PERSON_EXPERIENCE.search(t) and not overlaps(t, mine) and not re.search(r"(있다면|있으면|라면)", t):
+        if _MY_EXPERIENCE.search(t) and not overlaps(t, mine) and not re.search(r"(있다면|있으면|라면)", t):
             r["contradicted"].append("no_invented_experience")
         if [w for w in _EMOTION if w in t and w not in context]:
             r["contradicted"].append("no_assumed_emotion")
     for i, lower in enumerate(order):
         for higher in order[i + 1:]:
-            a, b = normalize_topic(texts.get(lower, "")), normalize_topic(texts.get(higher, ""))
+            lo, hi = texts.get(lower, "").strip(), texts.get(higher, "").strip()
+            a, b = normalize_topic(lo), normalize_topic(hi)
             if len(a) >= 4 and b.startswith(a) and a != b:
-                out[lower]["warnings"].append(f"prefix_of:{higher}")  # looks like a truncation of a denser text
+                # a complete sentence reused as the first sentence of a denser text is shared, not cut; anything else
+                # that is the beginning of a denser text looks like a truncation of it
+                whole = bool(_FINAL.search(lo.rstrip(" ~"))) and hi.startswith(lo) and hi[len(lo):len(lo) + 1].isspace()
+                out[lower]["warnings"].append(f"{'same_first_sentence_as' if whole else 'prefix_of'}:{higher}")
     return out
 
 
@@ -367,9 +377,17 @@ def build_matrix(d: dict, gen: LLMDensityText | None, baseline: str | None, limi
         cell("text", density, gran, status="unsupported", reason=reason, rules=["DR5_no_padding"])
     b = cell("text", None, "full_response", baseline=True, rules=["DR6_high_is_advice_not_response"], generator="model (encode-v2, existing)")
     if baseline:
+        # the same validity checks as the existing full-response family (encoding.build_specs), plus invented experience
+        err = ("empty_or_foreign_text" if _FOREIGN_SCRIPT.search(baseline) else "full_response_too_short" if len(_words(baseline)) < 3
+               else "full_response_is_an_instruction" if is_instruction(baseline)
+               else "full_response_not_a_sentence" if sentence_count(baseline) == 0 else None)  # this check: matrix only
+        contradicted = ["no_exact_wording"]
+        if _MY_EXPERIENCE.search(baseline) and not overlaps(baseline, mine):
+            contradicted.append("no_invented_experience")
         b.update(spec={"text": baseline, "form": "utterance", "dictated_words": len(_words(baseline))}, properties=_text_props(baseline),
-                 reason="비교 기준: 사용자가 그대로 말할 완성 응답 (밀도 조건 아님)")
-        b["coverage"] = contract([], {c["id"]: detect(c, baseline, d) for c in comps}, comps) | {"contradicted_components": ["no_exact_wording"]}
+                 reason="비교 기준: 사용자가 그대로 말할 완성 응답 (밀도 조건 아님)", status="invalid" if err else "ok",
+                 errors=[err] if err else [])
+        b["coverage"] = contract([], {c["id"]: detect(c, baseline, d) for c in comps}, comps) | {"contradicted_components": contradicted}
     else:
         b.update(status="unavailable", reason="표현(부호화)을 먼저 생성해야 비교 기준 응답이 있음")
 

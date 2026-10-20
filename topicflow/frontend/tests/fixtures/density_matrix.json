@@ -1149,7 +1149,7 @@
     "icon_familiarity_untested"
    ],
    "spec": {
-    "version": "picto-v1",
+    "version": "picto-v2",
     "operator": "direction",
     "operator_reason": "관계 유형 '질문 대상' → 연산자 '향함'",
     "nodes": [
@@ -1324,7 +1324,7 @@
     "icon_familiarity_untested"
    ],
    "spec": {
-    "version": "picto-v1",
+    "version": "picto-v2",
     "operator": "direction",
     "operator_reason": "관계 유형 '질문 대상' → 연산자 '향함'",
     "nodes": [

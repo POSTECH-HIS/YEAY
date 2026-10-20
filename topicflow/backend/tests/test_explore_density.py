@@ -344,3 +344,35 @@ def test_density_api_requires_origin_and_logs_no_conversation_text(caplog):
 def open_script() -> str:
     from tests.test_explore import SCRIPT
     return SCRIPT
+
+
+# ---------------------------------------------------------------- found in the first real-model run (EVALUATION §11)
+
+
+def test_optional_guidance_does_not_block_flows_only_essential_qualifications_do():
+    # picto-v1 counted every constraint and model flag: all four real decompositions (4–6 each) got no flow
+    guided = dec(constraints=["너무 벗어나지 않기", "평가하지 않기", "서두르지 않기"], constraint_flags=["no_exact_wording", "no_assumed_emotion"])
+    assert build_flow(guided, "medium")["status"] in ("ok", "ambiguous")
+    tied = dec(constraints=["평가하지 않기", "서두르지 않기"], essential_meaning=["평가하지 않기", "서두르지 않기"])
+    assert build_flow(tied, "medium")["status"] == "unsupported"
+
+
+def test_a_question_addressed_to_the_partner_is_a_response_not_advice():
+    assert reads_as_response("당신이 사회적 제안을 어떻게 이해하나요?")  # measured: written as a medium "suggestion"
+    assert reads_as_response("상대의 생각을 물어보세요. 사회적 제안은 구체적으로 어떤 행동을 말하나요?")
+    assert not reads_as_response("상대가 사회적 제안을 어떻게 이해하는지 물어보세요.")
+
+
+def test_a_shared_first_sentence_is_not_reported_as_truncation():
+    shared = GOOD | {"medium_sentence": GOOD["high_two"][0]}
+    w = cell(matrix(shared), "text:medium:one_sentence")["warnings"]
+    assert any(x.startswith("same_first_sentence_as:text:high:two_sentences") for x in w)
+    assert not any(x.startswith("prefix_of:") for x in w)
+
+
+def test_full_response_baseline_keeps_the_existing_validity_checks():
+    cut = cell(matrix(baseline="관련 주제를 끌어와"), "text:-:full_response")  # measured: a cut instruction
+    assert cut["status"] == "invalid" and cut["errors"] == ["full_response_not_a_sentence"]
+    assert cell(matrix(baseline="좋아요"), "text:-:full_response")["errors"] == ["full_response_too_short"]
+    invented = cell(matrix(baseline="저는 부산에 혼자 다녀왔어요. 정말 좋았어요."), "text:-:full_response")
+    assert "no_invented_experience" in invented["coverage"]["contradicted_components"]

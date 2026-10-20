@@ -26,9 +26,11 @@ export const CHECK_KO: Record<string, string> = {
   phrase_is_a_sentence: '구가 아니라 문장임', over_word_limit: '어절 한도 초과', not_two_sentences: '두 문장이 아님',
   second_sentence_adds_nothing: '둘째 문장이 새 의미 요소를 더하지 않음', second_sentence_repeats_first: '둘째 문장이 첫 문장과 많이 겹침',
   reads_as_response: '조언이 아니라 사용자가 그대로 말할 대사처럼 씀', empty_or_foreign_text: '비어 있거나 외국 문자', speaker_code: '화자 기호(A/B)',
-  icon_familiarity_untested: '아이콘 친숙도 검증 안 됨',
+  icon_familiarity_untested: '아이콘 친숙도 검증 안 됨', full_response_not_a_sentence: '완성 응답이 문장으로 끝나지 않음 (잘린 말)',
+  full_response_too_short: '응답이 너무 짧음', full_response_is_an_instruction: '대사가 아니라 안내문임',
 }
 export function checkKo(code: string): string {
+  if (code.startsWith('same_first_sentence_as:')) return `더 밀도 높은 글(${code.slice(23)})의 첫 문장과 같음 (잘라 만든 것은 아님)`
   if (code.startsWith('prefix_of:')) return `더 밀도 높은 글(${code.slice(10)})의 앞부분과 같음 — 잘라 만든 것처럼 보임`
   if (code.startsWith('possible_filler:')) return `채움말 가능성: ${code.slice(16)}`
   const m = code.match(/^sentence_count_(\d+)_not_1$/)

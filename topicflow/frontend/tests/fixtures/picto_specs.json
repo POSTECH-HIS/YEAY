@@ -1,7 +1,7 @@
 {
  "flows": {
   "direction_question:medium": {
-   "version": "picto-v1",
+   "version": "picto-v2",
    "operator": "direction",
    "operator_reason": "관계 유형 '질문 대상' → 연산자 '향함'",
    "nodes": [
@@ -94,7 +94,7 @@
    }
   },
   "direction_question:high": {
-   "version": "picto-v1",
+   "version": "picto-v2",
    "operator": "direction",
    "operator_reason": "관계 유형 '질문 대상' → 연산자 '향함'",
    "nodes": [
@@ -240,7 +240,7 @@
    }
   },
   "connection_similar:medium": {
-   "version": "picto-v1",
+   "version": "picto-v2",
    "operator": "connection",
    "operator_reason": "관계 유형 '비슷한 경험' → 연산자 '연결'",
    "nodes": [
@@ -344,7 +344,7 @@
    }
   },
   "connection_similar:high": {
-   "version": "picto-v1",
+   "version": "picto-v2",
    "operator": "connection",
    "operator_reason": "관계 유형 '비슷한 경험' → 연산자 '연결'",
    "nodes": [
@@ -502,7 +502,7 @@
    }
   },
   "shared_interest:medium": {
-   "version": "picto-v1",
+   "version": "picto-v2",
    "operator": "direction",
    "operator_reason": "관계·순서가 없음 → 내 행동이 향하는 쪽만 그림",
    "nodes": [
@@ -594,7 +594,7 @@
    }
   },
   "shared_interest:high": {
-   "version": "picto-v1",
+   "version": "picto-v2",
    "operator": "direction",
    "operator_reason": "관계·순서가 없음 → 내 행동이 향하는 쪽만 그림",
    "nodes": [
@@ -739,7 +739,7 @@
    }
   },
   "contrast:medium": {
-   "version": "picto-v1",
+   "version": "picto-v2",
    "operator": "contrast",
    "operator_reason": "관계 유형 '관점·경험 차이' → 연산자 '대비'",
    "nodes": [
@@ -845,7 +845,7 @@
    }
   },
   "contrast:high": {
-   "version": "picto-v1",
+   "version": "picto-v2",
    "operator": "contrast",
    "operator_reason": "관계 유형 '관점·경험 차이' → 연산자 '대비'",
    "nodes": [
@@ -1004,7 +1004,7 @@
    }
   },
   "return:medium": {
-   "version": "picto-v1",
+   "version": "picto-v2",
    "operator": "return",
    "operator_reason": "앞 화제로 돌아가기 행동 → 되돌아감",
    "nodes": [
@@ -1085,7 +1085,7 @@
    }
   },
   "return:high": {
-   "version": "picto-v1",
+   "version": "picto-v2",
    "operator": "return",
    "operator_reason": "앞 화제로 돌아가기 행동 → 되돌아감",
    "nodes": [
@@ -1193,7 +1193,7 @@
    }
   },
   "sequence:medium": {
-   "version": "picto-v1",
+   "version": "picto-v2",
    "operator": "sequence",
    "operator_reason": "분해에 순서 단계가 있음",
    "nodes": [
@@ -1274,7 +1274,7 @@
    }
   },
   "sequence:high": {
-   "version": "picto-v1",
+   "version": "picto-v2",
    "operator": "sequence",
    "operator_reason": "분해에 순서 단계가 있음",
    "nodes": [
@@ -1408,7 +1408,7 @@
    }
   },
   "alternative:medium": {
-   "version": "picto-v1",
+   "version": "picto-v2",
    "operator": "alternative",
    "operator_reason": "분해가 두 행동 중 선택을 말함 (선택 표현 휴리스틱)",
    "nodes": [
@@ -1482,7 +1482,7 @@
    }
   },
   "alternative:high": {
-   "version": "picto-v1",
+   "version": "picto-v2",
    "operator": "alternative",
    "operator_reason": "분해가 두 행동 중 선택을 말함 (선택 표현 휴리스틱)",
    "nodes": [
@@ -1583,7 +1583,7 @@
    }
   },
   "clarification:medium": {
-   "version": "picto-v1",
+   "version": "picto-v2",
    "operator": "clarification_target",
    "operator_reason": "확인하기 행동 → 확인 대상",
    "nodes": [
@@ -1665,7 +1665,7 @@
    }
   },
   "clarification:high": {
-   "version": "picto-v1",
+   "version": "picto-v2",
    "operator": "clarification_target",
    "operator_reason": "확인하기 행동 → 확인 대상",
    "nodes": [

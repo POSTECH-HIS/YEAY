@@ -17,11 +17,12 @@ planner.referent_icon(); social meanings use the semantic ids below (rendered lo
 Everything is deterministic: no model chooses an icon, a layout or an arrow.
 """
 
+from ..recommender import normalize_topic
 from .planner import IMAGEABLE, referent_icon
 from .schemas import ICONS
 from .semantics import RELATION_TYPES
 
-PICTO_VERSION = "picto-v1"
+PICTO_VERSION = "picto-v2"  # v2: PR4 counts essential qualifications only (v1 counted optional guidance; every flow unsupported in the first real run)
 
 # Semantic pictogram vocabulary. asset = lucide-react component name (frontend allowlist, tested to match).
 # contexts = where the pictogram may appear: "node" (a stand-alone glyph), "edge" (the action carried by a relation),
@@ -101,7 +102,7 @@ OPERATORS: dict[str, dict] = {
 }
 # Modifiers (not operators): optional = dashed outline (never joined by an arrow); uncertainty = a marker pictogram.
 
-QUALIFICATION_LIMIT = 3  # PR4 (hypothesis): more qualifications than this are not drawn without words
+QUALIFICATION_LIMIT = 1  # PR4 (hypothesis): more than one ESSENTIAL qualification is not drawn without words
 _CHOICE_MARKERS = ("또는", "중 하나", "아니면", "둘 중")
 
 
@@ -132,9 +133,14 @@ def act_glyph(act: str | None) -> tuple[dict | None, str | None]:
 
 
 def qualifications(d: dict) -> int:
-    """Model-stated qualifications only (policy flags apply to every suggestion and are not drawn)."""
-    model_flags = [f for f, src in d.get("constraint_sources", {}).items() if src == "model"]
-    return len(d["constraints"]) + len(model_flags) + (len(d["uncertainty"]) if d["uncertainty_essential"] else 0)
+    """Qualifications that are part of the ESSENTIAL meaning: uncertainty the decomposition marks essential, and free-text
+    constraints that also appear in its essential meaning. Optional guidance (other constraints, model flags, policy
+    flags) is reported as omitted by a flow, not counted here. picto-v1 counted all of them: in the first real run
+    (4 scenarios) every decomposition had 4–6, so no flow was ever drawn — the rule measured the decomposition's
+    verbosity, not how qualified the suggestion is."""
+    essential_text = " ".join(d["essential_meaning"])
+    tied = [c for c in d["constraints"] if c and (c in essential_text or normalize_topic(c) in normalize_topic(essential_text))]
+    return len(tied) + (len(d["uncertainty"]) if d["uncertainty_essential"] else 0)
 
 
 def _node(nid: str, glyph: dict, role: str, component: str | None, **mods) -> dict:
@@ -179,7 +185,7 @@ def build_flow(d: dict, level: str) -> dict:
     if primary is None:
         return unsupported(why or "행동이 없음")
     if qualifications(d) > QUALIFICATION_LIMIT:
-        return unsupported(f"조건·불확실성 {qualifications(d)}개 — 글 없이 그리면 조건이 사라지거나 의무처럼 보임 (PR4)")
+        return unsupported(f"본질적인 조건·불확실성 {qualifications(d)}개 — 글 없이 그리면 조건이 사라지거나 의무처럼 보임 (PR4)")
     op, rule, reason = choose_operator(d)
     out.update(operator=op, operator_rule=rule, operator_reason=reason)
     rel = d["relation"]
