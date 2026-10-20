@@ -305,16 +305,16 @@ class LiveVoiceSession:
                 first = False
                 await self.send("audio.status", state="started")
             want_snapshot = self._partial_due()
-            marks, snapshot = await asyncio.to_thread(self._process_batch, batch, want_snapshot)
+            vad, self._pending_vad = self._pending_vad, None  # taken on the loop: a config sent meanwhile is never lost
+            marks, snapshot = await asyncio.to_thread(self._process_batch, batch, want_snapshot, vad)
             await self._handle_marks(marks)
             if snapshot is not None and self._current is not None:
                 self._start_partial(self._current, snapshot, batch[-1].seq)
 
-    def _process_batch(self, batch: list[_Frame], want_snapshot: bool) -> tuple[list[_Mark], np.ndarray | None]:
+    def _process_batch(self, batch: list[_Frame], want_snapshot: bool, vad: VadConfig | None = None) -> tuple[list[_Mark], np.ndarray | None]:
         """Worker thread: decode PCM, run VAD per 32 ms window, segment. Touches only this session's state."""
-        if self._pending_vad is not None:
-            self._segmenter.update_config(self._pending_vad)
-            self._pending_vad = None
+        if vad is not None:  # new VAD settings apply from this batch on
+            self._segmenter.update_config(vad)
         marks: list[_Mark] = []
         started = time.perf_counter()
         windows = 0
