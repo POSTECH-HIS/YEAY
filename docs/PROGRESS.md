@@ -96,6 +96,8 @@ Last updated: 2026-10-20. Status labels: **implemented** (code exists), **auto-t
 
 ## Work in Progress
 
+0. `feat/encoding-density` (pushed 2026-10-20 at `ed18486`, new remote branch, stacked on `feat/maintenance-refactor`):
+   browser check 11 by a person; pictogram recognition study before participant use.
 0. `feat/maintenance-refactor` (pushed 2026-10-20, new remote branch, stacked on `feat/cue-representation`; PR after the
    stacked branches): browser checks 9–10 in README §8 by a person; decide on the Design Lab verify plan (REFACTOR_BASELINE §6).
 0. `feat/cue-representation` (pushed 2026-10-19, stacked on `feat/generation-inspector`; PR order: live-voice →
