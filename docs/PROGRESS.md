@@ -52,7 +52,15 @@ Last updated: 2026-10-20. Status labels: **implemented** (code exists), **auto-t
     et al. abstract). Implemented, auto-tested, real-model runs on four library scenarios (19 suggestions + 8 with v1,
     EVALUATION §10), components rendered with real results (SSR); **browser not verified**.
 
-- `feat/maintenance-refactor` (current branch, off `feat/cue-representation` at `c63b00f`):
+- `feat/encoding-density` (current branch, off `feat/maintenance-refactor` at `04b9dd4`):
+  - 2026-10-20 **Encoding density × modality × granularity** (Design Lab ⑧, D26, rationale §10, EVALUATION §12): semantic
+    density low ⊂ medium ⊂ high from one locked decomposition; text (act label / density-v3 phrase, one sentence, two
+    sentences; full response as baseline), icon only and icon + text with the same allowlisted pictograms, text-free
+    pictographic flows (picto-v2: 18 semantic pictograms, 8 operators); coverage contract and four-part inspector per
+    cell; unsupported combinations listed with reasons. Implemented, auto-tested (unit + SSR of the real renderers: no
+    visible text in text-free conditions), three real-model runs + a paired prompt comparison on four scenarios, panel
+    rendered server-side with real data; **browser not verified**.
+- `feat/maintenance-refactor` (pushed, off `feat/cue-representation` at `c63b00f`):
   - 2026-10-20 **Second maintenance pass** (D25, `docs/REFACTOR_BASELINE.md`): golden record/replay harness; 10 defects fixed
     (mic left open when stopped during the permission prompt, Natural Mode re-feeding after reset, Cue Simulator stuck
     "running", status error bodies, Fresh Inference condition suggestions served from the shared cache, evolution call
@@ -82,6 +90,7 @@ Last updated: 2026-10-20. Status labels: **implemented** (code exists), **auto-t
 | 2026-10-17 | Evolution Explorer: candidate-validation refactor, evolution model + conditions, grounding fix, window tag, UI (six views), real-model integration test, docs | `abf0568`, `931f1df`, `9320fe2`, `fde3f80`, `2f37ae2`, `166ffa7`, docs commit |
 | 2026-10-18 | Generation Inspector + strategies + Fresh Inference: backend (traces, runs, strategy-v1, explain-v1), UI, docs | `b529887`, `b5bcc6d`, docs commit |
 | 2026-10-18 | strategy-v2: scaffold must end in a connective/particle; plain-ending check (invalid scaffolds 13–17 → 6–7 of 34) | see `git log` |
+| 2026-10-20 | Encoding density: backend (pictograms, density, API), renderers, panel, three real runs → fixes, density-v3, docs | `56be595`, `fbdad0a`, `6179062`, `c424de8`, `e6eeed1`, `fe425dc`, `085f9e4`, `d558a19`, docs commit |
 | 2026-10-20 | Maintenance pass 2: harness, fixes, resampler + interest matching perf, dead code, docs | `20e133b`…(see `git log feat/maintenance-refactor`) |
 | 2026-10-19 | Representation Design Lab: backend (decomposition, rules, specs, preservation), v2 prompts after the first real run, UI, instruction-form check, docs | `5c19683`, `dd4951c`, `443d145`, `e993800`, docs commit |
 
@@ -101,6 +110,13 @@ Last updated: 2026-10-20. Status labels: **implemented** (code exists), **auto-t
 3. `feat/generation-inspector`: browser check by a person still open (README §8 check 7).
 
 ## Known Issues
+
+- Encoding density (EVALUATION §12): the 7B model often misses sentence counts and writes medium/high texts addressed
+  to the partner ("당신이 …") — flagged invalid, never repaired; medium phrases often drop the action word; coverage is
+  lexical; pictogram meanings, person conventions (me left/filled, partner right/outlined) and operator conventions are
+  untested; abstract referents leave flows ambiguous; the "alternative" operator depends on choice words in the
+  decomposition and did not occur in the real runs; phrases ending in a particle copied from the referent are not
+  flagged; the ⑦ first-person heuristic still misses "나는 … 다녀왔어요" (the ⑧ baseline check catches it).
 
 - Design Lab `verify` re-plans with default rules and device, so with rules toggled it can judge a different
   representation than the one shown (or report none). Fix needs an API decision (REFACTOR_BASELINE §6).
@@ -159,6 +175,10 @@ Last updated: 2026-10-20. Status labels: **implemented** (code exists), **auto-t
 
 ## Next Steps
 
+0. Encoding density: browser check by a person (README §8 check 11); pictogram recognition test before any icon-only or
+   flow condition is shown to participants (rationale §10); consider a larger model for density texts (sentence counts,
+   advice voice).
+
 0. Representation Design Lab: browser check by a person; then an interpretation study (rationale §9: what action /
    referent / relation people recover from each family) before any use with participants; consider a larger model for
    decomposition (relation-type collapse) and whether stage-1 suggestion quality must improve first.
@@ -177,6 +197,19 @@ Last updated: 2026-10-20. Status labels: **implemented** (code exists), **auto-t
    (e.g. qwen2.5:14b on GPU 1 — check STT contention); partial-transcript early intervention.
 4. Optional: dedicated recommender instance (or aligned `num_ctx`) with quality re-check; split mixed-speaker
    utterances with word timestamps.
+
+## Verification (2026-10-20, encoding density)
+
+| What | Result | Kind |
+|---|---|---|
+| Backend unit tests | 251 passed (+27 density: nested selection, rule labels, combination matrix, granularity validity, act label vs truncation, sentence counts, advice vs response, omissions, same icons in both icon conditions, allowlist, operators and arrows, optional/alternative, unsupported/ambiguous flows, uncertainty pictogram, locking/cache/limits, trace, partial failure, API, plus 8 regressions from real runs) | auto |
+| Frontend tests, `tsc -b`, lint, build | 83 passed (+10: real renderers via react-dom/server — no text nodes, no `<text>/<title>/<desc>`, no CSS-generated content; mutation with a "?" `<text>` caught; asset allowlist = backend; arrows only for directed operators; filters, coverage rows, encoding rows, stale guard); clean; same 1 warning; main bundle unchanged (294.69 kB), Explorer chunk 76 → 102 kB (lazy) | auto |
+| Golden replay (existing outputs) | 0 differing sections, 0 misses — existing prompts, plans, specs and Cue Engine unchanged | auto |
+| Real model (GPU-1 test instance) | 3 runs × 4 scenarios + paired comparison 24 samples × 3 prompt versions; read by hand; 8 defects in our code found and fixed (EVALUATION §12) | scripted + human reading |
+| Panel with real data | DensityPanel server-rendered with the run-3 responses: 4/4, 0 errors, 20–50 ms | scripted |
+| Live paths | Cue Engine / voice code untouched; density only on request | by construction + golden |
+| Security | secret scan of every staged diff clean; no new dependencies; specs are data only; no conversation text in logs (tested); density prompt contains no turns | auto |
+| Browser | not verified | unverified |
 
 ## Verification (2026-10-20, maintenance pass 2; details and numbers: `docs/REFACTOR_BASELINE.md`)
 

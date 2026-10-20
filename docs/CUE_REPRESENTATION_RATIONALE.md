@@ -1,6 +1,6 @@
 # Cue representation — design rationale and evidence
 
-Last reviewed: 2026-10-19 (`feat/cue-representation`). Scope: the Representation Design Lab (Explorer section ⑦,
+Last reviewed: 2026-10-20 (`feat/encoding-density`: §10 added; E1/E1b re-read in full). Scope: the Representation Design Lab (Explorer sections ⑦–⑧,
 `backend/app/explore/{semantics,planner,encoding,design}.py`, `frontend/src/explore/design.ts`,
 `frontend/src/components/explore/DesignLab.tsx`). Code is the source of truth; measurements are in
 `docs/EVALUATION.md` §10.
@@ -61,6 +61,7 @@ Kinds: **F** = direct empirical finding reported by the authors; **I** = authors
 |---|---|---|---|---|
 | E1 | Janaka, Zhao & Sapkota, CHI 2023 (full text) | F | With calendar notifications on an OHMD during a vigilance task, the icon advantage of Study 1 disappeared once filler words were removed from the text (Study 2: no significant effects); it reappeared with *user-selected* icons, mainly where one icon stood for two words (Study 3). | Anything about conversation (explicitly untested), open vocabularies, or AI-generated content. |
 | E1b | same | I | Pictograms help only if intuitive and unambiguous, highly familiar, and of encoding density > 1; icon notifications are "less suitable for general-purpose notifications"; icons are best used alongside text at first. | That our allowlisted icons meet these conditions (they have not been tested with anyone). |
+| E1c | same (full text re-read 2026-10-20) | F/I | "Encoding density" is defined there as **the number of words an icon represents** (§7.2: one word = 1, "doctor's appointment" = 2). Study 3 varied it (1 vs 2); the icon advantage was "mostly attributed to the higher density conditions". The studied condition was *icon-augmented* notifications (icons mixed with text), chosen because "icons alone could be difficult to interpret"; icon-only was not a condition. Limitations: calendar notifications "with one secondary info"; conversing was not tested; extending to other notification types "should be done with care". | Our three-level *semantic* density (§10) — that is a different construct; that icon-only works at all; anything about conversation. |
 | E2 | same | F/I | Making text concise (removing filler words) reduced interruption on its own (Study 1 vs 3 comparison by the authors). | That 1–3-word cues are comprehensible in conversation. |
 | E3 | Janaka, ISMAR-Adjunct 2023 (full author draft) | I | A *proposed*, untested three-step process: deliver only necessary information, time delivery to receptivity, then reduce attention cost through presentation (vision region, graphical form, gradual luminance). Summarises earlier studies (paracentral/near-peripheral cues during conversation; fading reduces interruption). | New data; fade durations (NotiFade not read); that fading suits conversational cues. |
 | E4 | Yang et al., SocialMind, IMWUT 2025 (full arXiv) | F/I | AR-glasses suggestions as 2–3 bullets plus an example sentence (≤ 70 words), refreshed at most every 3 s; N = 20 questionnaire without a baseline; "38.3% higher engagement" is an LLM-judge score on simulated dialogues. | Glanceability (70 words are read, not glanced); attention or agency effects. |
@@ -84,6 +85,10 @@ Kinds: **F** = direct empirical finding reported by the authors; **I** = authors
 | H9 | Scaffolds and complete responses decide part or all of the user's words; their effect on agency is unknown and may be negative or positive. | E4 delivers example sentences but does not measure agency. | R9 |
 | H10 | Small displays need smaller word/element budgets (phone overlay 12/8, near-eye 6/5, minimal 3/3 — invented budgets for flagging). | E2, E3 (necessary information only) — no budgets are given there. | R10 |
 | H11 | A semantic anchor omits the action; the user must infer it, which may preserve agency or lose meaning. | None. | R11 |
+| H12 | Low / medium / high *semantic* density (nested component sets of one decomposition) are meaningful experimental conditions; the membership of each level is our choice. | E2 (necessary information), E3 (deliver necessary information first) — neither defines levels. | DR1–DR3 |
+| H13 | A high-density *suggestion* (advice about the partner) and a ready-to-say *response* differ in their effect on agency. | E4 delivers example sentences, does not measure agency. | DR6 |
+| H14 | Arrows read as direction/order, plain lines as association, dashed outlines as optional, overlap as sharing — as intended. | None (no interpretation study). | PR5 |
+| H15 | Visual density (number of icons, relations, groups) does not determine how much is understood; a single familiar icon with a label may convey more than a three-icon flow. | E1c (familiarity and words-per-icon mattered, not icon count). | PR7 |
 
 **Implementation decisions** are recorded in `docs/DECISIONS.md` D24.
 
@@ -216,6 +221,81 @@ not validated AR hardware.
    comprehension, plus agency measures (ownership, verbatim overlap) for anchor vs action vs scaffold vs full response.
 3. **Icon familiarity** following E1: recognition tests and user-selected icons before using any icon-only variant.
 4. **Delivery** (static vs gradual vs progressive) only after 1–2, with speech-gap timing (E7) as a factor.
+
+## 10. Encoding density, modality and linguistic granularity (§⑧, density-v3, picto-v2)
+
+**Separation.** Four dimensions are separate fields of every representation, never one "cue type":
+*semantic density* (which meaning components a cue intends to carry), *encoding modality* (text / icon only / icon +
+text / text-free pictographic flow; the other visual families stay in ⑦), *linguistic granularity* (phrase / one
+sentence / two sentences, plus the full-response baseline; text only — the icon + text label is a phrase; not
+applicable to text-free conditions) and *delivery* (unchanged, participant preview).
+
+**Operational definition.** Semantic density = a set of components of the locked decomposition (`density.components`):
+low = {primary action}; medium = low + {referent, secondary action if any}; high = medium + {relation if valid, the
+first observed (else inferred) claim as reason, uncertainty, essential statements, up to two not-prescribed /
+constraint items} (≤ 8). Low ⊂ medium ⊂ high by construction (DR1–DR4). Text length, word count and sentence count are
+*measured* next to it and are not part of the definition; word limits are request parameters (clamped ranges). This is
+**not** Janaka et al.'s "encoding density" (E1c: words per icon); we do not reuse their term for our levels, and the
+dashboard says so.
+
+**Text realization.** Low = the decomposition's fixed act label (deterministic, e.g. "공감"; never a cut sentence). Medium
+and high texts are written by ONE density-v3 call that receives the decomposition and a per-field component list — no
+conversation turns — so every level is written for its own components. Checks (deterministic, labelled): phrase vs
+sentence (incl. spoken endings such as "-자"), exact sentence counts, the second sentence must carry components the
+first does not, prefix-of-a-denser-text (truncation-like; a complete shared first sentence is reported separately),
+filler words, word limits, and *advice vs response*: quotes, a first-person opening, "당신" or a closing question make a
+text a line the user would say → invalid (the full response is a separate baseline condition, DR6). Coverage per
+component is a lexical heuristic (`basis: lexical_heuristic`), never "verified"; contradicted constraints
+(`no_exact_wording`, `no_invented_experience`, `no_assumed_emotion`) are listed.
+
+**Icon conditions.** Icon only and icon + text use the SAME glyphs (low: the action pictogram; medium: + referent
+object, else + secondary-action pictogram). Icon + text adds the phrase of that density as its label and inherits that
+phrase's form errors. Following E1c, icon-only is a condition of interest, not a recommendation; icons count as at most
+*partially* carrying a component (their reading is untested).
+
+**Pictogram vocabulary (picto-v2, `pictograms.PICTOGRAMS`).** 18 semantic entries — question, listening,
+acknowledgment, empathy, personal experience, shared interest, connection, explanation, clarification, comparison,
+topic transition, return to topic, uncertainty, collaboration, boundary, support, me, partner — each with a lucide asset,
+intended meaning, known ambiguities and allowed contexts; familiarity `untested`. Concrete referents reuse the existing
+topical icons (`ICONS` stays unchanged because it is part of explore-v5). Acts without a faithful pictogram (compliment,
+repair) are unsupported — never substituted (a thumbs-up would read as agreement).
+
+**Flow grammar.** Eight operators; the arrow is a meaning, not decoration:
+
+| Operator | Drawing | Arrow | Chosen when |
+|---|---|---|---|
+| sequence | steps left→right | yes | declared order (`sequence`) or relation type sequence; every step needs an icon |
+| direction | me → partner/object, action on the arrow | yes (from the actor) | default; question_about, topic_shift, response_to |
+| return | curved arrow back to a faded earlier node | yes | return_topic act or context_return relation |
+| clarification target | clarify glyph ⇢ object | yes (dashed) | clarify act; needs an object icon |
+| connection | plain line, action above | no | similar_experience (partner's experience of X — my experience), cross_domain_mapping (direction not drawn, reported) |
+| shared interest | two overlapping circles, object in the overlap | no | shared_interest; needs an object icon |
+| contrast | heavy divider, no line | no | contrast |
+| alternative | fork from a dot, both actions dashed | no | the decomposition explicitly names a choice ("또는", "중 하나"; heuristic) |
+
+Modifiers: optional (dashed outline, joined by a dashed line, never an arrow), uncertainty (its own pictogram, not
+"?"), faded (earlier). Visual density: medium = operator + core nodes; high = + optional secondary action and/or
+uncertainty marker — if neither exists, high is unsupported rather than padded. Unsupported when the action has no
+pictogram, more than one *essential* qualification exists (PR4), or the operator's required objects cannot be drawn;
+ambiguous when the referent cannot be drawn. Everything not drawable (reason, conditions, statements) is listed as
+omitted with its reason.
+
+**Planning rules** (`density.RULES`, each labelled): empirical — PR1 (familiarity, words per icon; E1/E1c), PR2
+(unrestricted vocabulary; E1b), PR3 (icons were studied with text; E1c); design hypotheses — DR1–DR3 (H12), DR6 (H13),
+PR4 (H4), PR5 (H5, H14), PR7 (H15); implementation constraints — DR4 (same source, subsets, prefix check), DR5 (no
+padding), DR7 (sentence count is a separate variable), PR6 (text-free means no letters, digits or punctuation glyphs;
+verified on the rendered components).
+
+**Not claimed.** That any density, modality or flow is more comprehensible, less distracting or more
+agency-preserving; that the pictograms, arrows, dashes, overlaps or person conventions are read as intended; that
+"included" means understood. Real-model findings: `docs/EVALUATION.md` §12.
+
+**Manual evaluation (proposed).** (1) Pictogram recognition test for every vocabulary entry (open answer, then
+multiple choice) before any icon-only use, following E1's procedure; (2) for one locked suggestion per scenario, show
+each available cell for 2 s and ask participants to state action, referent and relation; score against the coverage
+contract (yields real preservation); (3) compare low/medium/high text and icon + text vs icon only on that score and on
+self-reported ownership, with the full response as baseline; (4) only then flows, including the operator conventions
+(arrow vs line vs overlap vs dashed).
 
 ## References
 

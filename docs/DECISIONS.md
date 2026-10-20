@@ -325,3 +325,25 @@ decision was made; code is the source of truth if this log and the code disagree
   latency unchanged within noise. Open items needing a decision: Design Lab verify ignores the active rules/device.
 - **Revisit:** re-record the golden run whenever prompts change on purpose; consider committing a small recording as a
   CI fixture if the harness is used regularly.
+
+### D26 · 2026-10-20 · Encoding density as nested semantic coverage; three separate pictographic conditions; deterministic pictogram grammar
+- **Decision:** the Design Lab gains a matrix (⑧, `POST /api/explore/design/density`) of one locked decomposition along
+  independent fields: semantic density low ⊂ medium ⊂ high (component sets chosen by documented rules, not text length),
+  encoding modality (text, icon only, icon + text, text-free pictographic flow), linguistic granularity (phrase, one
+  sentence, two sentences; full response as a separate baseline). Low text = the fixed act label; medium/high texts by one
+  density-v3 call from per-field component lists (decomposition only, no turns); icons and flows deterministic from a
+  documented allowlist (picto-v2) and an eight-operator grammar (arrows only where direction is meaning). Every cell has a
+  coverage contract (intended / included / partial / omitted with reason / contradicted) and measured properties;
+  invalid combinations carry a reason and no output. Rules are labelled empirical / design hypothesis / constraint.
+- **Rationale:** "shorter" formats of the earlier galleries differed in length, not in information; nested component sets
+  make density a manipulable variable and omissions inspectable. Re-reading Janaka et al. (CHI 2023): their "encoding
+  density" is words per icon, they studied icons *with* text (icon-only untested), found advantages only with high
+  familiarity and density > 1, and did not test conversation — hence separate icon-only / icon + text conditions,
+  untested familiarity everywhere, and no substitution of missing pictograms.
+- **Alternatives:** truncating the high-density text (rejected: a cut sentence is not a lower density); one model call per
+  cell (more latency, more variance, no shared plan); model-chosen icons or layouts (unvalidated meanings, the 7B model
+  copied example icons before, D19); reusing `ICONS` for social meanings (it is part of explore-v5).
+- **Consequences:** one extra model call per request (0.6–2.5 s), never automatic, never during live sessions; the
+  production Cue Engine and every existing prompt unchanged (golden replay identical). Real runs (EVALUATION §12) found and
+  fixed eight defects in our deterministic layer; the 7B model often misses sentence counts and writes lines addressed
+  to the partner (flagged invalid, not repaired). Revisit after a pictogram recognition study or with a larger model.

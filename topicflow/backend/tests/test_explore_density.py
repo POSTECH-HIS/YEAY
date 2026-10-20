@@ -346,7 +346,7 @@ def open_script() -> str:
     return SCRIPT
 
 
-# ---------------------------------------------------------------- found in the first real-model run (EVALUATION §11)
+# ---------------------------------------------------------------- found in the real-model runs (EVALUATION §12)
 
 
 def test_optional_guidance_does_not_block_flows_only_essential_qualifications_do():

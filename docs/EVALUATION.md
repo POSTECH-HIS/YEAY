@@ -484,3 +484,60 @@ Measured gains: browser resampler at 48 kHz 81–93 → 5.6–6.1 ms CPU per aud
 unchanged), shared-interest matching ~4× (identical output). Correction to §8: the evolution `llm_calls` counter added
 one call for a retried step (fixed in this pass), so "model calls" there could under-count retries; the turn counts and
 latencies are unaffected.
+
+## 12. Encoding density × modality × granularity with the real model (2026-10-20)
+
+(Commit `c424de8` refers to this section as "§11"; §11 is the maintenance pass.) Model `qwen2.5:7b-instruct` on a private
+test instance on GPU 1 (:11436; GPU 2 had ~4.4 GB free). `scripts/eval_density.py`: four library scenarios; at turns
+from one third of the script, the first grounded explore-v5 candidate whose category fits the scenario's research
+intent is locked (else the first candidate, recorded as `intent_matched: false`), then decompose-v2 → encode-v2 →
+density. Outputs read by hand; JSON kept outside git. All numbers below are from these runs only.
+
+**Runs.** Run 1: density-v1 + picto-v1. Run 2: density-v1 + picto-v2 (after fixing the defects below). Paired prompt
+comparison: the 8 decompositions of runs 1–2, 3 fresh samples per prompt version. Run 3: density-v3 + picto-v2 (final
+code; its saved outputs were re-checked with the final deterministic checks).
+
+**Defects found by reading the outputs (all fixed, each with a test using the measured string):**
+
+| Run | Defect (our code, not the model) | Fix |
+|---|---|---|
+| 1 | PR4 counted optional guidance: every decomposition had 4–6 "qualifications", so **no flow was ever drawn** (8/8 unsupported) | picto-v2 counts essential qualifications only; re-planning run 1's decompositions: 0 essential each, 7/8 flow cells drawn |
+| 1 | "당신이 사회적 제안을 어떻게 이해하나요?" passed as advice | direct address / closing question = response (per sentence) |
+| 1 | a medium sentence reused as the first of two high sentences was called a truncation | "same first sentence" reported separately |
+| 1 | baseline cell had no validity checks ("관련 주제를 끌어와"; "나는 부산에 혼자 다녀왔어요" invents experience) | existing family checks + "not a sentence" + wider first-person pattern (matrix only; the ⑦ heuristic still misses "나는 … 다녀왔어요") |
+| 1 (re-plan) | response_to drawn partner → me with *my* question icon = "the partner asks me" | arrows start at the actor; "response" reported as not distinguishable |
+| 3 | "…나누자" / "…알아보자" passed as phrases; such baselines were called fragments | spoken sentence-final endings |
+| 3 | icon + text showed "ok" with an invalid phrase as label | label inherits the phrase errors |
+| 3 | similar-experience flow dropped an existing referent icon, claiming none existed | partner's badge = the referent |
+
+**Prompt comparison** (same 8 decompositions, 24 samples per version; invalid model-written cells — medium phrase /
+medium sentence / high one sentence / high two sentences): density-v1 5/0/17/16 = 38, density-v2 10/2/6/17 = 35,
+density-v3 7/4/8/11 = 30 (criterion fixed before measuring v3: fewest invalid). The only clear effect: the one-sentence
+high text had the wrong sentence count in 16/24 (v1) vs 5/24 (v3). v2 vs v3 is within spread (v3's phrase wording equals
+v1 and scored 7 vs 5). v3 produced more texts that read as a response (13 vs 0 for v1) — all flagged invalid.
+density call latency 0.6–2.5 s (median 1.13 s); prompt 1.1–1.7k tokens, output 104–281 tokens.
+
+**Run 3 (final code), per scenario** — the locked suggestion is the model's, unedited:
+
+| Scenario | Locked suggestion (category) | Decomposition | What happened |
+|---|---|---|---|
+| Blind date | "부산에서 뛴 경험이 재미있어 보이니 그 경험을 상세히 나눠본다" (shared_interest) | share_experience, referent "부산에서 뛴 경험이", similar_experience | low "경험 공유"; medium phrase "부산에서 뛴 경험이" omits the action (reported); high sentence has no sentence end and speaker codes "A와… B가…" (invalid, warning); flow medium **ok**: partner + place badge — line — me + experience badge, experience pictogram above; flow high unsupported (nothing to add) |
+| Professor–student interview | "발화 내용의 유사성과 주관적인 소유감, 대화 흐름의 자연스러움을 함께 평가한다" (clarification) | clarify, referent = three concepts joined (flagged `referent_multiple_concepts`) | medium phrase over the word limit; high one sentence = 2 sentences; two-sentence cell **unsupported** (nothing for a second sentence — not padded); icon medium unsupported; **flows unsupported** ("확인할 대상을 그릴 아이콘이 없음") — a negative example |
+| Conference poster | "관련 연구 주제에 대해 더 자세히 물어본다" (follow_up_question) | ask_more, referent "연구 주제" | medium phrase "공통 관심사에 대해 더 자세히 알아보자" is a sentence (invalid; the icon + text label inherits it); high one sentence valid but omits the action word (heuristic); flows **ok**: me → (question) → partner + research badge; high adds the uncertainty pictogram |
+| Conference Q&A | "질문의 방향을 제안하며, 사회적 제안의 개념을 구체화한다" (clarification) | ask_opinion, referent "사회적 제안의 개념", question_about | every model-written text addresses the partner ("당신이 … 해 보세요") → reads_as_response, invalid; flows **ambiguous** (the abstract referent cannot be drawn; reported); in three runs no "acknowledge the criticism" suggestion was produced at the scanned Q&A turns |
+
+Totals of run 3 (4 decompositions × 19 cells): text ok 13 / invalid 10 / unsupported 17; icon only ok 6 / unsupported 6;
+icon + text ok 5 / invalid 1 / unsupported 6; flows ok 3 / ambiguous 2 / unsupported 7 (re-checked with the final code).
+Run 2 (picto-v2, final checks): flows ok 1 / ambiguous 6 / unsupported 5 — mostly *ambiguous* because referents were
+abstract ("분석, 공통점", "사회적 제안", a list of three concepts); run 1's decompositions re-planned with picto-v2: 7 of
+8 flow cells drawn (ok or ambiguous).
+
+**Semantic loss that the contracts make visible.** Low text and low icons carry only the action (referent and all
+conditions listed as omitted); medium phrases often dropped the action word (run 3: 3/4, run 2: 2/4) or kept a particle copied from
+the referent; flows never carry reason, statements or conditions (always listed); icons count as partial (reading
+untested); the person conventions (me left / filled, partner right / outlined) and every pictogram are flagged with
+their known ambiguity (e.g. empathy heart → "liking" in a blind date).
+
+**Limitations of this evaluation.** Four scenarios, one locked suggestion each per run; stage-1 suggestions vary
+between runs and are sometimes off-target (kept, not replaced); coverage is lexical; no person has interpreted any cue;
+the browser panel was rendered server-side with the run-3 data (0 errors) but not used by a person.

@@ -1,6 +1,6 @@
 # TopicFlow — project context
 
-Last reviewed: 2026-10-20 (maintenance pass 2 on `feat/maintenance-refactor`, off `feat/cue-representation`; no architecture change). Code is the source of truth. Design details:
+Last reviewed: 2026-10-20 (encoding density on `feat/encoding-density`, off `feat/maintenance-refactor`). Code is the source of truth. Design details:
 `docs/LIVE_VOICE.md`; measurements: `docs/EVALUATION.md`.
 
 ## Research goals
@@ -35,6 +35,7 @@ MacBook Chrome ──SSH -L 8000:127.0.0.1:8000──▶ GPU server, FastAPI on 
   Cue Explorer (#explore) / Evolution Explorer (#evolution): /api/explore ──▶ own client (single slot) on the same LLM
         └─ every model request captured into memory-only traces (Generation Inspector); optional `run` = Fresh Inference namespace
         └─ Representation Design Lab (#explore ⑦): locked suggestion → decomposition → rule plan → data-only specs → preservation checks
+        └─ Encoding density (#explore ⑧): same decomposition → density low⊂medium⊂high × text/icon/icon+text/pictographic flow × granularity
 ```
 
 ### Main components (`topicflow/`)
@@ -46,8 +47,8 @@ MacBook Chrome ──SSH -L 8000:127.0.0.1:8000──▶ GPU server, FastAPI on 
 | Live Voice | `backend/app/voice/` | `protocol.py` (WS protocol v1, `UtteranceEvent`), `routes.py`, `session.py`, `vad.py`, `stt.py`, `scheduler.py`, `store.py`, `bus.py`, `service.py`, `diagnose.py` |
 | Diarization | `backend/app/voice/diarization.py`, `backend/diar/sortformer_worker.py`, `app/voice/diar_eval.py` | Worker process manager, speaker timeline, A/B identity manager, evaluation tool |
 | Cue Engine | `backend/app/cue/` | `state.py` (conversation state + evidence), `llm.py` (prompts, validation, visual graph), `engine.py` (gates, two-stage decision, lifecycle, staleness), `routes.py` (status, simulator, controls), `evaluate.py` (real-model scenario replay), `scenarios/` |
-| Explorer | `backend/app/explore/` | `script.py` (one parser), `library.py` + `scenarios/`, `service.py` (suggestions, representations, information-type strategies, explanations), `evolution.py` (evolution state reducer, condition suggestions), `trace.py` (execution traces, bounded trace store, run registry), `routes.py`; Representation Design Lab: `semantics.py` (decomposition schema + grounding validation, relation-type table, policy constraints), `planner.py` (families, design-hypothesis rules R1–R11, act→icon map, device profiles), `encoding.py` (encode-v2 words, deterministic specs, per-component preservation, properties, verify-v1), `design.py` (service: lock/decompose, plan+encode+validate, verify) |
-| Frontend | `frontend/src/` | `hooks/useConversation.ts`, `hooks/useLiveVoice.ts`, `audio/` (resampler, worklet, mic), `voice/liveVoiceClient.ts`, `voice/chatForwarder.ts`, `voice/cueModel.ts`, `voice/cueLayout.ts`, `components/LiveVoiceLab.tsx`, `components/CuePanel.tsx`, `components/CueView.tsx`, `components/CueSimulator.tsx`, `hooks/useCueSimulator.ts`, `components/explore/` (`ExplorerView`, `EvolutionView`, `EvolutionViews`, `Inspector`, `StrategyFormats`, `Comparison`, `RunPanel`), `explore/evolution.ts` (pure view derivations), `explore/taxonomy.ts` (cue design space), `explore/relationalLayout.ts`, `explore/inspect.ts`, `explore/runner.ts` (Fresh Inference state machine), `explore/runRecord.ts` (run export), `explore/design.ts` + `components/explore/DesignLab.tsx` + `DesignCues.tsx` + `hooks/useDesignLab.ts` (Representation Design Lab), `hooks/useExplorer.ts`, `hooks/useEvolution.ts`, `hooks/useRunner.ts` |
+| Explorer | `backend/app/explore/` | `script.py` (one parser), `library.py` + `scenarios/`, `service.py` (suggestions, representations, information-type strategies, explanations), `evolution.py` (evolution state reducer, condition suggestions), `trace.py` (execution traces, bounded trace store, run registry), `routes.py`; Representation Design Lab: `semantics.py` (decomposition schema + grounding validation, relation-type table, policy constraints), `planner.py` (families, design-hypothesis rules R1–R11, act→icon map, device profiles), `encoding.py` (encode-v2 words, deterministic specs, per-component preservation, properties, verify-v1), `design.py` (service: lock/decompose, plan+encode+validate, verify, density); encoding density: `density.py` (components, density selection, density-v3 texts, checks, coverage contract, matrix), `pictograms.py` (picto-v2 vocabulary, icon sets, flow grammar) |
+| Frontend | `frontend/src/` | `hooks/useConversation.ts`, `hooks/useLiveVoice.ts`, `audio/` (resampler, worklet, mic), `voice/liveVoiceClient.ts`, `voice/chatForwarder.ts`, `voice/cueModel.ts`, `voice/cueLayout.ts`, `components/LiveVoiceLab.tsx`, `components/CuePanel.tsx`, `components/CueView.tsx`, `components/CueSimulator.tsx`, `hooks/useCueSimulator.ts`, `components/explore/` (`ExplorerView`, `EvolutionView`, `EvolutionViews`, `Inspector`, `StrategyFormats`, `Comparison`, `RunPanel`), `explore/evolution.ts` (pure view derivations), `explore/taxonomy.ts` (cue design space), `explore/relationalLayout.ts`, `explore/inspect.ts`, `explore/runner.ts` (Fresh Inference state machine), `explore/runRecord.ts` (run export), `explore/design.ts` + `components/explore/DesignLab.tsx` + `DesignCues.tsx` + `hooks/useDesignLab.ts` (Representation Design Lab), `explore/density.ts` + `explore/pictograms.ts` + `components/explore/DensityLab.tsx` + `Pictographs.ts` (encoding density, text-free renderers), `hooks/useExplorer.ts`, `hooks/useEvolution.ts`, `hooks/useRunner.ts` |
 | Scripts | `scripts/` | `fetch_voice_fixtures.py` (STT test audio), `fetch_diar_eval.py` (diarization eval set), `ui_smoke.py`, `bench_live.py` (real-time pipeline benchmark), `golden_regression.py` (record/replay behaviour gate for refactoring, D25), `run_cue_llm.sh` |
 
 ### Data flow and time bases (Live Voice)
@@ -70,6 +71,7 @@ MacBook Chrome ──SSH -L 8000:127.0.0.1:8000──▶ GPU server, FastAPI on 
 | Diarization | `nvidia/diar_streaming_sortformer_4spk-v2.1` (NeMo 3.0.0) | GPU 2, worker venv | chunk 6 + right context 7 frames (1.04 s input latency) |
 | Voice similarity | `nvidia/speakerverification_en_titanet_large` | same worker | centroids per model speaker; only similarities leave the worker |
 | Explorer (suggestions, 7 formats, strategies, explanations, evolution) | `qwen2.5:7b-instruct` | same private instance, own client | explore-v5, strategy-v2, explain-v1, evo-v1; median 0.85 / 2.4 / 1.8 / ~0.9 s per call (EVALUATION §9) |
+| Encoding density (⑧) | `qwen2.5:7b-instruct` | same client | density-v3 (one call, 0.6–2.5 s, median ~1.1 s); icons/flows deterministic (picto-v2) (EVALUATION §12) |
 | Representation Design Lab | `qwen2.5:7b-instruct` | same client | decompose-v2 (~2.5–2.9 s), encode-v2 (~0.7 s), verify-v1 (~1.2 s, optional); plan-rules-v1 deterministic (EVALUATION §10, measured on a GPU-1 instance) |
 | Conversational cues | `qwen2.5:7b-instruct` (same model files) | private Ollama on GPU 2 (:11435) | two calls per cue (decision ~0.6–1.2 s, content ~0.6–1.1 s); warmed at backend start, kept resident with `CUE_KEEP_ALIVE=-1`; falls back to the system service if `CUE_OLLAMA_BASE_URL` is unset |
 
@@ -164,6 +166,12 @@ Full setup (venvs, CUDA wheels, diarization env, eval data) is in `topicflow/REA
   data-only `spec`, issues, `properties`, `preservation`), trace fields; 409 if the decomposition was evicted, 422 if it
   belongs to another script/turn/speaker); `POST /api/explore/design/verify` (`+ family` → `kind: model_judgement`
   verdicts; 409 before representations). Status adds `design` (prompt versions, families, rules, devices, relation types).
+  `POST /api/explore/design/density` (`{script, turn, assisted_speaker, decomposition_id, limits?: {phrase_max_words,
+  sentence_max_words, two_sentences_max_words}, run?}` → `components`, `selection` (low/medium/high component ids,
+  sentence split), `coverage_plan`, `cells` (one per modality × density × granularity: status ok / invalid / ambiguous /
+  unsupported / unavailable / error, reason, errors, warnings, data-only `spec`, `coverage`, `properties`, `rules`,
+  `generator`, `baseline`), `generated` (raw model words), `config` (rules with kind, vocabulary, limits), trace fields;
+  409 without a retained decomposition, 422 for another script/turn/speaker; limits clamped).
 - Downstream (cue engine) interface: `app.state.voice.bus.subscribe(async handler(UtteranceEvent))` and
   `bus.subscribe_revisions(...)`. `UtteranceEvent` = session_id, utterance_id, text, language, source
   (`asr`|`text`), speaker, speaker_status, speaker_confidence, audio_start_ms, audio_end_ms, event_time.
