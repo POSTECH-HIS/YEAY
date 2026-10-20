@@ -78,6 +78,7 @@ class CueSession:
         self._runner: asyncio.Task | None = None
         self._expiry: asyncio.TimerHandle | None = None
         self._display_mono: float | None = None
+        self._sink_tasks: set[asyncio.Task] = set()
         self.closed = False
         self.metrics = {"evaluations": 0, "llm_decisions": 0, "gated": 0, "support_now": 0, "displayed": 0, "suppressed": 0,
                         "stale_discarded": 0, "coalesced": 0, "errors": 0}
@@ -138,6 +139,13 @@ class CueSession:
             req, self._pending = self._pending, None
             try:
                 record = await self._evaluate(req)
+            except asyncio.CancelledError:  # session closed: waiters get "no decision" (as on their timeout)
+                waiting = req.done + (self._pending.done if self._pending is not None else [])
+                self._pending = None
+                for fut in waiting:
+                    if not fut.done():
+                        fut.set_result(None)
+                raise
             except Exception as exc:  # the engine must never take the conversation down
                 log.error("cue evaluation failed: %s", type(exc).__name__)
                 record = self._record(req, self.state.version, stage="error", decision="NO_SUPPORT_NEEDED", reason="internal_error", outcome="error")
@@ -317,6 +325,10 @@ class CueSession:
         self.closed = True
         if self._expiry is not None:
             self._expiry.cancel()
+        if self._runner is not None and not self._runner.done():
+            # stop an evaluation still waiting for the model: no further request for a conversation that has ended
+            # (the cue client allows one request at a time, so an orphan would delay the next session's cues)
+            self._runner.cancel()
         self._sink = None
 
     # ---------------------------------------------------------------- output
@@ -327,7 +339,13 @@ class CueSession:
         self.events.append(event)
         if self._sink is not None and not self.closed:
             task = asyncio.get_running_loop().create_task(self._sink(type_, {k: v for k, v in event.items() if k != "type"}))
-            task.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
+            self._sink_tasks.add(task)  # strong reference until sent (the loop keeps only weak ones)
+            task.add_done_callback(self._sink_done)
+
+    def _sink_done(self, task: asyncio.Task) -> None:
+        self._sink_tasks.discard(task)
+        if not task.cancelled():
+            task.exception()  # retrieved: a failed send to a closed socket is not an unhandled error
 
     def snapshot_state(self) -> dict:
         return {"context_version": self.state.version, "state": self.state.summary()}

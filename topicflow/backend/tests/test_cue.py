@@ -568,3 +568,46 @@ def test_failed_warmup_keeps_the_server_usable(monkeypatch):
             time.sleep(0.01)
         assert warm == {"state": "failed", "error": "llm_unavailable"}
         assert client.post("/api/sessions").status_code == 201
+
+
+def test_closing_a_session_cancels_its_running_evaluation_and_no_stage_two_is_sent():
+    """An ended conversation must not keep the single cue-model slot busy (the next session's cues would wait)."""
+    async def scenario():
+        llm = FakeLLM(decisions=[decision()], cues=[cue()], delay=0.2)
+        engine = CueEngine(llm, FAST)
+        s = engine.open("s1", "voice")
+        for i, (spk, text) in enumerate(RESEARCH[:3], 1):
+            engine.ingest(ev("s1", i, spk, text))
+        await asyncio.sleep(0.05)  # stage 1 for the third utterance is waiting for the model
+        running = s._pending is None  # noqa: SLF001
+        req = engine.ingest(ev("s1", 4, *RESEARCH[3]))  # queued behind it (coalesced pending request)
+        waiter = asyncio.create_task(s.wait(req, 5))
+        await asyncio.sleep(0)
+        engine.close("s1")
+        result = await asyncio.wait_for(waiter, 1)  # resolved at once, not after the 5 s timeout
+        await asyncio.sleep(0.3)
+        return running, result, llm, s
+
+    running, result, llm, s = run(scenario())
+    assert running and result is None
+    assert len(llm.decide_calls) == 1 and llm.generate_calls == []
+    assert s.current is None and s._runner.cancelled()  # noqa: SLF001
+
+
+def test_cue_events_are_delivered_from_tasks_the_session_keeps_referenced():
+    async def scenario():
+        sent: list[str] = []
+
+        async def sink(type_, payload):
+            await asyncio.sleep(0)
+            sent.append(type_)
+
+        engine = CueEngine(FakeLLM(decisions=[decision()], cues=[cue()]), FAST)
+        s = engine.open("s1", "voice", sink)
+        await feed(engine, "s1", RESEARCH)
+        await asyncio.sleep(0.05)
+        return sent, s
+
+    sent, s = run(scenario())
+    assert not s._sink_tasks  # noqa: SLF001 — all delivered and released
+    assert "cue.update" in sent and sent.count("cue.context") == len(RESEARCH)
