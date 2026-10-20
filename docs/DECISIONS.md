@@ -306,3 +306,22 @@ decision was made; code is the source of truth if this log and the code disagree
   live session.
 - **Revisit:** after an interpretation study (rationale §9), with a larger model (relation types collapsed towards
   shared_interest; mapping never chosen), or before any participant-facing use of the icon/scene vocabulary.
+
+### D25 · 2026-10-20 · Second maintenance pass: golden record/replay as the behaviour gate; bugs fixed only with a failing test
+- **Decision:** behaviour preservation is checked with `scripts/golden_regression.py`: real model exchanges are recorded
+  once per pass (exact request bodies) and replayed through changed code; any prompt/option drift is a hard miss and all
+  deterministic outputs (Explorer, Evolution, Design Lab, Cue Engine gates on a virtual clock, chat) must be identical
+  after normalization. Live-voice changes are compared with `bench_live.py` on the same recordings plus the stored
+  finals (text, speakers, times). Defects found during review were fixed one per commit, each with a test that fails
+  on the old code; API-visible or research-semantic questions were reported, not changed (`docs/REFACTOR_BASELINE.md` §6).
+- **Rationale:** the LLM is non-deterministic, so comparing live outputs cannot separate code effects from sampling;
+  replaying recorded outputs isolates the code. A unit-test-only check missed a real failure in this pass too (a
+  coalesced cue request hung on session close; found on the real stack).
+- **Alternatives:** exact-text comparison of fresh model runs (fails on sampling noise); mocks only (missed real
+  failures before, see CLAUDE.md); committing recordings as fixtures (MB-sized, must be re-recorded after every
+  intended prompt change — kept in a scratch directory instead).
+- **Consequences:** no prompt, model option, rule, gate, API field or export changed. Measured gains are local: browser
+  resampler at 48 kHz ~14× less CPU (bit-identical), shared-interest matching ~4× (identical); steady-state voice and cue
+  latency unchanged within noise. Open items needing a decision: Design Lab verify ignores the active rules/device.
+- **Revisit:** re-record the golden run whenever prompts change on purpose; consider committing a small recording as a
+  CI fixture if the harness is used regularly.

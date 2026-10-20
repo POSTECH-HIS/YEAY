@@ -1,6 +1,6 @@
 # TopicFlow — progress
 
-Last updated: 2026-10-19. Status labels: **implemented** (code exists), **auto-tested** (automated tests pass),
+Last updated: 2026-10-20. Status labels: **implemented** (code exists), **auto-tested** (automated tests pass),
 **manual** (verified by a person in the browser), **unverified**. Measurements: `docs/EVALUATION.md`.
 
 ## Current State
@@ -52,6 +52,15 @@ Last updated: 2026-10-19. Status labels: **implemented** (code exists), **auto-t
     et al. abstract). Implemented, auto-tested, real-model runs on four library scenarios (19 suggestions + 8 with v1,
     EVALUATION §10), components rendered with real results (SSR); **browser not verified**.
 
+- `feat/maintenance-refactor` (current branch, off `feat/cue-representation` at `c63b00f`):
+  - 2026-10-20 **Second maintenance pass** (D25, `docs/REFACTOR_BASELINE.md`): golden record/replay harness; 10 defects fixed
+    (mic left open when stopped during the permission prompt, Natural Mode re-feeding after reset, Cue Simulator stuck
+    "running", status error bodies, Fresh Inference condition suggestions served from the shared cache, evolution call
+    counter, cue session close leaving its evaluation running, disconnect during the max-duration stop, VAD config race,
+    unreferenced cue event tasks); resampler ~14× less CPU at 48 kHz (bit-identical); shared-interest matching ~4×; dead
+    code removed. No prompt/option/rule/API/export change. Golden replay identical; live pipeline identical finals;
+    browser unverified.
+
 ## Recently Completed
 
 | Date | Work | Commits |
@@ -73,6 +82,7 @@ Last updated: 2026-10-19. Status labels: **implemented** (code exists), **auto-t
 | 2026-10-17 | Evolution Explorer: candidate-validation refactor, evolution model + conditions, grounding fix, window tag, UI (six views), real-model integration test, docs | `abf0568`, `931f1df`, `9320fe2`, `fde3f80`, `2f37ae2`, `166ffa7`, docs commit |
 | 2026-10-18 | Generation Inspector + strategies + Fresh Inference: backend (traces, runs, strategy-v1, explain-v1), UI, docs | `b529887`, `b5bcc6d`, docs commit |
 | 2026-10-18 | strategy-v2: scaffold must end in a connective/particle; plain-ending check (invalid scaffolds 13–17 → 6–7 of 34) | see `git log` |
+| 2026-10-20 | Maintenance pass 2: harness, fixes, resampler + interest matching perf, dead code, docs | `20e133b`…(see `git log feat/maintenance-refactor`) |
 | 2026-10-19 | Representation Design Lab: backend (decomposition, rules, specs, preservation), v2 prompts after the first real run, UI, instruction-form check, docs | `5c19683`, `dd4951c`, `443d145`, `e993800`, docs commit |
 
 ## Work in Progress
@@ -89,6 +99,13 @@ Last updated: 2026-10-19. Status labels: **implemented** (code exists), **auto-t
 3. `feat/generation-inspector`: browser check by a person still open (README §8 check 7).
 
 ## Known Issues
+
+- Design Lab `verify` re-plans with default rules and device, so with rules toggled it can judge a different
+  representation than the one shown (or report none). Fix needs an API decision (REFACTOR_BASELINE §6).
+- Explorer `represent`/`strategies` cache hits echo the first request's evidence ids in `suggestion` (model input is
+  identical, so the reuse itself is correct). Design Lab stores evict FIFO. One long evolution chain can evict most of
+  the 600-trace store.
+- The private Ollama instance logs a failed outbound request to `ollama.com` (cloud-model metadata, no conversation data).
 
 - No authentication; access control = loopback + SSH tunnel.
 - Topic recommendation on the system Ollama: median 6.9 s, 3.5–11.6 s over 14 calls (GPU 0 nearly full → mostly CPU). Measured: 0.95 s median
@@ -158,6 +175,20 @@ Last updated: 2026-10-19. Status labels: **implemented** (code exists), **auto-t
    (e.g. qwen2.5:14b on GPU 1 — check STT contention); partial-transcript early intervention.
 4. Optional: dedicated recommender instance (or aligned `num_ctx`) with quality re-check; split mixed-speaker
    utterances with word timestamps.
+
+## Verification (2026-10-20, maintenance pass 2; details and numbers: `docs/REFACTOR_BASELINE.md`)
+
+| What | Result | Kind |
+|---|---|---|
+| Backend unit tests | 224 passed (was 219; +5: fresh-run condition cache, retry counting, cue close with pending request, sink tasks, second stop waits) | auto |
+| Frontend tests, `tsc -b`, lint, build | 73 passed (was 69; +4: resampler bit-identical to the old algorithm, mic stop during permission prompt / worklet load, natural cue helper); clean; same 1 warning; main bundle 294.69 kB (+0.44) | auto |
+| Golden replay (346 recorded exchanges; Explorer, Evolution, Design Lab, Cue Engine, chat) | 0 differing sections, 0 misses; harness self-check: 2 identical replays, prompt and rule mutations detected | auto |
+| Integration (real models: STT, diarization, cue, evolution, recommender) | 18/18 before and after | auto |
+| `bench_live.py` ko_conv_1/2, before vs after (test server :8001) | stored finals identical (text, speaker, status, times, end reasons); latency and RSS within noise | scripted |
+| Real-stack edge cases | disconnect during max-duration stop: last utterance committed, no errors; cue session deleted mid-evaluation: waiting request 35 s → 0.3 s (3 trials) | scripted |
+| `app.cue.evaluate` | display 1.56–2.07 s (before 1.67–2.20 s); cue texts vary as documented; repetition still one cue | scripted + human reading |
+| Security | secret scan of every staged diff and of all tracked files clean; no tracked data/.env; no new dependencies; `npm audit` 0, `pip-audit` none known | auto |
+| Browser | not verified (no headless browser; mic changes covered by unit tests only) | unverified |
 
 ## Verification (2026-10-19, Representation Design Lab)
 

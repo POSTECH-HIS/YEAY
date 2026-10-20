@@ -136,6 +136,7 @@ ssh -N -L 8000:127.0.0.1:8000 <user>@<gpu-server>
 
 노트북 Chrome에서 **http://localhost:8000** 을 엽니다. Live Voice Lab은 `#voice`, Cue Simulator는 `#cue`입니다. `localhost`는 보안 컨텍스트라 마이크 권한을 요청할 수 있습니다.
 
+- **이미 실행 중인지 먼저 확인** (중복 실행 방지): `ss -ltnp | grep -E ':8000|:11435'` 로 포트를 보고, 떠 있으면 `curl -s 127.0.0.1:11435/api/ps`(단서 LLM이 적재한 모델)와 `curl -s localhost:8000/api/health` 로 상태만 확인하세요. 남의 인스턴스는 끄지 않습니다.
 - **상태 확인**: `curl -s localhost:8000/api/health`, `curl -s localhost:8000/api/voice/status`, `curl -s localhost:8000/api/cue/status`
 - **포트 충돌**: 이미 다른 인스턴스가 떠 있으면(`ss -ltnp | grep -E ':8000|:11435'`) 끄지 말고 다른 포트를 쓰세요. 예: `TOPICFLOW_PORT=8001 .venv/bin/python -m app` 와 `ssh -N -L 8001:127.0.0.1:8001 …` → http://localhost:8001. 단서 LLM은 `CUE_PORT=11436 scripts/run_cue_llm.sh` 와 `CUE_OLLAMA_BASE_URL=http://127.0.0.1:11436`.
   - `run_cue_llm.sh`는 시작 전에 포트, ollama, 모델 파일, GPU 여유 메모리를 확인하고 문제가 있으면 바로 멈춥니다.
@@ -385,6 +386,9 @@ cd ~/projects/termproj/topicflow/backend
 .venv/bin/python -m app.voice.diar_eval                      # 화자 분리 DER·판정
 .venv/bin/python -m app.cue.evaluate --gap 3                 # 단서 시나리오를 실제 모델로 재생 (단서를 직접 읽어 판단)
 .venv/bin/python ../scripts/bench_live.py --url ws://localhost:8000/api/voice/ws data/diar_eval/ko_conv_2.wav   # 실시간 전체 경로
+# 리팩터링 전후 동작 비교 (D25): 실제 모델 응답을 한 번 녹화한 뒤, 바뀐 코드에 그대로 재생해 모든 결과가 같은지 확인
+.venv/bin/python ../scripts/golden_regression.py record --endpoint http://127.0.0.1:11435 --out /tmp/golden   # 약 9분
+.venv/bin/python ../scripts/golden_regression.py replay --out /tmp/golden    # 1초; 프롬프트가 바뀌면 miss, 결과가 다르면 실패
 
 cd ../frontend && npm test && npx tsc -b && npm run lint && npm run build
 cd ../backend && .venv/bin/pip-audit -r requirements.lock && (cd ../frontend && npm audit)
@@ -405,8 +409,11 @@ LLM 출력은 매번 조금씩 다릅니다. 통합 테스트는 핵심 동작�
    참가자 미리보기에서 화면 크기·나타나는 방식·동작 줄이기·나란히 보기가 되는지, 다른 제안을 고정한 직후 이전 응답이 화면을 덮지
    않는지, JSON 내보내기가 되는지 확인
 9. Stop Microphone 뒤 녹음 표시가 사라지는지, LLM 인스턴스를 멈춰도 전사는 계속되는지(판단 기록에 오류만 남는지) 확인
+10. 마이크 권한 창이 떠 있는 동안 "연결 끊기"를 누르거나 다른 탭으로 이동 → 권한을 허용해도 브라우저의 녹음 표시가 켜지지
+    않는지(켜졌다면 바로 꺼지는지) 확인. Natural Mode로 몇 턴 자동 진행 중 처음으로 되돌리면, 진행 표시
+    ("Natural Mode: n/N 턴 판단 중")가 예전 진행을 이어 가지 않고 새 진행만 보여 주는지 확인
 
-## 9. 성능 (실측, 2026-10-15)
+## 9. 성능 (실측, 2026-10-15; 2026-10-20 재측정 결과 같음)
 
 RTX 3090 서버(GPU 1: STT, GPU 2: 화자 분리 + 단서 LLM), 2인 한국어 녹음 3분을 실시간으로 흘려보낸 측정입니다. 방법과 표본 크기는 [`docs/EVALUATION.md`](../docs/EVALUATION.md)에 있습니다.
 
@@ -418,6 +425,7 @@ RTX 3090 서버(GPU 1: STT, GPU 2: 화자 분리 + 단서 LLM), 2인 한국어 �
 | 단서 판단 LLM (중앙값) | 0.75–1.0 s |
 | 확정 발화 → 단서 표시 (시나리오) | 1.5–2.2 s |
 | 백엔드 시작 직후 첫 단서 판단 | 약 1.2–1.3 s (모델 예열; 예열 없으면 약 4.5 s) |
+| 브라우저 리샘플링 CPU (48 kHz → 16 kHz, 오디오 1초당) | 약 6 ms (2026-10-20 이전 약 85 ms; 출력은 비트 단위로 동일). 44.1 kHz는 약 80 ms |
 | 메모리 | 백엔드 약 0.85 GB, 화자 분리 워커 약 1.9 GB RAM; GPU: STT 약 2.4 GB, 화자 분리 약 1.3 GB, 단서 LLM 약 4.7 GB |
 
 ## 10. 개인정보와 보안
@@ -471,8 +479,12 @@ RTX 3090 서버(GPU 1: STT, GPU 2: 화자 분리 + 단서 LLM), 2인 한국어 �
   - 모델이 고르는 제약은 거의 늘 같아 정보가 적고, "불확실성이 본질" 판단은 v1에서 5/8, v2에서 0/19로 프롬프트에 크게 좌우됩니다.
   - 의미 보존 검사는 휴리스틱입니다(예: 사용자의 경험을 지어낸 응답을 "판단 불가"로 놓침). 아이콘·화살표·'?' 표지·장면의 의미는
     참가자에게 검증하지 않았습니다. 모델 검토(verify-v1)는 결정적 검사보다 관대하고 틀린 말을 한 적도 있습니다.
+- **표현 설계 공간 (코드)**: "모델 검토(verify)"는 현재 켜 둔 규칙·화면 크기가 아니라 기본 설정으로 다시 계획한 표현을
+  검토합니다. 규칙을 끈 상태에서는 화면과 다른 표현을 검토하거나 "표현 없음"이 나올 수 있습니다(API 변경이 필요해 미수정).
+  같은 제안을 다른 근거 발화로 다시 요청하면 캐시된 결과의 `suggestion`에 처음 요청의 근거 id가 보입니다(모델 입력은 같음).
 - **운영**:
   - 단서용 개인 LLM 인스턴스는 직접 실행해야 합니다.
+  - 개인 Ollama 인스턴스는 시작할 때 `ollama.com`에 클라우드 모델 정보 요청을 시도합니다(대화 데이터 아님, 이 서버에서는 실패).
   - GPU 2의 여유 메모리가 약 1.8 GB입니다.
   - 주제 추천은 시스템 Ollama에서 중앙값 약 7 s(3.5–11.6 s) 걸립니다(GPU 0이 거의 차 있어 대부분 CPU에서 실행).
 - **보안**:
@@ -487,4 +499,5 @@ RTX 3090 서버(GPU 1: STT, GPU 2: 화자 분리 + 단서 LLM), 2인 한국어 �
 - [`docs/DECISIONS.md`](../docs/DECISIONS.md): 기술 결정
 - [`docs/CUE_REPRESENTATION_RATIONALE.md`](../docs/CUE_REPRESENTATION_RATIONALE.md): 단서 표현 설계 근거·문헌 근거표·가설
 - [`docs/PROGRESS.md`](../docs/PROGRESS.md): 진행 상황
+- [`docs/REFACTOR_BASELINE.md`](../docs/REFACTOR_BASELINE.md): 2026-10-20 유지보수: 기능 목록, 기준 측정, 전후 비교
 - [`CLAUDE.md`](../CLAUDE.md): 개발 규칙

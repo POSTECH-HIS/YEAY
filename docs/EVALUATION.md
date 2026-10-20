@@ -473,3 +473,14 @@ unchanged (294 kB); integration Cue Engine 2/2 + evolution 1/1 on the GPU-1 inst
 same kinds of cues as before (repetition still one cue), display latency 1.53–2.29 s (documented 1.5–2.1 s on GPU 2; one
 value above the range on a different GPU — not attributed to this branch, which does not touch the Cue Engine).
 Live Voice code is unchanged on this branch; the full voice stack (STT + diarization) was not re-run.
+
+## 11. Maintenance pass 2 — before/after (2026-10-20)
+
+Full tables, conditions and method: [`REFACTOR_BASELINE.md`](REFACTOR_BASELINE.md). Summary: with the real model outputs
+recorded once and replayed (346 exchanges), every Explorer, Evolution, Design Lab, Cue Engine and chat output is
+identical after the changes and every request body is byte-identical; `bench_live.py` on ko_conv_1/2 gives identical
+stored finals (text, speakers, times) and latencies within noise; real-model integration 18/18 before and after.
+Measured gains: browser resampler at 48 kHz 81–93 → 5.6–6.1 ms CPU per audio second (bit-identical; 44.1 kHz
+unchanged), shared-interest matching ~4× (identical output). Correction to §8: the evolution `llm_calls` counter added
+one call for a retried step (fixed in this pass), so "model calls" there could under-count retries; the turn counts and
+latencies are unaffected.

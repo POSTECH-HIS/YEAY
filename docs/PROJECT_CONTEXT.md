@@ -1,6 +1,6 @@
 # TopicFlow — project context
 
-Last reviewed: 2026-10-19 (Representation Design Lab; `feat/cue-representation`, stacked on `feat/generation-inspector`). Code is the source of truth. Design details:
+Last reviewed: 2026-10-20 (maintenance pass 2 on `feat/maintenance-refactor`, off `feat/cue-representation`; no architecture change). Code is the source of truth. Design details:
 `docs/LIVE_VOICE.md`; measurements: `docs/EVALUATION.md`.
 
 ## Research goals
@@ -48,7 +48,7 @@ MacBook Chrome ──SSH -L 8000:127.0.0.1:8000──▶ GPU server, FastAPI on 
 | Cue Engine | `backend/app/cue/` | `state.py` (conversation state + evidence), `llm.py` (prompts, validation, visual graph), `engine.py` (gates, two-stage decision, lifecycle, staleness), `routes.py` (status, simulator, controls), `evaluate.py` (real-model scenario replay), `scenarios/` |
 | Explorer | `backend/app/explore/` | `script.py` (one parser), `library.py` + `scenarios/`, `service.py` (suggestions, representations, information-type strategies, explanations), `evolution.py` (evolution state reducer, condition suggestions), `trace.py` (execution traces, bounded trace store, run registry), `routes.py`; Representation Design Lab: `semantics.py` (decomposition schema + grounding validation, relation-type table, policy constraints), `planner.py` (families, design-hypothesis rules R1–R11, act→icon map, device profiles), `encoding.py` (encode-v2 words, deterministic specs, per-component preservation, properties, verify-v1), `design.py` (service: lock/decompose, plan+encode+validate, verify) |
 | Frontend | `frontend/src/` | `hooks/useConversation.ts`, `hooks/useLiveVoice.ts`, `audio/` (resampler, worklet, mic), `voice/liveVoiceClient.ts`, `voice/chatForwarder.ts`, `voice/cueModel.ts`, `voice/cueLayout.ts`, `components/LiveVoiceLab.tsx`, `components/CuePanel.tsx`, `components/CueView.tsx`, `components/CueSimulator.tsx`, `hooks/useCueSimulator.ts`, `components/explore/` (`ExplorerView`, `EvolutionView`, `EvolutionViews`, `Inspector`, `StrategyFormats`, `Comparison`, `RunPanel`), `explore/evolution.ts` (pure view derivations), `explore/taxonomy.ts` (cue design space), `explore/relationalLayout.ts`, `explore/inspect.ts`, `explore/runner.ts` (Fresh Inference state machine), `explore/runRecord.ts` (run export), `explore/design.ts` + `components/explore/DesignLab.tsx` + `DesignCues.tsx` + `hooks/useDesignLab.ts` (Representation Design Lab), `hooks/useExplorer.ts`, `hooks/useEvolution.ts`, `hooks/useRunner.ts` |
-| Scripts | `scripts/` | `fetch_voice_fixtures.py` (STT test audio), `fetch_diar_eval.py` (diarization eval set), `ui_smoke.py` |
+| Scripts | `scripts/` | `fetch_voice_fixtures.py` (STT test audio), `fetch_diar_eval.py` (diarization eval set), `ui_smoke.py`, `bench_live.py` (real-time pipeline benchmark), `golden_regression.py` (record/replay behaviour gate for refactoring, D25), `run_cue_llm.sh` |
 
 ### Data flow and time bases (Live Voice)
 
