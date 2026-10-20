@@ -376,3 +376,17 @@ def test_full_response_baseline_keeps_the_existing_validity_checks():
     assert cell(matrix(baseline="좋아요"), "text:-:full_response")["errors"] == ["full_response_too_short"]
     invented = cell(matrix(baseline="저는 부산에 혼자 다녀왔어요. 정말 좋았어요."), "text:-:full_response")
     assert "no_invented_experience" in invented["coverage"]["contradicted_components"]
+
+
+def test_direction_arrows_start_at_the_actor_never_point_at_me():
+    # measured: picto-v1 drew response_to as partner -> me with the user's own action icon ("the partner asks me")
+    for rel_type in ("response_to", "question_about", "none"):
+        d = dec(relation={"type": rel_type, "source": "부산 바다 러닝", "target": "러닝 이야기"} if rel_type != "none"
+                else {"type": "none", "source": "", "target": ""})
+        f = build_flow(d, "medium")
+        for r in f["relations"]:
+            if r["op"] == "direction":
+                assert r["to"] != "me" and r["from"] in ("me", "from"), (rel_type, r)
+    rt = build_flow(dec(relation={"type": "response_to", "source": "부산 바다 러닝", "target": "러닝 이야기"}), "medium")
+    assert any("응답" in a for a in rt["ambiguities"]) and "relation" not in rt["components"]
+    assert any(o["component"] == "relation" and "구별" in o["reason"] for o in rt["omitted"])

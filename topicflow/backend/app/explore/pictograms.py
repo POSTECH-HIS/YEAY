@@ -206,10 +206,12 @@ def build_flow(d: dict, level: str) -> dict:
             relations.append({"op": "direction", "from": "from", "to": "to", "via": "action", "directed": True})
             comps += ["relation"]
         elif rel.get("type") == "response_to" and rel.get("valid"):
-            nodes += [partner, action, me]
-            relations.append({"op": "direction", "from": "partner", "to": "me", "via": "action", "directed": True})
-            comps += ["relation"]
-            ambiguous.append("응답의 내용(무엇을 설명할지)은 그림에 없음")
+            # the arrow starts at the actor: MY response goes to the partner (partner -> me with my action on it
+            # would read "the partner asks me" — the first real run produced exactly that, picto-v2 fixes it)
+            nodes += [me, action, partner]
+            relations.append({"op": "direction", "from": "me", "to": "partner", "via": "action", "directed": True})
+            ambiguous += ["상대의 지적·질문에 '응답'한다는 관계는 그림에서 구별되지 않음 (그냥 상대를 향한 행동으로 보임)",
+                          "응답의 내용(무엇을 설명할지)은 그림에 없음"]
         else:
             target = _node("target", ref, "object", "referent") if (to_topic and ref) else partner
             if to_topic and not ref:
@@ -290,6 +292,8 @@ def build_flow(d: dict, level: str) -> dict:
     if "referent" not in comps:
         out["omitted"].append({"component": "referent", "reason": "대상에 맞는 픽토그램이 없음 (추상적 개념) — 대체하지 않음"})
         ambiguous.append("무엇에 대한 행동인지(대상)가 그림에 없음")
+    if rel.get("valid") and "relation" not in comps:
+        out["omitted"].append({"component": "relation", "reason": f"관계 '{rel['ko']}'를 그림에서 구별할 수 없음 — 연산자 '{OPERATORS[op]['ko']}'만 보임"})
 
     extras = []
     if level == "high":
