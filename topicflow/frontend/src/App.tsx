@@ -5,9 +5,8 @@ import { DebugPanel } from './components/DebugPanel'
 import { Header, type View } from './components/Header'
 import { CueSimulator } from './components/CueSimulator'
 import { LiveVoiceLab } from './components/LiveVoiceLab'
-import { ModeControl } from './components/ModeControl'
-import { ProfileView } from './components/ProfileView'
-import { useProfile } from './hooks/useProfile'
+import { ConditionControl } from './components/ConditionControl'
+import { UserModelView } from './components/UserModelView'
 import { SearchResults } from './components/SearchResults'
 import { TokenGate } from './components/TokenGate'
 import { TopicPanel } from './components/TopicPanel'
@@ -32,9 +31,6 @@ export default function App() {
     setView(next)
     window.history.replaceState(null, '', next === 'chat' ? '#' : `#${next}`)
   }
-  // Reloaded whenever the chat view is shown, so a profile switched on the profile screen is reflected here.
-  const { state: profileState } = useProfile(view === 'chat' && health?.profile_enabled === true)
-  const activeProfileName = profileState?.profiles.find((p) => p.id === profileState.active_id)?.name
   const generating = busy && pendingTurn !== null
   const debugAvailable = health?.debug === true
 
@@ -84,7 +80,7 @@ export default function App() {
         <LiveVoiceLab onSendToChat={session ? (speaker, text) => c.submitTurn(speaker, text, 'asr') : undefined} canSendToChat={c.canSubmit} />
       ) : view === 'profile' ? (
         <main className="main main--scroll">
-          <ProfileView />
+          <UserModelView />
         </main>
       ) : (
         <>
@@ -93,22 +89,25 @@ export default function App() {
             <aside className="side">
               {session && (
                 <div className="side__bar">
-                  <ModeControl
-                    mode={session.mode}
+                  <ConditionControl
+                    condition={session.condition}
                     profileSpeaker={session.profile_speaker}
                     disabled={busy}
                     profileAvailable={health?.profile_enabled === true}
-                    profileName={activeProfileName}
-                    onChange={(m, s) => void c.setMode(m, s)}
+                    profileName={session.profile_name}
+                    onChange={(cond, s) => void c.setCondition(cond, s)}
                   />
+                  <button type="button" className="btn btn--ghost btn--small" disabled={busy || session.turns.length < 2} onClick={() => void c.refresh()} title="지금 바로 추천을 새로 만들어요">
+                    새 추천
+                  </button>
                   {health?.profile_enabled && (
                     <button type="button" className="btn btn--ghost btn--small" disabled={busy || c.comparing || session.turns.length < 2} onClick={() => void c.compare()}>
-                      모드 비교
+                      조건 비교
                     </button>
                   )}
                 </div>
               )}
-              <TopicPanel session={session} generating={generating} />
+              <TopicPanel session={session} generating={generating} onFeedback={(s, a) => s.id && void c.feedback(s.id, a)} />
               <ComparePanel result={c.comparison} loading={c.comparing} debug={debugAvailable && debugOpen} onClose={c.closeComparison} />
               <SearchResults search={session?.search ?? null} searching={c.searching} />
               {debugAvailable && debugOpen && <DebugPanel session={session} />}

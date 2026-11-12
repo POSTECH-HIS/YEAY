@@ -17,6 +17,8 @@ export interface Turn {
   source: TurnSource
 }
 
+export type Condition = 'context_only' | 'youtube_only' | 'context_youtube'
+
 export interface Suggestion {
   topic: string
   type: SuggestionType
@@ -24,6 +26,15 @@ export interface Suggestion {
   basis: SuggestionBasis
   interest: string | null // debug only
   video_id: string | null // debug only
+  id: string | null
+  source: 'context' | 'youtube'
+  explanation: string | null // deterministic, built from stored data (no video titles)
+  connection_type: string | null // debug only
+  related_interest_ids: string[]
+  context_turns: number[] // debug only
+  engagement: string | null // debug only
+  score: number | null // debug only
+  factors: Record<string, number> | null // debug only
 }
 
 export interface Video {
@@ -55,9 +66,65 @@ export interface RecommendationInfo {
   latency_ms: number | null
   context_turn_count: number | null
   mode: RecommendationMode
-  personalization: 'used' | 'no_profile' | 'no_relevant_interest' | null
+  personalization: Personalization | null
   used_interests: string[] | null
+  condition: Condition
+  trigger: string | null
+  held: boolean
 }
+
+export type Personalization = 'used' | 'no_profile' | 'no_relevant_interest' | 'insufficient_data' | 'not_applicable'
+
+export interface ConversationContext {
+  current_topic: string | null
+  recent_topics: string[]
+  topic_history: { topic: string; from_turn: number; to_turn: number }[]
+  topic_transition: 'start' | 'continue' | 'shift' | 'return' | 'unknown'
+  mentioned_entities: { text: string; kind: string }[]
+  expressed_interests: { name: string; speaker: 'A' | 'B' | 'unknown' }[]
+  recent_questions: { turn: number; speaker: string }[]
+  conversation_direction: string | null
+  opportunities: string[]
+  based_on_turn_count: number
+}
+
+/** One recommendation round as recorded by the server (debug mode only). */
+export interface RoundTrace {
+  turn_count: number
+  condition: Condition
+  trigger: string
+  held?: boolean
+  status?: string
+  latency_ms?: number | null
+  model?: string | null
+  prompt_version?: string
+  personalization?: string
+  error_type?: string | null
+  attempts?: number
+  stages_ms?: Record<string, number>
+  links?: {
+    interest_id: string
+    name: string
+    connection_type: string
+    strength: number
+    confidence: number
+    score: number
+    matched_terms: string[]
+    matched_turns: number[]
+    mentioned_by: string[]
+    bridge: string | null
+    eligible: boolean
+    excluded_reason: string | null
+  }[]
+  offered_interest_ids?: string[]
+  raw_candidates?: { topic: string; type: string; interest_id: string; context_turns: number[] }[]
+  ranking?: { topic: string; type: string; interest_id: string | null; context_turns: number[]; factors: Record<string, number>; score: number; rejected: string | null }[]
+  context?: ConversationContext | null
+  final?: Suggestion[]
+  kept_shown?: boolean
+}
+
+export type FeedbackAction = 'used' | 'helpful' | 'not_helpful' | 'dismissed'
 
 export interface Session {
   session_id: string
@@ -70,6 +137,11 @@ export interface Session {
   mode: RecommendationMode
   profile_speaker: Speaker
   search: SearchState | null
+  condition: Condition
+  profile_name: string | null
+  context: ConversationContext | null
+  traces: RoundTrace[] | null // debug only
+  feedback: { suggestion_id: string; topic: string; source: string; action: FeedbackAction; condition: Condition; turn_count: number; at: string }[] | null
 }
 
 export interface CompareItem {
@@ -81,39 +153,86 @@ export interface CompareItem {
 export interface CompareResult {
   conversation: CompareItem | null
   personalized: CompareItem | null
+  conditions: Partial<Record<Condition, CompareItem>>
 }
 
-export interface Interest {
-  id: string
-  name: string
-  category: string
-  keywords: string[]
-  signals: { watch: number; search: number; subscription: number }
-  recent_ratio: number
-  last_seen: string | null
+export type Category = 'hobbies_activities' | 'entertainment_media' | 'learning' | 'cultural' | 'lifestyle'
+export type Engagement = 'content_consumption' | 'learning_exploration' | 'activity_interest' | 'confirmed_participation' | 'unknown'
+export type SourceType = 'subscription' | 'liked_video' | 'playlist_item' | 'watch_history' | 'search_history' | 'user_provided'
+
+export interface ConfidenceBreakdown {
+  distinct_items: number
+  distinct_channels: number
+  source_types: SourceType[]
+  reliability: number
+  volume: number
+  diversity: number
+  concentration: number
+  specificity: number
+  recency: number
+  user_confirmed: boolean
+  formula: string
+  weights_version: string
+}
+
+export interface UserInterest {
+  interest_id: string
+  canonical_name: string
+  categories: Category[]
+  related_topics: string[]
+  evidence_ids: string[]
+  evidence_count: number
+  evidence_sources: Partial<Record<SourceType, number>>
   confidence: number
-  confidence_label: '높음' | '보통' | '낮음'
-  evidence: string[]
-  top_channels: string[]
-  user_edited: boolean
+  confidence_breakdown: ConfidenceBreakdown | null
+  engagement_type: Engagement
+  first_seen: string | null
+  last_seen: string | null
+  recency_days: number | null
+  user_confirmed: boolean
+  status: 'active' | 'disabled'
+  visibility: 'private' | 'shareable'
+  origin: 'inferred' | 'manual'
+  user_edited_fields: string[]
+  inferred_at: string
+  updated_at: string
 }
 
-export interface Profile {
+export interface Evidence {
+  evidence_id: string
+  source_type: SourceType
+  source_id: string | null
+  title: string
+  channel_id: string | null
+  channel_title: string | null
+  timestamp: string | null
+  description: string | null
+  tags: string[]
+  topic_categories: string[]
+  weight: number
+  extracted_topics: string[]
+}
+
+export interface UserModel {
+  version: 2
   created_at: string
   updated_at: string
-  model: string
-  summary: {
-    watch_count: number
-    search_count: number
-    subscription_count: number
-    first_time: string | null
-    last_time: string | null
+  sources: { source_type: SourceType; available: boolean; records: number; note: string }[]
+  build: {
+    model: string | null
+    prompt_versions: Record<string, string>
+    weights_version: string
     analyzed_items: number
     llm_chunks: number
     failed_chunks: number
+    excluded_sensitive: number
+    dropped_unsupported: number
+    data_first: string | null
+    data_last: string | null
+    duration_ms: number | null
   }
-  top_channels: { name: string; watch_count: number; subscribed: boolean }[]
-  interests: Interest[]
+  interests: UserInterest[]
+  rejected: string[]
   note: string
 }
 
@@ -121,24 +240,37 @@ export interface ProfileSlot {
   id: string
   name: string
   created_at: string
-  has_profile: boolean
+  has_model: boolean
   interest_count: number
   building: boolean
 }
 
-export interface ProfileState {
+export interface UserModelState {
   enabled: boolean
-  has_extract: boolean
-  job: { status: 'idle' | 'running' | 'done' | 'error'; stage: string | null; progress: number; error: string | null }
-  profile: Profile | null // the active profile (used for personalized recommendations)
   active_id: string | null
   profiles: ProfileSlot[]
+  job: { status: 'idle' | 'running' | 'done' | 'error'; stage: string | null; progress: number; error: string | null; slot: string | null }
+  model: UserModel | null
+  legacy_extract: boolean
+  min_confidence: number
+  imported?: string
 }
 
-export interface InterestUpdate {
-  name?: string
-  category?: string
-  keywords?: string[]
+export interface InterestPatch {
+  canonical_name?: string
+  categories?: Category[]
+  related_topics?: string[]
+  user_confirmed?: boolean
+  participation_confirmed?: boolean
+  status?: 'active' | 'disabled'
+  visibility?: 'private' | 'shareable'
+}
+
+export interface InterestCreate {
+  canonical_name: string
+  categories: Category[]
+  related_topics?: string[]
+  participation_confirmed?: boolean
 }
 
 export interface Health {
@@ -203,16 +335,26 @@ export const api = {
   compare: (id: string) => request<CompareResult>('POST', `/sessions/${encodeURIComponent(id)}/compare`),
   runSearch: (id: string) => request<Session>('POST', `/sessions/${encodeURIComponent(id)}/search`),
 
-  getProfile: () => request<ProfileState>('GET', '/profile'),
-  importProfile: (extractJson: string) => request<ProfileState>('POST', '/profile/import', undefined, extractJson),
-  refreshProfile: () => request<ProfileState>('POST', '/profile/refresh'),
-  updateInterest: (id: string, update: InterestUpdate) =>
-    request<ProfileState>('PATCH', `/profile/interests/${encodeURIComponent(id)}`, update),
-  deleteInterest: (id: string) => request<ProfileState>('DELETE', `/profile/interests/${encodeURIComponent(id)}`),
-  deleteProfile: () => request<ProfileState>('DELETE', '/profile'),
-  createProfileSlot: (name: string) => request<ProfileState>('POST', '/profiles', { name }),
-  activateProfileSlot: (id: string) => request<ProfileState>('POST', `/profiles/${encodeURIComponent(id)}/activate`),
-  renameProfileSlot: (id: string, name: string) => request<ProfileState>('PATCH', `/profiles/${encodeURIComponent(id)}`, { name }),
+  setCondition: (id: string, condition: Condition, profile_speaker: Speaker) =>
+    request<Session>('POST', `/sessions/${encodeURIComponent(id)}/condition`, { condition, profile_speaker }),
+  refresh: (id: string) => request<Session>('POST', `/sessions/${encodeURIComponent(id)}/refresh`),
+  feedback: (id: string, suggestion_id: string, action: FeedbackAction) =>
+    request<Session>('POST', `/sessions/${encodeURIComponent(id)}/feedback`, { suggestion_id, action }),
+
+  // User Model of the active profile slot
+  getUserModel: () => request<UserModelState>('GET', '/usermodel'),
+  importUserData: (json: string) => request<UserModelState>('POST', '/usermodel/import', undefined, json),
+  rebuildUserModel: () => request<UserModelState>('POST', '/usermodel/rebuild'),
+  patchInterest: (id: string, patch: InterestPatch) => request<UserModelState>('PATCH', `/usermodel/interests/${encodeURIComponent(id)}`, patch),
+  addInterest: (body: InterestCreate) => request<UserModelState>('POST', '/usermodel/interests', body),
+  removeInterest: (id: string) => request<UserModelState>('DELETE', `/usermodel/interests/${encodeURIComponent(id)}`),
+  interestEvidence: (id: string) => request<{ interest_id: string; evidence: Evidence[] }>('GET', `/usermodel/interests/${encodeURIComponent(id)}/evidence`),
+  deleteUserData: () => request<UserModelState>('DELETE', '/usermodel'),
+  // profile slots (one per person)
+  createProfileSlot: (name: string) => request<unknown>('POST', '/profiles', { name }),
+  activateProfileSlot: (id: string) => request<unknown>('POST', `/profiles/${encodeURIComponent(id)}/activate`),
+  renameProfileSlot: (id: string, name: string) => request<unknown>('PATCH', `/profiles/${encodeURIComponent(id)}`, { name }),
+  deleteProfileSlot: (id: string) => request<unknown>('DELETE', `/profiles/${encodeURIComponent(id)}`),
 }
 
 const ERROR_MESSAGES: Record<string, string> = {
@@ -226,9 +368,17 @@ const ERROR_MESSAGES: Record<string, string> = {
   invalid_request: '입력값이 올바르지 않아요.',
   unauthorized: '접근 토큰이 필요하거나 올바르지 않아요.',
   profile_disabled: '서버에서 프로필 기능이 꺼져 있어요. (TOPICFLOW_ACCESS_TOKEN 설정 필요)',
-  profile_job_running: '프로필을 분석하는 중이에요. 잠시 후 다시 시도해 주세요.',
-  no_extract: '먼저 YouTube 데이터를 가져와 주세요.',
-  no_profile: '프로필이 없어요.',
+  usermodel_conflict: '사용자 모델을 만드는 중이거나 이미 같은 관심사가 있어요.',
+  no_evidence: '먼저 YouTube 데이터를 가져와 주세요.',
+  no_user_model: '사용자 모델이 없어요. 먼저 데이터를 가져와 주세요.',
+  interest_not_allowed: '민감한 주제는 관심사로 추가할 수 없어요.',
+  suggestion_not_found: '이미 지난 추천이에요.',
+  invalid_json: 'JSON 파일이 아니에요.',
+  unsupported_format: '지원하지 않는 파일이에요. Takeout 추출 파일, YouTube API 응답(구독·좋아요·재생목록) 또는 직접 만든 목록을 선택해 주세요.',
+  unsupported_kind: '지원하지 않는 YouTube API 응답이에요. 구독(subscriptions), 좋아요(videos myRating=like), 재생목록 항목(playlistItems)만 읽을 수 있어요.',
+  no_records: '파일에 읽을 수 있는 기록이 없어요.',
+  too_many_records: '기록이 너무 많아요(최대 30,000개).',
+  invalid_user_list: '직접 만든 목록 형식이 올바르지 않아요.',
   profile_not_found: '프로필을 찾을 수 없어요. 새로고침해 주세요.',
   too_many_profiles: '프로필은 최대 10개까지 만들 수 있어요.',
   interest_not_found: '관심사를 찾을 수 없어요. 새로고침해 주세요.',

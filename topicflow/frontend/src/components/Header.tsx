@@ -44,7 +44,7 @@ export function Header({ session, health, busy, debugAvailable, debugOpen, onTog
           onClick={() => onViewChange(view === 'profile' ? 'chat' : 'profile')}
           aria-pressed={view === 'profile'}
         >
-          {view === 'profile' ? '대화' : '프로필'}
+          {view === 'profile' ? '대화' : '사용자 모델'}
         </button>
         {(voiceAvailable || view === 'voice') && (
           <button

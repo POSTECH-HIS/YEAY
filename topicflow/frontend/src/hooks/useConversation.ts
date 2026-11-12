@@ -7,6 +7,8 @@ import {
   api,
   errorMessage,
   type CompareResult,
+  type Condition,
+  type FeedbackAction,
   type Health,
   type RecommendationMode,
   type Session,
@@ -157,6 +159,34 @@ export function useConversation() {
     [session, run],
   )
 
+  const setCondition = useCallback(
+    async (condition: Condition, profileSpeaker: Speaker) => {
+      if (!session) return
+      setComparison(null)
+      await run(() => api.setCondition(session.session_id, condition, profileSpeaker))
+    },
+    [session, run],
+  )
+
+  const refresh = useCallback(async () => {
+    if (!session) return
+    await run(() => api.refresh(session.session_id))
+  }, [session, run])
+
+  // Research signal; does not block the UI (no busy state) and failures are not shown as errors.
+  const feedback = useCallback(
+    async (suggestionId: string, action: FeedbackAction) => {
+      if (!session) return
+      try {
+        const updated = await api.feedback(session.session_id, suggestionId, action)
+        setSession((cur) => (cur && cur.session_id === updated.session_id ? { ...cur, feedback: updated.feedback } : cur))
+      } catch {
+        /* an old suggestion or a reset session: ignore */
+      }
+    },
+    [session],
+  )
+
   const compare = useCallback(async () => {
     if (!session || comparing) return
     setComparing(true)
@@ -208,6 +238,9 @@ export function useConversation() {
     submitTurn,
     canSubmit,
     setMode,
+    setCondition,
+    refresh,
+    feedback,
     compare,
     closeComparison: () => setComparison(null),
     startNewSession,
