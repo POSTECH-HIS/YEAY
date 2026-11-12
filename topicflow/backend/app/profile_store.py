@@ -50,6 +50,9 @@ class ProfileStore:
             return None
 
     def delete_all(self) -> None:
+        from .usermodel.store import UserModelStore  # the slot's User Model database goes with it
+
+        UserModelStore(self.dir).delete()
         for path in (self.profile_path, self.extract_path, self.profile_path.with_suffix(".tmp"), self.extract_path.with_suffix(".tmp")):
             path.unlink(missing_ok=True)
 

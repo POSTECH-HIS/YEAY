@@ -41,6 +41,9 @@ from .schemas import (
 from .session_store import Session, SessionLimitReached, SessionNotFound, SessionStore
 from .voice.routes import add_voice_routes
 from .voice.service import LiveVoiceService, build_diarizer, build_engine
+from .usermodel.pipeline import UserModelBuilder
+from .usermodel.routes import IMPORT_PATH, add_usermodel_routes
+from .usermodel.service import UserModelService
 from .youtube_search import SearchGate, YouTubeClient, YouTubeSearchService
 
 logger = logging.getLogger("topicflow")
@@ -147,10 +150,11 @@ def create_app(
     cue: CueEngine | None = None,
     explore: ExploreService | None = None,
     profiles: ProfileService | None = None,
+    usermodel: UserModelService | None = None,
 ) -> FastAPI:
     settings = settings or Settings.from_env()
     ollama: OllamaClient | None = None
-    if service is None or profiles is None:
+    if service is None or profiles is None or usermodel is None:
         ollama = OllamaClient(
             settings.ollama_base_url,
             settings.ollama_model,
@@ -161,6 +165,10 @@ def create_app(
         # Personal data features are only available behind an access token.
         builder = ProfileBuilder(ollama, settings.ollama_max_retries) if settings.access_token else None
         profiles = ProfileService(ProfileLibrary(settings.profile_dir), builder)
+    if usermodel is None:
+        # Same rule as the profile: personal data features only behind an access token.
+        um_builder = UserModelBuilder(ollama, settings.ollama_max_retries) if settings.access_token else None
+        usermodel = UserModelService(profiles.library, um_builder)
     if service is None:
         recommender = TopicRecommendationService(ollama, settings.context_window_turns, settings.ollama_max_retries)
         store = SessionStore(settings.max_sessions, settings.session_ttl_s)
@@ -253,12 +261,14 @@ def create_app(
     app.state.service = service
     app.state.voice = voice
     app.state.profiles = profiles
+    app.state.usermodel = usermodel
 
     app.add_middleware(
         BodySizeLimitMiddleware,
         max_bytes=settings.max_request_bytes,
         # 64 KB of script text as JSON (escaped quotes/newlines) stays well under 160 KB
-        overrides={"/api/explore/parse": 160 * 1024, "/api/profile/import": settings.profile_max_upload_bytes},
+        overrides={"/api/explore/parse": 160 * 1024, "/api/profile/import": settings.profile_max_upload_bytes,
+                   IMPORT_PATH: settings.profile_max_upload_bytes},
     )
     app.add_middleware(AccessTokenMiddleware, token=settings.access_token)
     app.add_middleware(
@@ -381,6 +391,7 @@ def create_app(
         return CompareOut(conversation=items.get("conversation"), personalized=items.get("personalized"))
 
     add_profile_routes(app, profiles)
+    add_usermodel_routes(app, usermodel)
 
     add_voice_routes(app, voice, settings)
     add_cue_routes(app, cue, settings, cue_info)
