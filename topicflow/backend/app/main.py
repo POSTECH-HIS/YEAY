@@ -1,6 +1,7 @@
 """FastAPI application: HTTP routes, limits, error mapping, Live Voice WebSocket and the built web app."""
 
 import asyncio
+import hmac
 import logging
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -18,13 +19,29 @@ from .cue.llm import CUE_NUM_CTX, CueLLM
 from .cue.routes import add_cue_routes
 from .explore.routes import add_explore_routes
 from .explore.service import ExploreService
-from .conversation_service import ConversationService, InvalidTurn, TurnLimitReached
+from .conversation_service import ConversationService, InvalidTurn, NoPlannedSearch, TurnLimitReached, outcome_info
 from .ollama_client import OllamaClient
+from .profile_builder import ProfileBuilder
+from .profile_routes import add_profile_routes
+from .profile_service import ProfileService
+from .profile_store import ProfileLibrary
 from .recommender import TopicRecommendationService
-from .schemas import ErrorOut, HealthOut, Limits, SessionOut, TurnCreate
+from .schemas import (
+    CompareItem,
+    CompareOut,
+    ErrorOut,
+    HealthOut,
+    Limits,
+    ModeUpdate,
+    RecommendationInfo,
+    SessionOut,
+    Suggestion,
+    TurnCreate,
+)
 from .session_store import Session, SessionLimitReached, SessionNotFound, SessionStore
 from .voice.routes import add_voice_routes
 from .voice.service import LiveVoiceService, build_diarizer, build_engine
+from .youtube_search import SearchGate, YouTubeClient, YouTubeSearchService
 
 logger = logging.getLogger("topicflow")
 
@@ -35,19 +52,19 @@ LlmHealthCheck = Callable[[], Awaitable[str]]
 
 
 class BodySizeLimitMiddleware:
-    """Rejects request bodies larger than max_bytes (by header and by actual bytes read). `overrides` gives
-    individual paths their own limit (the explorer's script import accepts whole conversation scripts)."""
+    """Rejects request bodies larger than the limit (by header and by actual bytes read).
+    `overrides` maps exact paths to a different limit (the explorer's script import, the profile upload)."""
 
     def __init__(self, app: ASGIApp, max_bytes: int, overrides: dict[str, int] | None = None):
         self.app = app
-        self.max_bytes = max_bytes
+        self.default_max = max_bytes
         self.overrides = overrides or {}
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-        max_bytes = self.overrides.get(scope.get("path", ""), self.max_bytes)
+        max_bytes = self.overrides.get(scope.get("path", ""), self.default_max)
         length = dict(scope["headers"]).get(b"content-length")
         if length is not None and (not length.isdigit() or int(length) > max_bytes):
             response = JSONResponse({"detail": "request_too_large"}, status_code=413)
@@ -68,23 +85,58 @@ class BodySizeLimitMiddleware:
         await self.app(scope, limited_receive, send)
 
 
+class AccessTokenMiddleware:
+    """When a token is configured, every /api route except /api/health requires `Authorization: Bearer <token>`."""
+
+    def __init__(self, app: ASGIApp, token: str | None):
+        self.app = app
+        self.token = token.encode() if token else None
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if (
+            self.token is None
+            or scope["type"] != "http"
+            or scope["method"] == "OPTIONS"
+            or not scope["path"].startswith("/api/")
+            or scope["path"] == "/api/health"
+        ):
+            await self.app(scope, receive, send)
+            return
+        header = dict(scope["headers"]).get(b"authorization", b"")
+        scheme, _, supplied = header.partition(b" ")
+        if scheme.lower() != b"bearer" or not hmac.compare_digest(supplied.strip(), self.token):
+            response = JSONResponse({"detail": "unauthorized"}, status_code=401, headers={"WWW-Authenticate": "Bearer"})
+            await response(scope, receive, send)
+            return
+        await self.app(scope, receive, send)
+
+
+def _public_suggestions(suggestions: list[Suggestion], debug: bool) -> list[Suggestion]:
+    if debug:
+        return list(suggestions)
+    return [s.model_copy(update={"reason": None, "interest": None, "video_id": None}) for s in suggestions]
+
+
+def _public_info(info: RecommendationInfo | None, debug: bool) -> RecommendationInfo | None:
+    if info is None or debug:
+        return info
+    hidden = {"request_id": None, "model": None, "latency_ms": None, "context_turn_count": None, "used_interests": None}
+    return info.model_copy(update=hidden)
+
+
 def to_session_out(session: Session, debug: bool) -> SessionOut:
-    out = SessionOut(
+    return SessionOut(
         session_id=session.id,
         created_at=session.created_at,
         updated_at=session.updated_at,
         turns=list(session.turns),
         current_topic=session.current_topic,
-        suggestions=list(session.suggestions),
-        recommendation=session.recommendation,
+        suggestions=_public_suggestions(session.suggestions, debug),
+        recommendation=_public_info(session.recommendation, debug),
+        mode=session.mode,
+        profile_speaker=session.profile_speaker,
+        search=session.search,
     )
-    if not debug:
-        out.suggestions = [s.model_copy(update={"reason": None}) for s in out.suggestions]
-        if out.recommendation is not None:
-            out.recommendation = out.recommendation.model_copy(
-                update={"request_id": None, "model": None, "latency_ms": None, "context_turn_count": None}
-            )
-    return out
 
 
 def create_app(
@@ -94,19 +146,29 @@ def create_app(
     voice: LiveVoiceService | None = None,
     cue: CueEngine | None = None,
     explore: ExploreService | None = None,
+    profiles: ProfileService | None = None,
 ) -> FastAPI:
     settings = settings or Settings.from_env()
     ollama: OllamaClient | None = None
-    if service is None:
+    if service is None or profiles is None:
         ollama = OllamaClient(
             settings.ollama_base_url,
             settings.ollama_model,
             settings.ollama_timeout_s,
             settings.ollama_max_concurrency,
         )
+    if profiles is None:
+        # Personal data features are only available behind an access token.
+        builder = ProfileBuilder(ollama, settings.ollama_max_retries) if settings.access_token else None
+        profiles = ProfileService(ProfileLibrary(settings.profile_dir), builder)
+    if service is None:
         recommender = TopicRecommendationService(ollama, settings.context_window_turns, settings.ollama_max_retries)
         store = SessionStore(settings.max_sessions, settings.session_ttl_s)
-        service = ConversationService(store, settings, recommender)
+        search = YouTubeSearchService(
+            YouTubeClient(settings.youtube_api_key) if settings.search_enabled and settings.youtube_api_key else None,
+            SearchGate(settings.youtube_min_interval_s, settings.youtube_max_per_day, settings.youtube_cache_ttl_s),
+        )
+        service = ConversationService(store, settings, recommender, profiles.profile, search)
         llm_health = llm_health or ollama.health
 
     if voice is None:
@@ -177,6 +239,8 @@ def create_app(
             await explore_client.aclose()
         if ollama is not None:
             await ollama.aclose()
+        if service.search is not None:
+            await service.search.aclose()
 
     app = FastAPI(
         title="TopicFlow API",
@@ -188,15 +252,21 @@ def create_app(
     app.state.settings = settings
     app.state.service = service
     app.state.voice = voice
+    app.state.profiles = profiles
 
-    # 64 KB of script text as JSON (escaped quotes/newlines) stays well under 160 KB
-    app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.max_request_bytes, overrides={"/api/explore/parse": 160 * 1024})
+    app.add_middleware(
+        BodySizeLimitMiddleware,
+        max_bytes=settings.max_request_bytes,
+        # 64 KB of script text as JSON (escaped quotes/newlines) stays well under 160 KB
+        overrides={"/api/explore/parse": 160 * 1024, "/api/profile/import": settings.profile_max_upload_bytes},
+    )
+    app.add_middleware(AccessTokenMiddleware, token=settings.access_token)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=list(settings.cors_origins),
         allow_credentials=False,
-        allow_methods=["GET", "POST", "DELETE"],
-        allow_headers=["Content-Type"],
+        allow_methods=["GET", "POST", "PATCH", "DELETE"],
+        allow_headers=["Content-Type", "Authorization"],
     )
 
     @app.middleware("http")
@@ -219,6 +289,10 @@ def create_app(
     @app.exception_handler(TurnLimitReached)
     async def _too_many_turns(_: Request, __: TurnLimitReached):
         return JSONResponse({"detail": "turn_limit_reached"}, status_code=409)
+
+    @app.exception_handler(NoPlannedSearch)
+    async def _no_search(_: Request, __: NoPlannedSearch):
+        return JSONResponse({"detail": "no_planned_search"}, status_code=409)
 
     @app.exception_handler(InvalidTurn)
     async def _invalid_turn(_: Request, exc: InvalidTurn):
@@ -244,6 +318,9 @@ def create_app(
             model=settings.ollama_model,
             debug=settings.debug,
             voice=voice.available,
+            auth_required=settings.access_token is not None,
+            profile_enabled=profiles.enabled,
+            search_enabled=service.search_enabled,
             limits=Limits(
                 max_turn_chars=settings.max_turn_chars,
                 max_turns_per_session=settings.max_turns_per_session,
@@ -278,6 +355,33 @@ def create_app(
         session = await service.add_turn(session_id, body.speaker, body.text, body.source)
         return to_session_out(session, settings.debug)
 
+    @app.post("/api/sessions/{session_id}/mode", response_model=SessionOut, responses=errors)
+    async def set_mode(body: ModeUpdate, session_id: str = SESSION_ID) -> SessionOut:
+        session = await service.set_mode(session_id, body.mode, body.profile_speaker)
+        return to_session_out(session, settings.debug)
+
+    @app.post("/api/sessions/{session_id}/search", response_model=SessionOut, responses={**errors, 409: {"model": ErrorOut}})
+    async def run_search(session_id: str = SESSION_ID) -> SessionOut:
+        """Executes the search the recommender planned for this session (never runs on its own)."""
+        return to_session_out(await service.execute_search(session_id), settings.debug)
+
+    @app.post("/api/sessions/{session_id}/compare", response_model=CompareOut, responses=errors)
+    async def compare(session_id: str = SESSION_ID) -> CompareOut:
+        """Both modes on the same conversation; the session itself is not changed."""
+        outcomes = await service.compare(session_id)
+        turn_count = len(service.get_session(session_id).turns)
+        items = {
+            mode: CompareItem(
+                current_topic=o.current_topic,
+                suggestions=_public_suggestions(o.suggestions, settings.debug),
+                recommendation=_public_info(outcome_info(o, turn_count), settings.debug),
+            )
+            for mode, o in outcomes.items()
+        }
+        return CompareOut(conversation=items.get("conversation"), personalized=items.get("personalized"))
+
+    add_profile_routes(app, profiles)
+
     add_voice_routes(app, voice, settings)
     add_cue_routes(app, cue, settings, cue_info)
     add_explore_routes(app, explore, settings, explore_info)
@@ -286,5 +390,4 @@ def create_app(
     # Mounted last: /api routes always take precedence.
     if (settings.frontend_dist / "index.html").is_file():
         app.mount("/", StaticFiles(directory=settings.frontend_dist, html=True), name="web")
-
     return app

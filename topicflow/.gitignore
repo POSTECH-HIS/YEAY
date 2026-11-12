@@ -21,10 +21,14 @@ dist/
 .DS_Store
 *.log
 
-# Local data (Live Voice transcripts DB) and downloaded test audio — never commit
+# Local data (Live Voice transcripts DB, YouTube extracts, generated profiles) and downloaded test audio — never commit
 backend/data/
 backend/tests/fixtures/voice/
 
-# Personal data: raw YouTube Takeout exports used for local testing — never commit
-scripts/youtube_sample/
+# Personal data (YouTube Takeout raw exports, extracts, generated profiles) — never commit
 Takeout*/
+takeout*/
+scripts/youtube_sample/
+*.zip
+*takeout*.json
+*youtube_extract*.json

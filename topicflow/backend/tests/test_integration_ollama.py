@@ -158,3 +158,141 @@ def test_5_ollama_down_keeps_server_and_state(settings):
         assert body["recommendation"]["error_type"] == "llm_unavailable"
         assert len(body["turns"]) == 2
         assert len(c.get(f"/api/sessions/{sid}").json()["turns"]) == 2
+
+
+# ---------------------------------------------------------------- profile (synthetic history, real model)
+
+SYNTHETIC_HISTORY = {
+    "running": ["초보 러닝 10km 훈련법", "마라톤 페이스 조절 꿀팁", "러닝화 추천 2026", "Marathon training plan for beginners",
+                "한강 야간 러닝 브이로그", "하프 마라톤 완주 후기", "러닝 자세 교정", "트레일 러닝 입문"],
+    "travel": ["제주 3박4일 여행 코스", "오사카 맛집 여행 브이로그", "Solo travel tips Japan", "강릉 당일치기 여행",
+               "유럽 배낭여행 준비물", "부산 여행 숙소 추천"],
+    "ai": ["AI로 드라마 만드는 법", "ChatGPT 활용법 10가지", "Stable Diffusion tutorial", "AI 영상 생성 툴 비교",
+           "LLM이란 무엇인가", "AI 작곡 해보기"],
+    "cooking": ["자취 요리 10분 레시피", "에어프라이어 요리 모음", "캠핑 요리 레시피", "Easy pasta recipe"],
+    "music": ["아이유 라이브 모음", "lofi hip hop radio", "기타 코드 기초", "재즈 피아노 입문"],
+}
+
+
+def synthetic_extract_for_integration() -> dict:
+    from datetime import datetime, timedelta, timezone
+
+    now = datetime(2026, 9, 30, tzinfo=timezone.utc)
+    watch, i = [], 0
+    for domain, titles in SYNTHETIC_HISTORY.items():
+        for rep in range(2 if domain in ("running", "ai") else 1):
+            for title in titles:
+                i += 1
+                when = now - timedelta(days=(i * 3 if domain != "music" else 300 + i))
+                watch.append({"title": title, "channel": f"{domain}-channel", "time": when.strftime("%Y-%m-%dT%H:%M:%SZ")})
+    searches = [{"query": q, "time": (now - timedelta(days=d)).strftime("%Y-%m-%dT%H:%M:%SZ")}
+                for q, d in [("마라톤 대회 일정", 2), ("러닝 크루", 5), ("제주 숙소", 9), ("AI 드라마 제작", 4)]]
+    return {"format": "topicflow-youtube-extract", "version": 1, "watch": watch, "searches": searches,
+            "subscriptions": [{"channel": "running-channel"}, {"channel": "ai-channel"}]}
+
+
+def test_profile_build_on_synthetic_history(settings):
+    import asyncio
+    from app.ollama_client import OllamaClient
+    from app.profile_builder import ProfileBuilder
+    from app.profile_schemas import ExtractIn
+
+    async def run():
+        client = OllamaClient(settings.ollama_base_url, settings.ollama_model, 180, 1)
+        try:
+            return await ProfileBuilder(client).build(ExtractIn.model_validate(synthetic_extract_for_integration()))
+        finally:
+            await client.aclose()
+
+    profile = asyncio.run(run())
+    print("\n=== Profile (synthetic history) ===")
+    for it in profile.interests:
+        print(f"{it.name} [{it.category}] conf={it.confidence}({it.confidence_label}) recent={it.recent_ratio} "
+              f"signals={it.signals.model_dump()} kw={it.keywords[:6]} ev={it.evidence[:2]}")
+    print("summary:", profile.summary.model_dump())
+    names = " ".join(i.name + " " + " ".join(i.keywords) for i in profile.interests)
+    assert re.search(r"러닝|마라톤|달리기", names)
+    assert re.search(r"AI|인공지능", names)
+    assert re.search(r"여행", names)
+    assert 3 <= len(profile.interests) <= 25
+    top = profile.interests[0]
+    assert top.confidence_label in ("높음", "보통")
+
+
+# ---------------------------------------------------------------- personalized vs conversation-only
+
+
+def test_compare_modes_with_profile(settings):
+    from app.conversation_service import ConversationService
+    from app.ollama_client import OllamaClient
+    from app.recommender import TopicRecommendationService
+    from app.session_store import SessionStore
+    from tests.test_personalization import PROFILE
+
+    def run(texts, label):
+        ollama = OllamaClient(settings.ollama_base_url, settings.ollama_model, 120, 2)
+        service = ConversationService(
+            SessionStore(5, 600), settings, TopicRecommendationService(ollama, 12, 1), lambda: PROFILE
+        )
+        with TestClient(create_app(settings, service, ollama.health)) as c:
+            sid = c.post("/api/sessions").json()["session_id"]
+            c.post(f"/api/sessions/{sid}/mode", json={"mode": "conversation"})
+            for i, t in enumerate(texts):
+                c.post(f"/api/sessions/{sid}/turns", json={"speaker": "AB"[i % 2], "text": t})
+            body = c.post(f"/api/sessions/{sid}/compare").json()
+        print(f"\n=== Compare: {label} ===")
+        for mode in ("conversation", "personalized"):
+            item = body[mode]
+            rec = item["recommendation"]
+            tops = ", ".join(f"{s['topic']}({s['type']}{'/' + s['interest'] if s['interest'] else ''})" for s in item["suggestions"])
+            print(f"[{mode}] {rec['personalization'] or ''} hints={rec['used_interests']} | {tops} | {rec['latency_ms']}ms")
+        return body
+
+    related = run(["주말에 뭐 하세요?", "요즘 러닝에 빠졌어요.", "오 어디서 뛰세요?", "한강에서 뛰는데 마라톤도 나가보고 싶어요."], "러닝 대화")
+    p = related["personalized"]
+    assert p["recommendation"]["personalization"] == "used"
+    assert "러닝" in p["recommendation"]["used_interests"]
+    assert len(p["suggestions"]) <= 3 and related["conversation"]["recommendation"]["personalization"] is None
+
+    unrelated = run(["오늘 날씨 정말 좋네요.", "그러게요, 산책하기 딱 좋아요.", "점심은 드셨어요?", "네, 근처 김밥집에서 먹었어요."], "무관한 대화")
+    u = unrelated["personalized"]
+    assert u["recommendation"]["personalization"] == "no_relevant_interest"
+    assert all(s["basis"] == "conversation" for s in u["suggestions"])
+
+
+# ---------------------------------------------------------------- search decision (real model, mocked YouTube API)
+
+
+def test_search_decision_and_grounding_with_real_model(settings):
+    from dataclasses import replace as dc_replace
+
+    from app.conversation_service import ConversationService
+    from app.ollama_client import OllamaClient
+    from app.recommender import TopicRecommendationService
+    from app.session_store import SessionStore
+    from tests.test_search import API_KEY, YT_OK, FakeYouTube, make_search
+
+    def run(turns, label):
+        s = dc_replace(settings, youtube_search_enabled=True, youtube_api_key=API_KEY)
+        ollama = OllamaClient(s.ollama_base_url, s.ollama_model, 120, 2)
+        yt = FakeYouTube(YT_OK)
+        service = ConversationService(SessionStore(5, 600), s, TopicRecommendationService(ollama, 12, 1), None, make_search(yt))
+        with TestClient(create_app(s, service, ollama.health)) as c:
+            sid = c.post("/api/sessions").json()["session_id"]
+            for speaker, text in turns:
+                body = c.post(f"/api/sessions/{sid}/turns", json={"speaker": speaker, "text": text}).json()
+            print(f"\n=== Search: {label} ===")
+            print("planned:", body["search"])
+            if body["search"] and body["search"]["status"] == "planned":
+                body = c.post(f"/api/sessions/{sid}/search").json()
+                print("executed:", body["search"]["status"], [v["title"] for v in body["search"]["videos"]])
+            print("topics:", [(x["topic"], x["basis"], x["video_id"]) for x in body["suggestions"]])
+        return body, yt
+
+    body, yt = run([("A", "요즘 AI 드라마가 인기라던데."), ("B", "실제로 어떻게 만드는 건지 궁금하네요.")], "AI 드라마")
+    assert body["search"] is not None and body["search"]["status"] == "ok" and len(yt.requests) == 1
+    assert all(s["video_id"] in {None, "AAAAAAAAAA1", "AAAAAAAAAA2", "AAAAAAAAAA3"} for s in body["suggestions"])
+
+    body, yt = run([("A", "안녕하세요, 오늘 날씨 좋네요."), ("B", "그러게요, 기분이 좋아요.")], "잡담")
+    print("no search expected; requests:", len(yt.requests))
+    assert yt.requests == []

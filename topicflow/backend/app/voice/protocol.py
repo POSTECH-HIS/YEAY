@@ -81,6 +81,9 @@ class SessionStart(BaseModel):
     vad: VadParams = Field(default_factory=VadParams)
     diarization: bool | None = None  # automatic speaker detection; None = server default
     cue: CueConfigUpdate | None = None  # conversational cue engine settings for this session
+    # Access token (TOPICFLOW_ACCESS_TOKEN) when the server has one: sent here, never in the URL (URLs end up in
+    # logs and browser history). Additive field: servers without a token ignore it.
+    token: str | None = Field(default=None, max_length=256, repr=False)
 
 
 class SessionConfig(BaseModel):

@@ -3,6 +3,7 @@
 // (the sequence number still advances, so the server counts the gap), and records send times per sequence
 // number so latency can be measured on this clock when the server echoes audio_seq / trigger_seq.
 
+import { accessToken } from '../api/auth.ts'
 import { encodeFrame } from '../audio/pcm.ts'
 
 export const PROTOCOL_VERSION = 1
@@ -134,7 +135,8 @@ export class LiveVoiceClient {
       this.seq = 0
       this.sendTimes.clear()
       ws.onopen = () => {
-        ws.send(JSON.stringify({ type: 'session.start', protocol: PROTOCOL_VERSION, sample_rate: 16000, encoding: 'pcm_s16le', channels: 1, ...start }))
+        const token = accessToken.get()
+        ws.send(JSON.stringify({ type: 'session.start', protocol: PROTOCOL_VERSION, sample_rate: 16000, encoding: 'pcm_s16le', channels: 1, ...start, ...(token ? { token } : {}) }))
         resolve()
       }
       ws.onerror = () => reject(new Error('websocket_error'))

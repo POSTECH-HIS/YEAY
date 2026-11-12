@@ -1,6 +1,7 @@
 // Text-based research simulator for the Cue Engine: the same engine and utterance schema as live voice, without
 // STT or diarization errors. Talks to /api/cue (REST); each step waits for that utterance's evaluation.
 
+import { authHeaders } from '../api/auth'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { emptyCueModel, fromSnapshot, type CueConfig, type CueModel, type CueSnapshot } from '../voice/cueModel'
 
@@ -25,7 +26,7 @@ export interface CueStatus {
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(`/api/cue${path}`, {
     method,
-    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    headers: authHeaders(body !== undefined),
     body: body === undefined ? undefined : JSON.stringify(body),
     cache: 'no-store',
   })
@@ -196,7 +197,7 @@ export function useCueSimulator() {
   useEffect(
     () => () => {
       stopRun.current = true // a playing scenario stops instead of posting to the deleted session
-      if (sid.current) void fetch(`/api/cue/sessions/${sid.current}`, { method: 'DELETE' }).catch(() => undefined)
+      if (sid.current) void fetch(`/api/cue/sessions/${sid.current}`, { method: 'DELETE', headers: authHeaders() }).catch(() => undefined)
     },
     [],
   )

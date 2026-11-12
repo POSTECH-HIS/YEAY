@@ -447,6 +447,31 @@ def test_handshake_and_access_rules(tmp_path):
             assert receive_until(ws, "session.error")[0]["code"] == "invalid_message"
 
 
+def test_access_token_is_checked_in_session_start(tmp_path):
+    # With TOPICFLOW_ACCESS_TOKEN set, the socket needs the token inside session.start (never in the URL);
+    # HTTP voice routes need the Bearer header like every other /api route.
+    voice = make_service(tmp_path, access_token="tok-123456")
+    with make_client(tmp_path, voice) as client:
+        assert client.get("/api/voice/status").status_code == 401
+        assert client.get("/api/voice/status", headers={"Authorization": "Bearer tok-123456"}).status_code == 200
+        for token in (None, "wrong"):
+            with client.websocket_connect("/api/voice/ws") as ws:
+                ws.send_text(json.dumps({**START, **({"token": token} if token else {})}))
+                err = ws.receive_json()
+                assert err["type"] == "session.error" and err["code"] == "unauthorized" and err["fatal"]
+        assert not voice.sessions
+        with client.websocket_connect("/api/voice/ws") as ws:
+            ws.send_text(json.dumps({**START, "token": "tok-123456"}))
+            assert receive_until(ws, "session.ready")[0]["type"] == "session.ready"
+
+
+def test_token_field_is_ignored_without_a_server_token(tmp_path):
+    voice = make_service(tmp_path)
+    with make_client(tmp_path, voice) as client, client.websocket_connect("/api/voice/ws") as ws:
+        ws.send_text(json.dumps({**START, "token": "anything"}))
+        assert receive_until(ws, "session.ready")[0]["type"] == "session.ready"
+
+
 def test_voice_disabled_keeps_existing_api_working(tmp_path):
     settings = make_settings()  # voice_enabled=False
     client = TestClient(create_app(settings, ConversationService(SessionStore(5, 60), settings)), raise_server_exceptions=False)

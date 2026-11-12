@@ -33,7 +33,7 @@ def _path(name: str, default: Path) -> Path:
     value = os.environ.get(name)
     if not value:
         return default
-    path = Path(value)
+    path = Path(value).expanduser()
     return path if path.is_absolute() else (BACKEND_DIR / path).resolve()
 
 
@@ -41,7 +41,7 @@ def _bool(name: str, default: bool) -> bool:
     return os.environ.get(name, str(default)).strip().lower() in {"1", "true", "yes", "on"}
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, repr=False)  # repr=False: never print the API key / access token
 class Settings:
     host: str = "127.0.0.1"
     port: int = 8000
@@ -120,6 +120,22 @@ class Settings:
 
     cue_categories: tuple[str, ...] = ("concept_connection", "analogy", "interest_alignment", "question_direction", "topic_transition")
 
+    # Personal profile: enabled only when an access token is configured
+    access_token: str | None = None
+    profile_dir: Path = BACKEND_DIR / "data"
+    profile_max_upload_bytes: int = 5 * 1024 * 1024
+
+    # YouTube search: needs both the flag and a key (kept server-side only)
+    youtube_search_enabled: bool = False
+    youtube_api_key: str | None = None
+    youtube_min_interval_s: int = 30
+    youtube_max_per_day: int = 50
+    youtube_cache_ttl_s: int = 3600
+
+    @property
+    def search_enabled(self) -> bool:
+        return self.youtube_search_enabled and bool(self.youtube_api_key)
+
     @classmethod
     def from_env(cls) -> "Settings":
         load_env_file()
@@ -193,4 +209,12 @@ class Settings:
             cue_duplicate_window_s=_float("CUE_DUPLICATE_WINDOW_S", d.cue_duplicate_window_s),
             cue_categories=tuple(c.strip() for c in os.environ["CUE_CATEGORIES"].split(",") if c.strip())
             if os.environ.get("CUE_CATEGORIES") else d.cue_categories,
+            access_token=os.environ.get("TOPICFLOW_ACCESS_TOKEN", "").strip() or None,
+            profile_dir=_path("PROFILE_DIR", d.profile_dir),
+            profile_max_upload_bytes=_int("PROFILE_MAX_UPLOAD_BYTES", d.profile_max_upload_bytes),
+            youtube_search_enabled=_bool("YOUTUBE_SEARCH_ENABLED", d.youtube_search_enabled),
+            youtube_api_key=os.environ.get("YOUTUBE_API_KEY", "").strip() or None,
+            youtube_min_interval_s=_int("YOUTUBE_SEARCH_MIN_INTERVAL_S", d.youtube_min_interval_s),
+            youtube_max_per_day=_int("YOUTUBE_SEARCH_MAX_PER_DAY", d.youtube_max_per_day),
+            youtube_cache_ttl_s=_int("YOUTUBE_SEARCH_CACHE_TTL_S", d.youtube_cache_ttl_s),
         )

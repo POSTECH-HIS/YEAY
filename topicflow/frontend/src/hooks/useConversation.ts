@@ -2,7 +2,18 @@
 // Future voice input (Qwen3-ASR) should call `submitTurn(speaker, text, 'asr')`.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ApiError, api, errorMessage, type Health, type Session, type Speaker, type Turn, type TurnSource } from '../api/client'
+import {
+  ApiError,
+  api,
+  errorMessage,
+  type CompareResult,
+  type Health,
+  type RecommendationMode,
+  type Session,
+  type Speaker,
+  type Turn,
+  type TurnSource,
+} from '../api/client'
 
 const STORAGE_KEY = 'topicflow.session_id'
 
@@ -28,8 +39,17 @@ export function useConversation() {
   const [health, setHealth] = useState<Health | null>(null)
   const [pendingTurn, setPendingTurn] = useState<Turn | null>(null)
   const [busy, setBusy] = useState(false)
+  const [searching, setSearching] = useState(false)
+  const [comparison, setComparison] = useState<CompareResult | null>(null)
+  const [comparing, setComparing] = useState(false)
+  const [needsToken, setNeedsToken] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const inFlight = useRef(false) // guards double submission even before React re-renders
+
+  const fail = useCallback((err: unknown) => {
+    if (err instanceof ApiError && err.status === 401) setNeedsToken(true)
+    setError(errorMessage(err))
+  }, [])
 
   const refreshHealth = useCallback(async () => {
     try {
@@ -44,55 +64,56 @@ export function useConversation() {
     inFlight.current = true
     setBusy(true)
     setError(null)
+    setComparison(null)
     try {
       const old = readStoredId()
       if (old) await api.deleteSession(old).catch(() => undefined)
       const created = await api.createSession()
       storeId(created.session_id)
       setSession(created)
+      setNeedsToken(false)
     } catch (err) {
-      setError(errorMessage(err))
+      fail(err)
     } finally {
       inFlight.current = false
       setBusy(false)
     }
-  }, [])
+  }, [fail])
+
+  const load = useCallback(async () => {
+    await refreshHealth()
+    const id = readStoredId()
+    if (id) {
+      try {
+        setSession(await api.getSession(id))
+        setNeedsToken(false)
+        return
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) return fail(err)
+        storeId(null)
+      }
+    }
+    await startNewSession()
+  }, [refreshHealth, startNewSession, fail])
 
   // Initial load: resume the tab's session if the server still has it.
   useEffect(() => {
-    let cancelled = false
-    void (async () => {
-      await refreshHealth()
-      const id = readStoredId()
-      if (id) {
-        try {
-          const existing = await api.getSession(id)
-          if (!cancelled) setSession(existing)
-          return
-        } catch {
-          storeId(null)
-        }
-      }
-      if (!cancelled) await startNewSession()
-    })()
-    return () => {
-      cancelled = true
-    }
-  }, [refreshHealth, startNewSession])
+    void load()
+  }, [load])
 
-  const submitTurn = useCallback(
-    async (speaker: Speaker, text: string, source: TurnSource = 'text'): Promise<boolean> => {
-      const trimmed = text.trim()
-      if (!session || !trimmed || inFlight.current) return false
+  // Sends one request that returns an updated session, with shared busy/error handling.
+  const run = useCallback(
+    async (action: () => Promise<Session>, optimistic?: Turn): Promise<boolean> => {
+      if (inFlight.current) return false
       inFlight.current = true
       setBusy(true)
       setError(null)
-      setPendingTurn({ speaker, text: trimmed, timestamp: new Date().toISOString(), source })
+      if (optimistic) setPendingTurn(optimistic)
       try {
-        setSession(await api.addTurn(session.session_id, speaker, trimmed, source))
+        setSession(await action())
         return true
       } catch (err) {
-        setError(errorMessage(err))
+        fail(err)
         if (err instanceof ApiError && err.status === 404) {
           storeId(null)
           setSession(null)
@@ -102,24 +123,95 @@ export function useConversation() {
         setPendingTurn(null)
         inFlight.current = false
         setBusy(false)
-        void refreshHealth()
       }
     },
-    [session, refreshHealth],
+    [fail],
   )
 
   /** True when submitTurn would accept a turn right now (a session exists and no turn is in flight). */
   const canSubmit = useCallback(() => session !== null && !inFlight.current, [session])
+
+  const submitTurn = useCallback(
+    async (speaker: Speaker, text: string, source: TurnSource = 'text'): Promise<boolean> => {
+      const trimmed = text.trim()
+      if (!session || !trimmed) return false
+      setComparison(null)
+      const ok = await run(() => api.addTurn(session.session_id, speaker, trimmed, source), {
+        speaker,
+        text: trimmed,
+        timestamp: new Date().toISOString(),
+        source,
+      })
+      void refreshHealth()
+      return ok
+    },
+    [session, run, refreshHealth],
+  )
+
+  const setMode = useCallback(
+    async (mode: RecommendationMode, profileSpeaker: Speaker) => {
+      if (!session) return
+      setComparison(null)
+      await run(() => api.setMode(session.session_id, mode, profileSpeaker))
+    },
+    [session, run],
+  )
+
+  const compare = useCallback(async () => {
+    if (!session || comparing) return
+    setComparing(true)
+    setError(null)
+    try {
+      setComparison(await api.compare(session.session_id))
+    } catch (err) {
+      fail(err)
+    } finally {
+      setComparing(false)
+    }
+  }, [session, comparing, fail])
+
+  // The server only *plans* a search; it is executed here, once, when it appears.
+  const plannedKey =
+    session?.search?.status === 'planned' ? `${session.session_id}:${session.search.based_on_turn_count}:${session.search.query}` : null
+  const lastSearchKey = useRef<string | null>(null)
+  useEffect(() => {
+    if (!plannedKey || !session || plannedKey === lastSearchKey.current) return
+    lastSearchKey.current = plannedKey
+    const id = session.session_id
+    setSearching(true)
+    api
+      .runSearch(id)
+      .then((updated) => setSession((cur) => (cur && cur.session_id === id ? updated : cur)))
+      .catch((err) => {
+        if (err instanceof ApiError && err.status === 409) return
+        // The request itself failed: show the search as failed instead of leaving it "planned".
+        setSession((cur) =>
+          cur && cur.session_id === id && cur.search?.status === 'planned'
+            ? { ...cur, search: { ...cur.search, status: 'error', message: 'YouTube 검색 요청에 실패했어요. 추천은 계속 동작합니다.' } }
+            : cur,
+        )
+        if (err instanceof ApiError && err.status === 401) fail(err)
+      })
+      .finally(() => setSearching(false))
+  }, [plannedKey, session, fail])
 
   return {
     session,
     health,
     pendingTurn,
     busy,
+    searching,
+    comparison,
+    comparing,
+    needsToken,
     error,
     submitTurn,
     canSubmit,
+    setMode,
+    compare,
+    closeComparison: () => setComparison(null),
     startNewSession,
+    reload: load,
     dismissError: () => setError(null),
   }
 }

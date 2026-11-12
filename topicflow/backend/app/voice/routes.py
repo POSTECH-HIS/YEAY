@@ -7,6 +7,7 @@ browser cannot drive the endpoint. No credentials or audio ever appear in the UR
 """
 
 import asyncio
+import hmac
 import json
 import logging
 from typing import Literal
@@ -136,6 +137,10 @@ def add_voice_routes(app: FastAPI, voice: LiveVoiceService, settings: Settings) 
             await _reject(ws, "invalid_handshake", "session.start 메시지(protocol 1)가 필요해요.", 1008)
             return
         except WebSocketDisconnect:
+            return
+        if settings.access_token and not hmac.compare_digest((start.token or "").encode(), settings.access_token.encode()):
+            log.warning("voice websocket rejected: missing or wrong access token")
+            await _reject(ws, "unauthorized", "접근 토큰이 필요해요.", 1008)
             return
         try:
             session = voice.open_session(start, ws.send_json)

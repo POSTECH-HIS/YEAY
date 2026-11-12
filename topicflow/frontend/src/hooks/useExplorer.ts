@@ -7,6 +7,7 @@
 // (useRunner) reveals one turn at a time through `reveal` and awaits `generateAt` / `selectAt`. Results are kept per
 // turn (`turnResults`), so revisiting a turn shows what was generated for it without a new model call.
 
+import { authHeaders } from '../api/auth'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { call } from '../explore/api'
 import { buildRecord, download, exportFileName, type ExampleRecord } from '../explore/exportRecord'
@@ -135,7 +136,7 @@ export function useExplorer() {
     () => () => {
       // leaving the Explorer: stop feeding, end the Natural Mode simulator session (best effort)
       naturalGen.current += 1
-      if (cueSession.current) void fetch(`/api/cue/sessions/${cueSession.current}`, { method: 'DELETE' }).catch(() => undefined)
+      if (cueSession.current) void fetch(`/api/cue/sessions/${cueSession.current}`, { method: 'DELETE', headers: authHeaders() }).catch(() => undefined)
     },
     [],
   )

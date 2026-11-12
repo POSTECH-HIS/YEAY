@@ -1,5 +1,7 @@
 import type { Health, Session } from '../api/client'
 
+export type View = 'chat' | 'voice' | 'cue' | 'explore' | 'evolution' | 'profile'
+
 interface Props {
   session: Session | null
   health: Health | null
@@ -8,8 +10,8 @@ interface Props {
   debugOpen: boolean
   onToggleDebug: () => void
   onNewSession: () => void
-  view: 'chat' | 'voice' | 'cue' | 'explore' | 'evolution'
-  onViewChange: (view: 'chat' | 'voice' | 'cue' | 'explore' | 'evolution') => void
+  view: View
+  onViewChange: (view: View) => void
   voiceAvailable: boolean
 }
 
@@ -36,6 +38,14 @@ export function Header({ session, health, busy, debugAvailable, debugOpen, onTog
         </span>
       </div>
       <div className="header__actions">
+        <button
+          type="button"
+          className={`btn btn--ghost ${view === 'profile' ? 'is-active' : ''}`}
+          onClick={() => onViewChange(view === 'profile' ? 'chat' : 'profile')}
+          aria-pressed={view === 'profile'}
+        >
+          {view === 'profile' ? '대화' : '프로필'}
+        </button>
         {(voiceAvailable || view === 'voice') && (
           <button
             type="button"
@@ -73,14 +83,16 @@ export function Header({ session, health, busy, debugAvailable, debugOpen, onTog
         >
           {view === 'evolution' ? '대화' : 'Evolution'}
         </button>
-        {debugAvailable && (
+        {debugAvailable && view === 'chat' && (
           <button type="button" className={`btn btn--ghost ${debugOpen ? 'is-active' : ''}`} onClick={onToggleDebug} aria-pressed={debugOpen}>
             디버그
           </button>
         )}
-        <button type="button" className="btn btn--ghost" onClick={handleNew} disabled={busy}>
-          새 대화
-        </button>
+        {view === 'chat' && (
+          <button type="button" className="btn btn--ghost" onClick={handleNew} disabled={busy}>
+            새 대화
+          </button>
+        )}
       </div>
     </header>
   )

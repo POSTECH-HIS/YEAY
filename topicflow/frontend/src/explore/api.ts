@@ -1,9 +1,11 @@
+import { authHeaders } from '../api/auth'
+
 // Small JSON fetch helper for the Explorer (same origin; errors carry the server's `detail`).
 
 export async function call<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const res = await fetch(path, {
     method,
-    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    headers: authHeaders(body !== undefined),
     body: body === undefined ? undefined : JSON.stringify(body),
     cache: 'no-store',
     signal,

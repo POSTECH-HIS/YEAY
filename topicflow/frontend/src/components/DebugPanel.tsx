@@ -20,6 +20,15 @@ export function DebugPanel({ session }: { session: Session | null }) {
         <dd>
           {rec?.context_turn_count ?? '—'} / {session?.turns.length ?? 0}
         </dd>
+        <dt>Mode</dt>
+        <dd>
+          {rec?.mode ?? session?.mode ?? '—'}
+          {rec?.personalization ? ` (${rec.personalization})` : ''}
+        </dd>
+        <dt>Interests sent</dt>
+        <dd>{rec?.used_interests?.length ? rec.used_interests.join(', ') : '—'}</dd>
+        <dt>Search</dt>
+        <dd>{session?.search ? `${session.search.status}: ${session.search.query}${session.search.cached ? ' (cache)' : ''}` : '—'}</dd>
         <dt>Request ID</dt>
         <dd>{rec?.request_id ?? '—'}</dd>
       </dl>
@@ -27,7 +36,9 @@ export function DebugPanel({ session }: { session: Session | null }) {
         <ol className="debug__list">
           {session.suggestions.map((s) => (
             <li key={s.topic}>
-              <b>{s.topic}</b> <code>{s.type}</code>
+              <b>{s.topic}</b> <code>{s.type}</code> <code>basis: {s.basis}</code>
+              {s.interest && <code> interest: {s.interest}</code>}
+              {s.video_id && <code> video: {s.video_id}</code>}
               <div>{s.reason ?? '—'}</div>
             </li>
           ))}

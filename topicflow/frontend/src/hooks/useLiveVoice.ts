@@ -1,6 +1,7 @@
 // Live Voice Lab state: connection, microphone, transcript (partial vs final), metrics and event log.
 // Audio stays in the browser until it is sent as PCM frames; nothing is recorded locally.
 
+import { authHeaders } from '../api/auth'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import workletUrl from '../audio/pcmCapture.worklet.ts?worker&url'
 import { LevelStore } from '../audio/levelStore'
@@ -200,7 +201,7 @@ export function useLiveVoice(onFinal?: (u: Utterance) => void, onSpeakerUpdate?:
   // ---- server status (model loading state), devices, permission ----
   const loadStatus = useCallback(async () => {
     try {
-      const res = await fetch('/api/voice/status', { cache: 'no-store' })
+      const res = await fetch('/api/voice/status', { cache: 'no-store', headers: authHeaders() })
       if (!res.ok) throw new Error(`status ${res.status}`) // an error body is not a VoiceStatus
       const body = (await res.json()) as VoiceStatus
       setStatus(body)
@@ -480,7 +481,7 @@ export function useLiveVoice(onFinal?: (u: Utterance) => void, onSpeakerUpdate?:
       try {
         const res = await fetch(`/api/voice/sessions/${encodeURIComponent(u.sessionId)}/utterances/${encodeURIComponent(u.id)}/speaker`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: authHeaders(true),
           body: JSON.stringify({ speaker: label }),
         })
         if (!res.ok) throw new Error(String(res.status))
