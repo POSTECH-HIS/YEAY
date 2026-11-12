@@ -104,9 +104,10 @@ VOLATILE = {"trace_id", "generated_at", "created_at", "updated_at", "server_time
             "displayed_at", "decided_at", "request_id", "at", "ts", "time", "timestamp", "shown_at", "expires_at", "sent_at",
             "last_used_at"}
 _MS = re.compile(r"(^|_)(ms|s|latency|seconds|duration)$")
-# Random ids (trace, decision, cue, session): replaced by placeholders numbered by first appearance, so references
-# between them (a cache hit's original_trace, a cue's decision_id) are still compared structurally.
-_RANDOM_ID = re.compile(r"^(?:[0-9a-f]{16}|[dc]_[0-9a-f]{8}|[A-Za-z0-9_-]{22})$")
+# Random ids (trace, decision, cue, session, rec-v2 suggestion = uuid4 hex[:10]): replaced by placeholders numbered
+# by first appearance, so references between them (a cache hit's original_trace, a cue's decision_id, a trace's final
+# suggestion) are still compared structurally.
+_RANDOM_ID = re.compile(r"^(?:[0-9a-f]{16}|[0-9a-f]{10}|[dc]_[0-9a-f]{8}|[A-Za-z0-9_-]{22})$")
 ID_KEYS = {"id", "original_trace", "state_trace", "decision_id", "cue_id", "session_id", "request_trace_id"}
 
 
