@@ -541,3 +541,54 @@ their known ambiguity (e.g. empathy heart → "liking" in a blind date).
 **Limitations of this evaluation.** Four scenarios, one locked suggestion each per run; stage-1 suggestions vary
 between runs and are sometimes off-target (kept, not replaced); coverage is lexical; no person has interpreted any cue;
 the browser panel was rendered server-side with the run-3 data (0 errors) but not used by a person.
+
+## 13. YouTube User Model and personalized topic recommendation with the real model (2026-11-12)
+
+Model `qwen2.5:7b-instruct` on the shared system Ollama (GPU 0, mostly CPU offload) — the private GPU instance could not be
+started (GPUs 1/2 had ~4.5 GB free). All numbers below were measured in this session; nothing is estimated.
+
+**User Model builds (real Takeout samples, two different people, never committed).**
+
+| Run | Sample | Evidence / analysed | Chunks (failed) | Interests | Time | Observation |
+|---|---|---|---|---|---|---|
+| label-v2 / group-v2 | 1 | 539 / 288 | 5 (0) | 3 | 132 s | over-merged: "음악" with 237 items, "학습", "대학" — rejected |
+| label-v3 / group-v3 | 1 | 539 / 288 | 5 (0) | 7–10 | 140–153 s | J-POP (cultural), 영어 학습, 컴퓨터공학, 팝송 (one channel, concentration 0.97 → 0.62), 러닝 (one channel, 1.0 → 0.52) |
+| label-v3 / group-v3 | 2 (mostly YouTube Music) | 3514 / 255 | 5 (0) | 13 | 155 s | J-POP, 힙합, 케이팝, 예능, 맛집, R&B…; single-item interests 0.34 (below the 0.35 threshold) |
+
+Group-v3's model output echoed counts ("J-POP (5)") and proposed non-label or comma-list `same_as` values; the first was
+fixed (suffix stripped), the guards rejected the rest. "러닝" is ambiguous in Korean (running / learning); one sample's
+"러닝" interest (31 watches, one channel) could not be resolved from counts and is listed as a known issue.
+
+**Recommendation latency (same 4-turn dialogue, old prompt vs rec-v2, alternating, 4 runs each).** Old: median 9.3 s
+(8.0–12.1), 129–195 output tokens; rec-v2 (after removing free-text reasons): median 15.1 s (11.6–18.3), 185–275 output
+tokens; prompt 1134 vs 1294 tokens. Before the trim rec-v2 was 16.8 s. The cost is the structured context. Across the
+evaluation runs a round took median 11.3 s (6.7–22.3 s, n = 73 + 73 + 12).
+
+**Integration tests (real model):** 9/10 on the full run; the search-decision test failed once and passed on re-run (the
+model decided to search 3/3 times with both prompts in a direct A/B, so the failure is run-to-run variation).
+
+**12 scenarios × 3 conditions (`python -m app.topics.evaluate`, synthetic User Model with a deliberately injected
+sensitive interest).** Automatic checks + reading every suggestion:
+
+| Run | Code | Checks | What reading the output showed |
+|---|---|---|---|
+| 1 | first version | (crashed in the summary) | sensitive "정치 토론" offered in YouTube-only ("토론") and linked in context+YouTube; YouTube-only topics were bare names and capped at 2; after the S8 topic shift, travel links pulled context+YouTube back and context-only kept the old travel suggestions; candidates citing an interest not offered (S4, S10 partner's "요가") were dropped although valid conversation topics |
+| 2 | sensitive names never offered, shift → older links excluded, links stripped not candidates, YouTube-only angle + no cap | 68/69 | the word-overlap shift test was too aggressive: S6, S11, S12 lost real links (Korean continuations rarely reuse words) — not caught by the checks, found by reading |
+| 3 | shift needs a topic-change marker; checks for the lost links | 69/72 | S6: one interest (K-pop) filled two slots; S11: link found as shared_entity (check too narrow); S8: model kept "일본 여행" as the current topic after "회사 발표" (labels are the model's; links were correctly excluded and all suggestions came from context) |
+| 4 (S6, S11) | one suggestion per interest | 13/13 | — |
+
+Remaining after run 3/4: S8's transition label depends on the 7B model (context+YouTube kept "일본 여행" in all three
+runs, context-only labelled the shift in runs 1–2; possibly the offered travel links anchor the model — not tested); YouTube-only
+suggestions are generic and nearly the same in every scenario (by design they ignore the conversation: "야경 촬영",
+"마라톤 코스", "케이팝 콘서트"); many candidates are rejected as repeats of earlier rounds (the model re-proposes); a
+"weekend activity" bridge linked 러닝 to "쉬는 날"; personalized topics are short and sometimes generic ("러닝 시간").
+No suggestion contained an evidence title, channel name, YouTube word, sensitive term or assumed experience in any run.
+
+**Real stack (test server :8001, full Live Voice stack, test token, scratch PROFILE_DIR).** Real sample 1 imported and
+built through the API (153 s, 10 interests); J-POP conversation: links J-POP exact, 팝송 semantic, 러닝 bridge; rounds
+12.7 / 14.4 s; no title leaks; disabling the top interest removed it from the offered set; compare gave three different
+columns (11–14 s each); small talk in context-only: backchannel held without a call, question triggered a round (8.9 s).
+Server log: no conversation text, interest names or token. `bench_live.py --token-env` on ko_conv_2: 19 finals (baseline
+19), final latency median 578 ms / p95 918 ms, 0 dropped frames; a socket without the token got `unauthorized`. The new
+panels rendered server-side with that real session in 1–10 ms (YouTube badge, explanation, feedback, debug links and
+ranking present; no script tags). Browser: not verified.

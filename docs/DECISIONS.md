@@ -347,3 +347,62 @@ decision was made; code is the source of truth if this log and the code disagree
   production Cue Engine and every existing prompt unchanged (golden replay identical). Real runs (EVALUATION §12) found and
   fixed eight defects in our deterministic layer; the 7B model often misses sentence counts and writes lines addressed
   to the partner (flagged invalid, not repaired). Revisit after a pictogram recognition study or with a larger model.
+
+### D27 · 2026-11-12 · One branch for YouTube + live voice; access token checked inside `session.start`
+- **Decision:** `feat/youtube-user-model` branches from `feat/encoding-density` (live voice, Cue Engine, Explorers) and
+  merges `feat/youtube-personalization` (Takeout extractor, profile slots, access token, optional YouTube search) — the
+  user chose this over porting pieces or extending the old branch. With `TOPICFLOW_ACCESS_TOKEN` set, the Live Voice
+  WebSocket requires the token as `session.start.token` (additive protocol field, never in the URL); every frontend
+  fetch adds the Bearer header (`frontend/src/api/auth.ts`).
+- **Rationale:** the research question needs real-time STT and the YouTube model in one system; D4 kept them apart only
+  while they were developed independently.
+- **Consequences:** PR order must put this branch after the stacked live-voice branches (or replace
+  `feat/youtube-personalization`). Integration tests drop the token from the real `.env` settings (they call the API
+  directly).
+
+### D28 · 2026-11-12 · Evidence-based User Model (v2) replaces the v1 profile
+- **Decision:** a new `app/usermodel` package: five multi-label categories (hobbies & activities, entertainment & media,
+  learning, cultural affinities, lifestyle), Evidence records, engagement types, explainable confidence (conf-v1), a
+  sensitive-topic hard filter, per-slot SQLite storage with an edit log, management API and UI. The v1 builder,
+  `personalization.py` and the v1 import/refresh/interest endpoints are removed; slots stay.
+- **Rationale:** v1 had one free-text category, raw signal counts, keywords for matching and no evidence ids, so a
+  recommendation could not be traced to records, confidence over-counted one channel, and watching was not separated
+  from doing. SQLite (stdlib, already used by Live Voice) holds thousands of evidence rows and small edits.
+- **Alternatives:** keep v1 and add fields (no evidence ids, two profile systems); JSON files (rewrite on every edit,
+  no edit log); an LLM-decided confidence (not explainable).
+- **Consequences:** a model is built by two LLM passes (label-v3 per 60-item chunk, group-v3 per 30 labels), ~140–155 s on
+  the shared system Ollama for the real samples. The first real run (label-v2/group-v2) over-merged everything into
+  "음악"; group-v3 only names synonyms and never folds a specific label into a broad one. Confidence weights are
+  unvalidated design values. Revisit after participants review their own models.
+
+### D29 · 2026-11-12 · Recommendation = deterministic retrieval and ranking around one LLM call (rec-v2)
+- **Decision:** retrieval (exact / shared entity / related topic / bridge table with fixed strengths) decides which ≤ 4
+  interests the model may see; one call returns a structured conversation analysis and ≤ 4 candidates citing turn
+  numbers and at most one offered interest id; deterministic hard filters (sensitive, disclosure, assumed experience,
+  unsupported link, repeats), additive ranking with a personal *bonus*, diversity and ≤ 2 personal results; explanations
+  are generated from stored counts, not by the model.
+- **Rationale:** the spec asks for traceable candidates and no forced personalization; letting the model see the whole
+  profile invites forced links, and model-written reasons are post-hoc. One call keeps latency bearable on this server.
+- **Alternatives:** a second LLM call for ranking/judging (doubles latency); embedding retrieval (no local embedding
+  model; would be a new download); model-written explanations (unverifiable).
+- **Consequences:** rec-v2 emits ~1.6–2× the output tokens of the old prompt: median 15.1 s vs 9.3 s on the same dialogue
+  (4 runs each, system Ollama with CPU offload). Free-text reasons were dropped to recover some of it. The private GPU
+  instance (0.95 s median for the old prompt, D17) is the fix once GPU memory allows. Bridges and lexicon are hand-made.
+
+### D30 · 2026-11-12 · Trigger policy instead of a round per turn
+- **Decision:** a round runs on: forced, first, question, changed interest links, ≥ 2 new content words, or 4 turns since
+  the last round; otherwise it is held and the shown suggestions stay. `RECOMMEND_TRIGGER=every_turn` keeps the old
+  behaviour for comparisons.
+- **Rationale:** every STT final used to cost a ~10–15 s call even for "응"; the spec asks for no fixed-interval or
+  per-utterance regeneration and allows a "no recommendation" state.
+- **Consequences:** fewer, later rounds; the max-gap fallback prevents long silences. Thresholds are untested with
+  people.
+
+### D31 · 2026-11-12 · Three experimental conditions on one pipeline
+- **Decision:** `context_only`, `youtube_only` (no conversation text in the prompt; same timing), `context_youtube`; per
+  session (`POST .../condition`, `/mode` kept and mapped); `compare` runs all three with identical inputs. Feedback
+  (used / helpful / not helpful) per suggestion in session memory.
+- **Rationale:** comparisons must differ only in the information given to the model (same model, options, schema,
+  ranking, timing); the main comparison is 1 vs 3.
+- **Consequences:** condition 2's topics are mostly bare interest names with the 7B model; acceptance is measured only
+  through the feedback chips until a study protocol exists.

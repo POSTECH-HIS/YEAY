@@ -1,7 +1,8 @@
 # TopicFlow — project context
 
-Last reviewed: 2026-10-20 (encoding density on `feat/encoding-density`, off `feat/maintenance-refactor`). Code is the source of truth. Design details:
-`docs/LIVE_VOICE.md`; measurements: `docs/EVALUATION.md`.
+Last reviewed: 2026-11-12 (YouTube User Model on `feat/youtube-user-model`, off `feat/encoding-density` with
+`feat/youtube-personalization` merged). Code is the source of truth. Design details: `docs/LIVE_VOICE.md`,
+`docs/USER_MODEL.md`; measurements: `docs/EVALUATION.md`.
 
 ## Research goals
 
@@ -20,8 +21,11 @@ towards live speech input (microphone → transcript → who-said-what) feeding 
 ```text
 MacBook Chrome ──SSH -L 8000:127.0.0.1:8000──▶ GPU server, FastAPI on 127.0.0.1:8000 (also serves the built React app)
                                                 │
-  Chat tab: typed A/B turns ──HTTP /api/sessions──▶ ConversationService (in-memory sessions)
-                                                │       └─▶ TopicRecommendationService ─▶ Ollama qwen2.5:7b-instruct (local)
+  Chat tab: typed A/B turns ──HTTP /api/sessions──▶ ConversationService (in-memory sessions, condition, trigger policy)
+                                                │       ├─▶ topics/retrieval (User Model × turns) ─▶ TopicRecommendationService (rec-v2)
+                                                │       │      ─▶ Ollama qwen2.5:7b-instruct (local) ─▶ topics/context + topics/rank
+                                                │       └─▶ UserModelService ─▶ SQLite PROFILE_DIR/profiles/<slot>/user_model.db
+  User Model (#profile): Takeout extract / saved Data API JSON ─HTTP /api/usermodel/import─▶ usermodel/pipeline ─▶ same Ollama
   Live Voice Lab: mic ─AudioWorklet─ 16 kHz PCM16 ─WS /api/voice/ws─▶ LiveVoiceSession (one per connection)
                                                 │       ├─▶ Silero VAD (CPU, ONNX) ─▶ utterance segmentation
                                                 │       ├─▶ SttScheduler ─▶ faster-whisper large-v3-turbo (GPU 1)
@@ -43,7 +47,9 @@ MacBook Chrome ──SSH -L 8000:127.0.0.1:8000──▶ GPU server, FastAPI on 
 | Area | Files | Role |
 |---|---|---|
 | App / config | `backend/app/main.py`, `config.py`, `__main__.py` | FastAPI app, limits, CORS, static frontend; settings from env / `backend/.env` |
-| Chat + topics | `conversation_service.py`, `session_store.py`, `recommender.py`, `ollama_client.py` | Text turns, in-memory sessions (TTL), LLM topic recommendations |
+| Chat + topics | `conversation_service.py`, `session_store.py`, `recommender.py`, `ollama_client.py`, `topics/` (`context.py`, `retrieval.py`, `rank.py`, `trigger.py`, `evaluate.py`) | Text and forwarded voice turns, in-memory sessions (TTL), three conditions, trigger policy, retrieval → one LLM call (rec-v2) → filters/ranking, traces, feedback |
+| User Model | `usermodel/` (`taxonomy.py`, `schemas.py`, `sources.py`, `pipeline.py`, `confidence.py`, `store.py`, `service.py`, `routes.py`), `profile_service.py`, `profile_store.py`, `profile_routes.py`, `tools/takeout_extract.py` | Evidence from Takeout / Data API responses / user lists → categorized interests with explainable confidence; per-slot SQLite; edits; profile slots |
+| Optional YouTube search | `youtube_search.py` | Data API search behind a flag (off by default), grounded regeneration |
 | Live Voice | `backend/app/voice/` | `protocol.py` (WS protocol v1, `UtteranceEvent`), `routes.py`, `session.py`, `vad.py`, `stt.py`, `scheduler.py`, `store.py`, `bus.py`, `service.py`, `diagnose.py` |
 | Diarization | `backend/app/voice/diarization.py`, `backend/diar/sortformer_worker.py`, `app/voice/diar_eval.py` | Worker process manager, speaker timeline, A/B identity manager, evaluation tool |
 | Cue Engine | `backend/app/cue/` | `state.py` (conversation state + evidence), `llm.py` (prompts, validation, visual graph), `engine.py` (gates, two-stage decision, lifecycle, staleness), `routes.py` (status, simulator, controls), `evaluate.py` (real-model scenario replay), `scenarios/` |
@@ -65,7 +71,8 @@ MacBook Chrome ──SSH -L 8000:127.0.0.1:8000──▶ GPU server, FastAPI on 
 
 | Purpose | Model | Where | Notes |
 |---|---|---|---|
-| Topic recommendation | `qwen2.5:7b-instruct` (Ollama, Q4_K_M) | system Ollama, GPU 0 (mostly CPU offload) | median 6.9 s (3.5–11.6 s, 14 calls, 2026-10-15) per recommendation on this server |
+| Topic recommendation | `qwen2.5:7b-instruct` (Ollama, Q4_K_M) | system Ollama, GPU 0 (mostly CPU offload) | rec-v2: median 15.1 s vs 9.3 s for the old prompt on the same dialogue (4 runs each, 2026-11-12); old prompt median 6.9 s in 2026-10-15 |
+| User Model build | same | same | label-v3 + group-v3, ~140–155 s per real Takeout sample (5 chunks) |
 | STT | faster-whisper `large-v3-turbo`, float16, CTranslate2 | GPU 1 | finals beam 5, partials greedy; whisper `vad_filter` off |
 | VAD | Silero VAD v6 (ONNX, bundled with faster-whisper) | CPU | 32 ms windows, streaming state per session |
 | Diarization | `nvidia/diar_streaming_sortformer_4spk-v2.1` (NeMo 3.0.0) | GPU 2, worker venv | chunk 6 + right context 7 frames (1.04 s input latency) |
@@ -172,6 +179,20 @@ Full setup (venvs, CUDA wheels, diarization env, eval data) is in `topicflow/REA
   unsupported / unavailable / error, reason, errors, warnings, data-only `spec`, `coverage`, `properties`, `rules`,
   `generator`, `baseline`), `generated` (raw model words), `config` (rules with kind, vocabulary, limits), trace fields;
   409 without a retained decomposition, 422 for another script/turn/speaker; limits clamped).
+- Chat recommendation (rec-v2, D29–D31): `POST /api/sessions/{id}/condition` (`{condition: context_only|youtube_only|
+  context_youtube, profile_speaker}`), `…/refresh` (round now), `…/feedback` (`{suggestion_id, action: used|helpful|
+  not_helpful|dismissed}`, memory only), `…/compare` (all three conditions, identical inputs, `conditions` map; old
+  `conversation`/`personalized` keys kept), `…/mode` kept (mapped). `SessionOut` adds `condition`, `profile_name`,
+  `context` (topics, transition, entities, expressed interests with speaker, questions, direction, opportunities);
+  debug only: `traces` (last 20 rounds: trigger/held, links, offered ids, raw candidates, ranking factors, rejections,
+  stage ms, final) and `feedback`. Suggestions add `id`, `source` (context|youtube), `explanation`; debug only:
+  `connection_type`, `context_turns`, `score`, `factors`, `engagement`. `RecommendationInfo` adds `condition`, `trigger`,
+  `held`; `personalization` ∈ used|no_profile|no_relevant_interest|insufficient_data|not_applicable.
+- User Model (`/api/usermodel`, access token; slots under `/api/profiles*`): `GET` (slots, job, model, legacy extract,
+  threshold), `POST /import` (Takeout extract | Data API subscription/video/playlistItem list response | user list; 5 MB),
+  `POST /rebuild`, `PATCH /interests/{i_xxxxxxxx}` (name, categories, related topics, confirm, participation, status,
+  visibility), `POST /interests` (manual), `DELETE /interests/{id}` (remembered as rejected), `GET /interests/{id}/evidence`,
+  `GET /edits`, `DELETE` (data of the active slot). Voice `session.start` accepts `token` (required when the server has one).
 - Downstream (cue engine) interface: `app.state.voice.bus.subscribe(async handler(UtteranceEvent))` and
   `bus.subscribe_revisions(...)`. `UtteranceEvent` = session_id, utterance_id, text, language, source
   (`asr`|`text`), speaker, speaker_status, speaker_confidence, audio_start_ms, audio_end_ms, event_time.
@@ -194,6 +215,10 @@ Full setup (venvs, CUDA wheels, diarization env, eval data) is in `topicflow/REA
   (default 600 traces; `EXPLORE_TRACE_PROMPTS=false` drops prompts), never on disk or in logs; no endpoint URL or
   credentials in them; clearable from the API. Run exports (with prompts only when ticked) are browser downloads.
 - Speaker embeddings exist only inside the diarization worker's memory for one session.
+- User Model (D28): evidence and interests in `PROFILE_DIR/profiles/<slot>/user_model.db` (0700/0600) behind the access
+  token; prompts get interest names / related topics / connection only (no titles); suggestions cannot contain evidence
+  titles, channel names or YouTube words (filtered); recommendation traces and feedback are session memory only; logs
+  carry counts and ids. Interests heard in conversation are never written into a User Model.
 - Limits: 1 s per frame, 5 s inbound queue, 4 voice sessions, 2 h per session, 8 s diarization backlog;
   chat: 500 chars/turn, 16 KB bodies, 100 sessions.
 
@@ -205,6 +230,6 @@ Full setup (venvs, CUDA wheels, diarization env, eval data) is in `topicflow/REA
 - Diarization adds ~0.15–0.5 s to final emission (finals wait up to `DIAR_FINAL_WAIT_MS` for speaker coverage).
 - Cue Engine: one evaluation per session at a time, one LLM request at a time (bounded wait, no queue); cue
   state is in memory per session; utterance → displayed cue ≈ 1.5–2.1 s on GPU 2.
-- Other branch: `feat/youtube-personalization` adds YouTube-Takeout-based personalization and an access token
-  (`TOPICFLOW_ACCESS_TOKEN`); when merging with Live Voice, the WebSocket must check the token inside
-  `session.start`, never in the URL.
+- `feat/youtube-personalization` is merged into `feat/youtube-user-model` (D27); the WebSocket checks the access token
+  inside `session.start`, never in the URL.
+- Recommendation rounds share the system Ollama with User Model builds; one round ≈ 11–18 s there (CPU offload).

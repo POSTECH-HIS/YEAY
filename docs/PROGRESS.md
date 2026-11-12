@@ -1,10 +1,21 @@
 # TopicFlow — progress
 
-Last updated: 2026-10-20. Status labels: **implemented** (code exists), **auto-tested** (automated tests pass),
+Last updated: 2026-11-12. Status labels: **implemented** (code exists), **auto-tested** (automated tests pass),
 **manual** (verified by a person in the browser), **unverified**. Measurements: `docs/EVALUATION.md`.
 
 ## Current State
 
+- `feat/youtube-user-model` (current branch, off `feat/encoding-density` at `5b4a1b6`, with `feat/youtube-personalization`
+  merged, D27):
+  - 2026-11-12 **YouTube User Model + context-aware personalized topic recommendation** (`docs/USER_MODEL.md`, D28–D31):
+    evidence-based User Model (five multi-label categories, engagement types, explainable confidence conf-v1, sensitive
+    hard filter, per-slot SQLite, confirm/participation/disable/share/rename/add/remove, rebuild keeps edits); sources:
+    Takeout extract, saved Data API responses, user lists, fixtures (live OAuth not implemented); recommendation pipeline
+    rec-v2 (structured conversation context, retrieval with exact/shared-entity/related/bridge links, one LLM call,
+    hard filters, explainable ranking, diversity, repetition handling, trigger policy), three conditions + compare,
+    feedback, debug traces; new UI (사용자 모델 screen, condition picker, explained cards, debug rounds). v1 profile
+    builder and keyword personalization retired. Implemented, auto-tested, real-model checked (EVALUATION §13);
+    **browser not verified**.
 - `main` (pushed): text chat for two speakers, in-memory sessions, local Ollama topic recommendations, mobile UI.
 - `feat/youtube-personalization` (pushed, 12 commits ahead of `main`, no PR yet): Takeout extractor, interest
   profiles, personalized mode, optional YouTube search, access token. Not reviewed recently.
@@ -90,6 +101,7 @@ Last updated: 2026-10-20. Status labels: **implemented** (code exists), **auto-t
 | 2026-10-17 | Evolution Explorer: candidate-validation refactor, evolution model + conditions, grounding fix, window tag, UI (six views), real-model integration test, docs | `abf0568`, `931f1df`, `9320fe2`, `fde3f80`, `2f37ae2`, `166ffa7`, docs commit |
 | 2026-10-18 | Generation Inspector + strategies + Fresh Inference: backend (traces, runs, strategy-v1, explain-v1), UI, docs | `b529887`, `b5bcc6d`, docs commit |
 | 2026-10-18 | strategy-v2: scaffold must end in a connective/particle; plain-ending check (invalid scaffolds 13–17 → 6–7 of 34) | see `git log` |
+| 2026-11-12 | YouTube User Model + rec-v2: merge, user model, pipeline, UI, real-run fixes, docs | `a579681`, `4b31261`, `95bad97`, `b747120`, `8def4f4`, `fd46e77`, `485ed95`, `b271b8c`, `29f6cfd`, docs commit |
 | 2026-10-20 | Encoding density: backend (pictograms, density, API), renderers, panel, three real runs → fixes, density-v3, docs | `56be595`, `fbdad0a`, `6179062`, `c424de8`, `e6eeed1`, `fe425dc`, `085f9e4`, `d558a19`, docs commit |
 | 2026-10-20 | Maintenance pass 2: harness, fixes, resampler + interest matching perf, dead code, docs | `20e133b`…(see `git log feat/maintenance-refactor`) |
 | 2026-10-19 | Representation Design Lab: backend (decomposition, rules, specs, preservation), v2 prompts after the first real run, UI, instruction-form check, docs | `5c19683`, `dd4951c`, `443d145`, `e993800`, docs commit |
@@ -112,6 +124,14 @@ Last updated: 2026-10-20. Status labels: **implemented** (code exists), **auto-t
 3. `feat/generation-inspector`: browser check by a person still open (README §8 check 7).
 
 ## Known Issues
+
+- YouTube User Model / rec-v2 (EVALUATION §13): rec-v2 rounds take ~11–18 s on the shared system Ollama (≈1.6× the old
+  prompt: more output tokens for the structured context); User Model builds ~2.5 min per real sample; only ~255–290
+  records per person are sampled, so evidence counts understate volume; Korean "러닝" is ambiguous (running /
+  learning) and the model may label learning content as running; bridges, synonyms, sensitive lexicon, engagement cues
+  and all weights are hand-made, unvalidated design values; condition 2 (YouTube only) mostly yields bare interest
+  names; the model's search decision varies run to run (one integration failure, passed on re-run); a partner model
+  (shared / complementary interests) is not implemented; no live OAuth connector; browser not verified.
 
 - Encoding density (EVALUATION §12): the 7B model often misses sentence counts and writes medium/high texts addressed
   to the partner ("당신이 …") — flagged invalid, never repaired; medium phrases often drop the action word; coverage is
@@ -141,8 +161,8 @@ Last updated: 2026-10-20. Status labels: **implemented** (code exists), **auto-t
 - Diarization venv: 6 advisories (fsspec 2025.12.0, hydra-core 1.3.2, lightning 2.4.0) pinned by NeMo 3.0.0, the
   latest release on 2026-10-15; torch (cu128 index) not auditable by pip-audit. Worker has no network surface.
 - Earlier commits contain the SSH host alias of the server in docs (not a credential; history not rewritten).
-- One backend unit-test failure was seen once while the machine was under benchmark load and could not be
-  reproduced (6 + 12 clean runs afterwards); watch for further intermittent failures.
+- Intermittent backend unit-test failure: one cause found and fixed on 2026-11-12 (evolution prefix test compared a
+  latency field); one more failure was seen once in ~10 runs under load and could not be identified.
 - Cue Explorer (v5, real model on six scenarios): categories are used loosely (collaboration in a blind date,
   clarification for "explain"); examples quoted inside a conversation can be taken as its topic (advisor
   meeting); a presenter can be told to share results that do not exist yet. Natural batch timing is wall-clock
@@ -177,6 +197,11 @@ Last updated: 2026-10-20. Status labels: **implemented** (code exists), **auto-t
 
 ## Next Steps
 
+0. YouTube User Model: browser check by a person (README §8 check 12); ask the two sample owners to review their own
+   models (wrong / missing interests, confidence plausibility) before any study; move recommendation to a GPU Ollama
+   instance when memory allows (latency); decide whether a partner model and an OAuth connector are needed for the
+   study; pilot the three conditions with the feedback chips and the EVALUATION §13 rubric.
+
 0. Encoding density: browser check by a person (README §8 check 11); pictogram recognition test before any icon-only or
    flow condition is shown to participants (rationale §10); consider a larger model for density texts (sentence counts,
    advice voice).
@@ -199,6 +224,22 @@ Last updated: 2026-10-20. Status labels: **implemented** (code exists), **auto-t
    (e.g. qwen2.5:14b on GPU 1 — check STT contention); partial-transcript early intervention.
 4. Optional: dedicated recommender instance (or aligned `num_ctx`) with quality re-check; split mixed-speaker
    utterances with word timestamps.
+
+## Verification (2026-11-12, YouTube User Model + rec-v2; details EVALUATION §13)
+
+| What | Result | Kind |
+|---|---|---|
+| Merge of `feat/youtube-personalization` | 11 conflicts resolved; token added to the voice socket and every frontend fetch; 309 backend tests passed after the merge | auto |
+| Backend unit tests | 342 passed (+20 user model, +27 pipeline/context/retrieval/rank/trigger, ported recommendation/search/profile tests, +6 regressions from real runs); a flaky evolution test (timing field) fixed; one further intermittent failure seen once in ~10 runs, not identified | auto |
+| Frontend tests, `tsc -b`, lint, build | 87 passed (+4 user-model view); clean; same `set-state-in-effect` warning pattern; main bundle 330 kB | auto |
+| Integration (real model, system Ollama) | 9/10, search-decision test passed on re-run | auto |
+| User Model on both real Takeout samples | 140–155 s, 0 failed chunks; v2 prompts over-merged → v3 | scripted + human reading |
+| 12 scenarios × 3 conditions | runs 1–4; 69/72 then 13/13 on the fixed scenarios; defects found and fixed listed in EVALUATION §13 | scripted + human reading |
+| Latency A/B (old prompt vs rec-v2) | median 9.3 s vs 15.1 s (4 runs each) | measured |
+| Real stack (:8001) | API build from a real sample, conditions, disable, compare, log clean; Live Voice bench with token: 19 finals as baseline | scripted |
+| Components with real data (SSR) | 4 panels, 1–10 ms | scripted |
+| Security | secret scan of every staged diff clean; no new dependencies; no titles/names/text/token in logs (tested + real log); test settings never touch real profiles | auto |
+| Browser | not verified | unverified |
 
 ## Verification (2026-10-20, encoding density)
 
