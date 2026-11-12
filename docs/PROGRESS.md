@@ -15,7 +15,7 @@ Last updated: 2026-11-12. Status labels: **implemented** (code exists), **auto-t
     hard filters, explainable ranking, diversity, repetition handling, trigger policy), three conditions + compare,
     feedback, debug traces; new UI (사용자 모델 screen, condition picker, explained cards, debug rounds). v1 profile
     builder and keyword personalization retired. Implemented, auto-tested, real-model checked (EVALUATION §13);
-    **browser not verified**.
+    **browser not verified**. Pushed 2026-11-12 (new remote branch, up to `070e0b1` + this note); no PR yet.
 - `main` (pushed): text chat for two speakers, in-memory sessions, local Ollama topic recommendations, mobile UI.
 - `feat/youtube-personalization` (pushed, 12 commits ahead of `main`, no PR yet): Takeout extractor, interest
   profiles, personalized mode, optional YouTube search, access token. Not reviewed recently.
