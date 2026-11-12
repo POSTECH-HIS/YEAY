@@ -18,10 +18,10 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
+from app.chat.service import ConversationService
+from app.chat.session_store import SessionStore
 from app.config import Settings
-from app.conversation_service import ConversationService
 from app.main import create_app
-from app.session_store import SessionStore
 from app.voice.diagnose import FIXTURES, cer
 
 pytestmark = pytest.mark.integration

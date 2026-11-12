@@ -7,11 +7,11 @@ import logging
 import httpx
 import pytest
 
-from app.conversation_service import ConversationService, RecommendationContext, RecommendationOutcome
+from app.chat.schemas import Turn
+from app.chat.service import ConversationService, RecommendationContext, RecommendationOutcome
+from app.chat.session_store import SessionStore, utcnow
 from app.ollama_client import OllamaClient
-from app.recommender import LLMOutput, TopicRecommendationService, build_messages
-from app.schemas import Turn
-from app.session_store import SessionStore, utcnow
+from app.topics.recommender import LLMOutput, TopicRecommendationService, build_messages
 from tests.conftest import make_client, make_settings
 
 RUNNING = [
@@ -300,7 +300,7 @@ def test_logs_contain_metadata_but_no_conversation_or_session_id(caplog):
 
 
 def test_context_char_budget_limits_prompt_size():
-    from app.recommender import CONTEXT_CHAR_BUDGET, select_recent_turns
+    from app.topics.recommender import CONTEXT_CHAR_BUDGET, select_recent_turns
 
     turns = ctx([("A", "가" * 500)] * 12).turns
     recent = select_recent_turns(turns, window=12)

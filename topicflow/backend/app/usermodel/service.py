@@ -14,7 +14,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from ..ollama_client import LLMError
-from ..profile_store import ProfileLibrary
+from ..profile.store import ProfileLibrary
 from . import confidence as conf
 from .pipeline import UserModelBuilder, engagement_for, interest_id_for
 from .schemas import Evidence, Interest, InterestCreate, InterestPatch, UserModel

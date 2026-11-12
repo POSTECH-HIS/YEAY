@@ -37,7 +37,7 @@ import httpx  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.config import Settings  # noqa: E402
-from app.conversation_service import ConversationService  # noqa: E402
+from app.chat.service import ConversationService  # noqa: E402
 from app.cue import engine as cue_engine_mod  # noqa: E402
 from app.cue import state as cue_state_mod  # noqa: E402
 from app.cue.engine import CueEngine, CueTiming  # noqa: E402
@@ -48,8 +48,8 @@ from app.explore.library import ScenarioLibrary  # noqa: E402
 from app.explore.service import ExploreService  # noqa: E402
 from app.main import create_app  # noqa: E402
 from app.ollama_client import OllamaClient  # noqa: E402
-from app.recommender import TopicRecommendationService  # noqa: E402
-from app.session_store import SessionStore  # noqa: E402
+from app.topics.recommender import TopicRecommendationService  # noqa: E402
+from app.chat.session_store import SessionStore  # noqa: E402
 from app.voice.protocol import UtteranceEvent  # noqa: E402
 
 MODEL = "qwen2.5:7b-instruct"

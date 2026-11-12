@@ -1,163 +1,98 @@
-"""FastAPI application: HTTP routes, limits, error mapping, Live Voice WebSocket and the built web app."""
+"""FastAPI application: builds the services, wires their routes, limits, error mapping and the built web app.
+
+Each feature registers its own routes (chat/, profile/, usermodel/, voice/, cue/, explore/); this module only
+assembles them, so the app factory reads top to bottom as "build services -> lifespan -> middleware -> routes".
+"""
 
 import asyncio
-import hmac
 import logging
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException, Path, Request, Response, status
+from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from .chat.routes import add_chat_routes
+from .chat.schemas import HealthOut, Limits
+from .chat.service import ConversationService
+from .chat.session_store import SessionStore
+from .chat.youtube_search import SearchGate, YouTubeClient, YouTubeSearchService
 from .config import Settings
 from .cue.engine import CueEngine, CueTiming
 from .cue.llm import CUE_NUM_CTX, CueLLM
 from .cue.routes import add_cue_routes
 from .explore.routes import add_explore_routes
 from .explore.service import ExploreService
-from .conversation_service import ConversationService, InvalidTurn, NoPlannedSearch, SuggestionNotFound, TurnLimitReached, outcome_info
+from .middleware import AccessTokenMiddleware, BodySizeLimitMiddleware
 from .ollama_client import OllamaClient
-from .profile_routes import add_profile_routes
-from .profile_service import ProfileService
-from .profile_store import ProfileLibrary
-from .recommender import TopicRecommendationService
-from .schemas import (
-    CompareItem,
-    CompareOut,
-    ConditionUpdate,
-    ErrorOut,
-    FeedbackIn,
-    HealthOut,
-    Limits,
-    ModeUpdate,
-    RecommendationInfo,
-    SessionOut,
-    Suggestion,
-    TurnCreate,
-)
-from .session_store import Session, SessionLimitReached, SessionNotFound, SessionStore
-from .voice.routes import add_voice_routes
-from .voice.service import LiveVoiceService, build_diarizer, build_engine
+from .profile.routes import add_profile_routes
+from .profile.service import ProfileService
+from .profile.store import ProfileLibrary
+from .topics.recommender import TopicRecommendationService
 from .usermodel.pipeline import UserModelBuilder
 from .usermodel.routes import IMPORT_PATH, add_usermodel_routes
 from .usermodel.service import UserModelService
-from .youtube_search import SearchGate, YouTubeClient, YouTubeSearchService
+from .voice.routes import add_voice_routes
+from .voice.service import LiveVoiceService, build_diarizer, build_engine
 
 logger = logging.getLogger("topicflow")
-
-SESSION_ID = Path(pattern=r"^[A-Za-z0-9_-]{8,64}$")
 
 # Health check hook: returns the LLM status string for /api/health
 LlmHealthCheck = Callable[[], Awaitable[str]]
 
 
-class BodySizeLimitMiddleware:
-    """Rejects request bodies larger than the limit (by header and by actual bytes read).
-    `overrides` maps exact paths to a different limit (the explorer's script import, the profile upload)."""
-
-    def __init__(self, app: ASGIApp, max_bytes: int, overrides: dict[str, int] | None = None):
-        self.app = app
-        self.default_max = max_bytes
-        self.overrides = overrides or {}
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http":
-            await self.app(scope, receive, send)
-            return
-        max_bytes = self.overrides.get(scope.get("path", ""), self.default_max)
-        length = dict(scope["headers"]).get(b"content-length")
-        if length is not None and (not length.isdigit() or int(length) > max_bytes):
-            response = JSONResponse({"detail": "request_too_large"}, status_code=413)
-            await response(scope, receive, send)
-            return
-
-        received = 0
-
-        async def limited_receive() -> Message:
-            nonlocal received
-            message = await receive()
-            if message["type"] == "http.request":
-                received += len(message.get("body", b""))
-                if received > max_bytes:
-                    raise HTTPException(status_code=413, detail="request_too_large")
-            return message
-
-        await self.app(scope, limited_receive, send)
+def _cue_endpoint(settings: Settings) -> tuple[str, str]:
+    """The cue endpoint/model; empty settings fall back to the main Ollama endpoint/model."""
+    return settings.cue_ollama_base_url or settings.ollama_base_url, settings.cue_model or settings.ollama_model
 
 
-class AccessTokenMiddleware:
-    """When a token is configured, every /api route except /api/health requires `Authorization: Bearer <token>`."""
-
-    def __init__(self, app: ASGIApp, token: str | None):
-        self.app = app
-        self.token = token.encode() if token else None
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if (
-            self.token is None
-            or scope["type"] != "http"
-            or scope["method"] == "OPTIONS"
-            or not scope["path"].startswith("/api/")
-            or scope["path"] == "/api/health"
-        ):
-            await self.app(scope, receive, send)
-            return
-        header = dict(scope["headers"]).get(b"authorization", b"")
-        scheme, _, supplied = header.partition(b" ")
-        if scheme.lower() != b"bearer" or not hmac.compare_digest(supplied.strip(), self.token):
-            response = JSONResponse({"detail": "unauthorized"}, status_code=401, headers={"WWW-Authenticate": "Bearer"})
-            await response(scope, receive, send)
-            return
-        await self.app(scope, receive, send)
-
-
-DEBUG_SUGGESTION_FIELDS = {"reason": None, "interest": None, "video_id": None, "connection_type": None, "context_turns": [],
-                           "score": None, "factors": None, "engagement": None}
-
-
-def _public_suggestions(suggestions: list[Suggestion], debug: bool) -> list[Suggestion]:
-    """User view: topic, type, source, explanation (+ ids). Model reasons, scores and links are debug only."""
-    if debug:
-        return list(suggestions)
-    return [s.model_copy(update=DEBUG_SUGGESTION_FIELDS) for s in suggestions]
-
-
-def _public_info(info: RecommendationInfo | None, debug: bool) -> RecommendationInfo | None:
-    if info is None or debug:
-        return info
-    hidden = {"request_id": None, "model": None, "latency_ms": None, "context_turn_count": None, "used_interests": None}
-    return info.model_copy(update=hidden)
-
-
-def to_session_out(session: Session, debug: bool, profile_name: str | None = None) -> SessionOut:
-    return SessionOut(
-        session_id=session.id,
-        created_at=session.created_at,
-        updated_at=session.updated_at,
-        turns=list(session.turns),
-        current_topic=session.current_topic,
-        suggestions=_public_suggestions(session.suggestions, debug),
-        recommendation=_public_info(session.recommendation, debug),
-        mode=session.mode,
-        profile_speaker=session.profile_speaker,
-        search=session.search,
-        condition=session.condition,
-        profile_name=profile_name if session.condition != "context_only" else None,
-        context=_public_context(session.context),
-        traces=list(session.traces) if debug else None,
-        feedback=list(session.feedback) if debug else None,
+def _build_cue(settings: Settings, cue: CueEngine | None) -> tuple[CueEngine | None, OllamaClient | None, dict]:
+    """Conversational Cue Engine: its own Ollama client (endpoint can be a separate instance on a free GPU), one
+    request at a time, bounded wait -> no unbounded inference queue. Fed by the voice bus and the simulator.
+    Returns (engine, client this app owns or None, status info for /api/cue/status)."""
+    if cue is not None:
+        return cue, None, {"model": cue.llm.model if cue.llm else None}
+    if not settings.cue_enabled:
+        return None, None, {}
+    base, model = _cue_endpoint(settings)
+    client = OllamaClient(base, model, settings.cue_timeout_s, max_concurrency=1, keep_alive=settings.cue_keep_alive)
+    timing = CueTiming(
+        min_utterances=settings.cue_min_utterances, cooldown_s=settings.cue_cooldown_s, display_s=settings.cue_display_s,
+        duplicate_window_s=settings.cue_duplicate_window_s, categories=settings.cue_categories, allow_force=settings.debug,
     )
+    engine = CueEngine(CueLLM(client), timing, window=settings.cue_context_utterances)
+    info = {"model": model, "endpoint": base, "timeout_s": settings.cue_timeout_s, "health": client.health,
+            "keep_alive": settings.cue_keep_alive, "warmup": {"state": "off"}}
+    return engine, client, info
 
 
-def _public_context(ctx) -> dict | None:
-    """Current / recent topics and the transition are shown to users; the rest only in the debug view."""
-    if ctx is None:
-        return None
-    return ctx.model_dump()
+async def _warm_cue_llm(client: OllamaClient, info: dict) -> None:
+    """Dedicated cue endpoint only: load the model now so the first decision does not pay the load
+    (measured 3.3-4.7 s after an unload, ~1 min on the instance's very first start)."""
+    info["state"] = "loading"
+    try:
+        info["ms"] = await client.load(options={"num_ctx": CUE_NUM_CTX})  # same context size as cue requests
+        info["state"] = "ready"
+        logger.info("cue llm warm (%s ms)", info["ms"])
+    except Exception as exc:  # the engine still works; the first decision just pays the load
+        info["state"], info["error"] = "failed", getattr(exc, "error_type", type(exc).__name__)
+        logger.warning("cue llm warm-up failed: %s", info["error"])
+
+
+def _build_explore(settings: Settings, explore: ExploreService | None) -> tuple[ExploreService | None, OllamaClient | None, dict]:
+    """Social Cue Representation Explorer: separate client object (own semaphore) on the cue endpoint/model, so its
+    requests use the same model residency and num_ctx (no Ollama reload) but never touch Cue Engine state."""
+    if explore is not None:
+        return explore, None, {"model": explore.client.model}
+    if not (settings.explore_enabled and settings.cue_enabled):
+        return None, None, {}
+    base, model = _cue_endpoint(settings)
+    client = OllamaClient(base, model, settings.explore_timeout_s, max_concurrency=1, keep_alive=settings.cue_keep_alive)
+    service = ExploreService(client, settings.explore_trace_prompts, settings.explore_trace_limit)
+    return service, client, {"model": model, "endpoint": base}
 
 
 def create_app(
@@ -204,60 +139,19 @@ def create_app(
         diar, diar_reason = build_diarizer(settings)
         voice = LiveVoiceService(settings, *build_engine(settings), diar=diar, diar_unavailable_reason=diar_reason)
 
-    # Conversational Cue Engine: its own Ollama client (endpoint can be a separate instance on a free GPU), one
-    # request at a time, bounded wait -> no unbounded inference queue. Fed by the voice bus and the simulator.
-    cue_client: OllamaClient | None = None
-    cue_info: dict = {}
-    if cue is None and settings.cue_enabled:
-        base = settings.cue_ollama_base_url or settings.ollama_base_url
-        model = settings.cue_model or settings.ollama_model
-        cue_client = OllamaClient(base, model, settings.cue_timeout_s, max_concurrency=1, keep_alive=settings.cue_keep_alive)
-        timing = CueTiming(
-            min_utterances=settings.cue_min_utterances, cooldown_s=settings.cue_cooldown_s, display_s=settings.cue_display_s,
-            duplicate_window_s=settings.cue_duplicate_window_s, categories=settings.cue_categories, allow_force=settings.debug,
-        )
-        cue = CueEngine(CueLLM(cue_client), timing, window=settings.cue_context_utterances)
-        cue_info = {"model": model, "endpoint": base, "timeout_s": settings.cue_timeout_s, "health": cue_client.health,
-                    "keep_alive": settings.cue_keep_alive, "warmup": {"state": "off"}}
-    elif cue is not None:
-        cue_info = {"model": cue.llm.model if cue.llm else None}
+    cue, cue_client, cue_info = _build_cue(settings, cue)
     if cue is not None:
         voice.cue = cue
         voice.bus.subscribe(cue.on_final_utterance)
         voice.bus.subscribe_revisions(cue.on_revision)
-
-    async def warm_cue_llm() -> None:
-        """Dedicated cue endpoint only: load the model now so the first decision does not pay the load
-        (measured 3.3-4.7 s after an unload, ~1 min on the instance's very first start)."""
-        info = cue_info["warmup"]
-        info["state"] = "loading"
-        try:
-            info["ms"] = await cue_client.load(options={"num_ctx": CUE_NUM_CTX})  # same context size as cue requests
-            info["state"] = "ready"
-            logger.info("cue llm warm (%s ms)", info["ms"])
-        except Exception as exc:  # the engine still works; the first decision just pays the load
-            info["state"], info["error"] = "failed", getattr(exc, "error_type", type(exc).__name__)
-            logger.warning("cue llm warm-up failed: %s", info["error"])
-
-    # Social Cue Representation Explorer: separate client object (own semaphore) on the cue endpoint/model, so its
-    # requests use the same model residency and num_ctx (no Ollama reload) but never touch Cue Engine state.
-    explore_client: OllamaClient | None = None
-    explore_info: dict = {}
-    if explore is None and settings.explore_enabled and settings.cue_enabled:
-        base = settings.cue_ollama_base_url or settings.ollama_base_url
-        model = settings.cue_model or settings.ollama_model
-        explore_client = OllamaClient(base, model, settings.explore_timeout_s, max_concurrency=1, keep_alive=settings.cue_keep_alive)
-        explore = ExploreService(explore_client, settings.explore_trace_prompts, settings.explore_trace_limit)
-        explore_info = {"model": model, "endpoint": base}
-    elif explore is not None:
-        explore_info = {"model": explore.client.model}
+    explore, explore_client, explore_info = _build_explore(settings, explore)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         await voice.start()
         warm = None
         if cue_client is not None and settings.cue_ollama_base_url and settings.cue_warmup:
-            warm = asyncio.create_task(warm_cue_llm())  # background: the server is usable meanwhile
+            warm = asyncio.create_task(_warm_cue_llm(cue_client, cue_info["warmup"]))  # background: the server is usable meanwhile
         yield
         if warm is not None:
             warm.cancel()
@@ -309,26 +203,6 @@ def create_app(
         return response
 
     # ---- error mapping (never leak internals or echo user input back) ----
-    @app.exception_handler(SessionNotFound)
-    async def _not_found(_: Request, __: SessionNotFound):
-        return JSONResponse({"detail": "session_not_found"}, status_code=404)
-
-    @app.exception_handler(SessionLimitReached)
-    async def _too_many_sessions(_: Request, __: SessionLimitReached):
-        return JSONResponse({"detail": "session_limit_reached"}, status_code=429)
-
-    @app.exception_handler(TurnLimitReached)
-    async def _too_many_turns(_: Request, __: TurnLimitReached):
-        return JSONResponse({"detail": "turn_limit_reached"}, status_code=409)
-
-    @app.exception_handler(NoPlannedSearch)
-    async def _no_search(_: Request, __: NoPlannedSearch):
-        return JSONResponse({"detail": "no_planned_search"}, status_code=409)
-
-    @app.exception_handler(InvalidTurn)
-    async def _invalid_turn(_: Request, exc: InvalidTurn):
-        return JSONResponse({"detail": exc.reason}, status_code=422)
-
     @app.exception_handler(RequestValidationError)
     async def _validation(_: Request, exc: RequestValidationError):
         fields = sorted({".".join(str(p) for p in e.get("loc", ()) if p != "body") for e in exc.errors()})
@@ -358,82 +232,7 @@ def create_app(
             ),
         )
 
-    errors = {404: {"model": ErrorOut}, 422: {"model": ErrorOut}}
-
-    def out(session: Session) -> SessionOut:
-        source = service.usermodel or usermodel
-        return to_session_out(session, settings.debug, source.active_name())
-
-    @app.exception_handler(SuggestionNotFound)
-    async def _no_suggestion(_: Request, __: SuggestionNotFound):
-        return JSONResponse({"detail": "suggestion_not_found"}, status_code=404)
-
-    @app.post("/api/sessions", response_model=SessionOut, status_code=201, responses={429: {"model": ErrorOut}})
-    async def create_session() -> SessionOut:
-        return out(service.create_session())
-
-    @app.get("/api/sessions/{session_id}", response_model=SessionOut, responses=errors)
-    async def get_session(session_id: str = SESSION_ID) -> SessionOut:
-        return out(service.get_session(session_id))
-
-    @app.delete("/api/sessions/{session_id}", status_code=204, responses=errors)
-    async def delete_session(session_id: str = SESSION_ID) -> Response:
-        service.delete_session(session_id)
-        return Response(status_code=status.HTTP_204_NO_CONTENT)
-
-    @app.post("/api/sessions/{session_id}/reset", response_model=SessionOut, responses=errors)
-    async def reset_session(session_id: str = SESSION_ID) -> SessionOut:
-        return out(service.reset_session(session_id))
-
-    @app.post(
-        "/api/sessions/{session_id}/turns",
-        response_model=SessionOut,
-        responses={**errors, 409: {"model": ErrorOut}},
-    )
-    async def add_turn(body: TurnCreate, session_id: str = SESSION_ID) -> SessionOut:
-        session = await service.add_turn(session_id, body.speaker, body.text, body.source)
-        return out(session)
-
-    @app.post("/api/sessions/{session_id}/mode", response_model=SessionOut, responses=errors)
-    async def set_mode(body: ModeUpdate, session_id: str = SESSION_ID) -> SessionOut:
-        session = await service.set_mode(session_id, body.mode, body.profile_speaker)
-        return out(session)
-
-    @app.post("/api/sessions/{session_id}/search", response_model=SessionOut, responses={**errors, 409: {"model": ErrorOut}})
-    async def run_search(session_id: str = SESSION_ID) -> SessionOut:
-        """Executes the search the recommender planned for this session (never runs on its own)."""
-        return out(await service.execute_search(session_id))
-
-    @app.post("/api/sessions/{session_id}/condition", response_model=SessionOut, responses=errors)
-    async def set_condition(body: ConditionUpdate, session_id: str = SESSION_ID) -> SessionOut:
-        """Experimental condition: context_only | youtube_only | context_youtube (re-runs the round)."""
-        return out(await service.set_condition(session_id, body.condition, body.profile_speaker))
-
-    @app.post("/api/sessions/{session_id}/refresh", response_model=SessionOut, responses=errors)
-    async def refresh(session_id: str = SESSION_ID) -> SessionOut:
-        """Runs a recommendation round now, regardless of the trigger policy."""
-        return out(await service.refresh(session_id))
-
-    @app.post("/api/sessions/{session_id}/feedback", response_model=SessionOut, responses=errors)
-    async def feedback(body: FeedbackIn, session_id: str = SESSION_ID) -> SessionOut:
-        """Research signal: a suggestion was used / rated / dismissed (memory only)."""
-        return out(service.add_feedback(session_id, body.suggestion_id, body.action))
-
-    @app.post("/api/sessions/{session_id}/compare", response_model=CompareOut, responses=errors)
-    async def compare(session_id: str = SESSION_ID) -> CompareOut:
-        """All three conditions on the same conversation (same model and options); the session is not changed."""
-        outcomes = await service.compare(session_id)
-        turn_count = len(service.get_session(session_id).turns)
-        items = {
-            condition: CompareItem(
-                current_topic=o.current_topic,
-                suggestions=_public_suggestions(o.suggestions, settings.debug),
-                recommendation=_public_info(outcome_info(o, turn_count), settings.debug),
-            )
-            for condition, o in outcomes.items()
-        }
-        return CompareOut(conversation=items.get("context_only"), personalized=items.get("context_youtube"), conditions=items)
-
+    add_chat_routes(app, service, usermodel, settings)
     add_profile_routes(app, profiles)
     add_usermodel_routes(app, usermodel)
 

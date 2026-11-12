@@ -8,9 +8,9 @@ profile builder (one LLM-built profile.json per slot) was retired in favour of t
 import re
 from collections.abc import Awaitable, Callable
 
-from .profile_schemas import ProfileJob, ProfileOut, ProfileSlotOut
-from .profile_store import ProfileLibrary
-from .usermodel.store import UserModelStore
+from ..usermodel.store import UserModelStore
+from .schemas import ProfileJob, ProfileOut, ProfileSlotOut
+from .store import ProfileLibrary
 
 
 class ProfileSlotNotFound(Exception):

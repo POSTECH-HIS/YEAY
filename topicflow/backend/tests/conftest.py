@@ -4,12 +4,12 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from app.chat.service import ConversationService
+from app.chat.session_store import SessionStore
 from app.config import Settings
-from app.conversation_service import ConversationService
 from app.main import create_app
-from app.profile_service import ProfileService
-from app.profile_store import ProfileLibrary
-from app.session_store import SessionStore
+from app.profile.service import ProfileService
+from app.profile.store import ProfileLibrary
 
 
 def make_settings(**overrides) -> Settings:

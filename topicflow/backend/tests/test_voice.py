@@ -11,9 +11,9 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from app.conversation_service import ConversationService
+from app.chat.service import ConversationService
+from app.chat.session_store import SessionStore
 from app.main import create_app
-from app.session_store import SessionStore
 from app.voice.bus import UtteranceBus, text_utterance
 from app.voice.protocol import SessionStart, UtteranceEvent
 from app.voice.scheduler import SttScheduler

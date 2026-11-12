@@ -18,7 +18,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError
 
-from ..profile_schemas import ExtractIn
+from ..profile.schemas import ExtractIn
 from .schemas import Evidence, SourceStatus, SourceType
 
 MAX_API_ITEMS = 5000

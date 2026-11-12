@@ -16,15 +16,15 @@ import time
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 
+from ..chat.service import ConversationService
+from ..chat.session_store import SessionStore
 from ..config import Settings
-from ..conversation_service import ConversationService
 from ..ollama_client import OllamaClient
-from ..recommender import PROMPT_VERSION, TopicRecommendationService
-from ..session_store import SessionStore
 from ..usermodel.confidence import compute
 from ..usermodel.schemas import Evidence, Interest, UserModel
 from ..usermodel.taxonomy import sensitive_reason
 from .rank import assumes_experience
+from .recommender import PROMPT_VERSION, TopicRecommendationService
 
 NOW = datetime(2026, 10, 1, tzinfo=timezone.utc)
 

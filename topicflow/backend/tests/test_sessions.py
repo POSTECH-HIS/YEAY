@@ -1,4 +1,4 @@
-from app.session_store import SessionNotFound, SessionStore
+from app.chat.session_store import SessionNotFound, SessionStore
 from tests.conftest import make_client, make_settings
 
 import pytest

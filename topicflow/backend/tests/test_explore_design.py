@@ -13,7 +13,8 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app.conversation_service import ConversationService
+from app.chat.service import ConversationService
+from app.chat.session_store import SessionStore
 from app.explore.design import DesignService
 from app.explore.encoding import COMPONENTS, LLMEncoding, build_specs, preservation
 from app.explore.planner import ACT_ICON, DEVICES, FAMILY_IDS, LAYOUTS, RULES, plan, referent_icon
@@ -23,7 +24,6 @@ from app.explore.semantics import RELATION_TYPES, LLMDecomposition, validate_dec
 from app.explore.service import ExploreService
 from app.main import create_app
 from app.ollama_client import OllamaClient
-from app.session_store import SessionStore
 from tests.conftest import make_settings
 from tests.test_explore import SCRIPT, candidate
 

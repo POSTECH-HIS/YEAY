@@ -12,7 +12,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from ..schemas import Turn
+from ..chat.schemas import Turn
 
 Transition = Literal["start", "continue", "shift", "return", "unknown"]
 MAX_HISTORY = 12

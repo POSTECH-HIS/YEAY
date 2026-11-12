@@ -15,7 +15,8 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app.conversation_service import ConversationService
+from app.chat.service import ConversationService
+from app.chat.session_store import SessionStore
 from app.explore.evolution import EvolutionService
 from app.explore.schemas import SuggestionIn
 from app.explore.script import parse_script
@@ -23,7 +24,6 @@ from app.explore.service import ExploreService
 from app.explore.trace import Trace, TraceStore
 from app.main import create_app
 from app.ollama_client import OllamaClient
-from app.session_store import SessionStore
 from tests.conftest import make_settings
 from tests.test_explore import SCRIPT, candidate, reps
 from tests.test_explore_evolution import EVO, SCRIPT as EVO_SCRIPT

@@ -7,10 +7,10 @@ import logging
 import httpx
 import pytest
 
-from app.conversation_service import ConversationService
-from app.recommender import output_model
-from app.session_store import SessionStore
-from app.youtube_search import SearchGate, YouTubeClient, YouTubeSearchService, is_similar, parse_items
+from app.chat.service import ConversationService
+from app.chat.session_store import SessionStore
+from app.chat.youtube_search import SearchGate, YouTubeClient, YouTubeSearchService, is_similar, parse_items
+from app.topics.recommender import output_model
 from tests.conftest import make_client, make_settings
 from tests.test_recommendation import FakeOllama, make_recommender, output
 from tests.test_topics import FakeSource, user_model

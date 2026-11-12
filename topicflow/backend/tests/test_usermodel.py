@@ -8,12 +8,12 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from fastapi.testclient import TestClient
 
-from app.conversation_service import ConversationService
+from app.chat.service import ConversationService
+from app.chat.session_store import SessionStore
 from app.main import create_app
 from app.ollama_client import LLMUnavailable
-from app.profile_service import ProfileService
-from app.profile_store import ProfileLibrary
-from app.session_store import SessionStore
+from app.profile.service import ProfileService
+from app.profile.store import ProfileLibrary
 from app.usermodel import confidence as conf
 from app.usermodel.pipeline import GROUP_SYSTEM, LABEL_SYSTEM, UserModelBuilder, engagement_for, select_evidence
 from app.usermodel.schemas import Evidence, InterestCreate, InterestPatch

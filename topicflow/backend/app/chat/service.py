@@ -7,7 +7,11 @@ topic recommendation is delegated to a separate recommender object.
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from .config import Settings
+from ..config import Settings
+from ..text import normalize_text
+from ..topics import retrieval, trigger
+from ..topics.context import ConversationContext
+from ..usermodel.schemas import Evidence, UserModel
 from .schemas import (
     CONDITION_TO_MODE,
     MODE_TO_CONDITION,
@@ -22,10 +26,6 @@ from .schemas import (
     Video,
 )
 from .session_store import Session, SessionStore, utcnow
-from .text import normalize_text
-from .topics import retrieval, trigger
-from .topics.context import ConversationContext
-from .usermodel.schemas import Evidence, UserModel
 from .youtube_search import MESSAGES as SEARCH_MESSAGES
 from .youtube_search import YouTubeSearchService, is_similar
 

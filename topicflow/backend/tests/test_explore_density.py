@@ -12,14 +12,14 @@ import logging
 import pytest
 from fastapi.testclient import TestClient
 
-from app.conversation_service import ConversationService
+from app.chat.service import ConversationService
+from app.chat.session_store import SessionStore
 from app.explore.density import (
     DENSITY_PROMPT_VERSION, LLMDensityText, RULES, build_matrix, components, reads_as_response, select, sentence_count,
 )
 from app.explore.pictograms import ACT_PICTOGRAM, OPERATORS, PICTOGRAMS, build_flow, choose_operator, icon_set
 from app.explore.schemas import ICONS, SOCIAL_ACTS
 from app.main import create_app
-from app.session_store import SessionStore
 from tests.conftest import make_settings
 from tests.test_explore_design import DECOMP, Fake, dec, decomposed, run, script
 

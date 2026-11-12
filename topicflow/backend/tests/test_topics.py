@@ -5,9 +5,9 @@ import asyncio
 import json
 from datetime import datetime, timedelta, timezone
 
-from app.conversation_service import ConversationService
-from app.schemas import Turn
-from app.session_store import SessionStore, utcnow
+from app.chat.schemas import Turn
+from app.chat.service import ConversationService
+from app.chat.session_store import SessionStore, utcnow
 from app.topics import context as tctx
 from app.topics import rank, retrieval, trigger
 from app.usermodel.confidence import compute

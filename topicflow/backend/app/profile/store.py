@@ -6,7 +6,7 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .profile_schemas import ExtractIn, Profile
+from .schemas import ExtractIn, Profile
 
 
 class ProfileStore:
@@ -50,7 +50,7 @@ class ProfileStore:
             return None
 
     def delete_all(self) -> None:
-        from .usermodel.store import UserModelStore  # the slot's User Model database goes with it
+        from ..usermodel.store import UserModelStore  # the slot's User Model database goes with it
 
         UserModelStore(self.dir).delete()
         for path in (self.profile_path, self.extract_path, self.profile_path.with_suffix(".tmp"), self.extract_path.with_suffix(".tmp")):

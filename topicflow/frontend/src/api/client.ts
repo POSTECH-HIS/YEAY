@@ -1,4 +1,4 @@
-// Typed client for the TopicFlow backend. Mirrors backend/app/schemas.py.
+// Typed client for the TopicFlow backend. Mirrors backend/app/chat/schemas.py.
 
 import { accessToken, authHeaders } from './auth'
 

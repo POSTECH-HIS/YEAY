@@ -14,7 +14,7 @@ as new content. `every_turn` mode keeps the previous behaviour (one round per tu
 import re
 from dataclasses import dataclass
 
-from ..schemas import Turn
+from ..chat.schemas import Turn
 from .context import is_question
 
 MIN_TURNS = 2

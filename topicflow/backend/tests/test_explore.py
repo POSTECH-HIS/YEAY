@@ -13,14 +13,14 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app.conversation_service import ConversationService
+from app.chat.service import ConversationService
+from app.chat.session_store import SessionStore
 from app.cue.engine import CueEngine, CueTiming
 from app.explore.schemas import SuggestionIn
 from app.explore.script import ScriptError, parse_script
 from app.explore.service import ExploreService, fidelity, ungrounded_icons
 from app.main import create_app
 from app.ollama_client import OllamaClient
-from app.session_store import SessionStore
 from tests.conftest import make_settings
 
 SCRIPT = """# 테스트용 가상 대화

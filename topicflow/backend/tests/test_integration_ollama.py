@@ -228,10 +228,10 @@ def test_user_model_build_on_synthetic_history(settings):
 
 
 def test_compare_conditions_with_user_model(settings):
-    from app.conversation_service import ConversationService
+    from app.chat.service import ConversationService
     from app.ollama_client import OllamaClient
-    from app.recommender import TopicRecommendationService
-    from app.session_store import SessionStore
+    from app.topics.recommender import TopicRecommendationService
+    from app.chat.session_store import SessionStore
     from tests.test_topics import FakeSource, user_model
 
     def run(texts, label):
@@ -269,10 +269,10 @@ def test_compare_conditions_with_user_model(settings):
 def test_search_decision_and_grounding_with_real_model(settings):
     from dataclasses import replace as dc_replace
 
-    from app.conversation_service import ConversationService
+    from app.chat.service import ConversationService
     from app.ollama_client import OllamaClient
-    from app.recommender import TopicRecommendationService
-    from app.session_store import SessionStore
+    from app.topics.recommender import TopicRecommendationService
+    from app.chat.session_store import SessionStore
     from tests.test_search import API_KEY, YT_OK, FakeYouTube, make_search
 
     def run(turns, label):

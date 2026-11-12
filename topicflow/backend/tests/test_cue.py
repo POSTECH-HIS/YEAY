@@ -13,14 +13,14 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from app.conversation_service import ConversationService
+from app.chat.service import ConversationService
+from app.chat.session_store import SessionStore
 from app.cue.engine import CueEngine, CueTiming
 from app.cue.llm import LLMResult, build_context, build_visual, conversation_language, validate_cue, CueInvalid
 from app.cue.routes import load_scenarios
 from app.cue.schemas import CueConfig, CueConfigUpdate, LLMCue, LLMDecision
 from app.main import create_app
 from app.ollama_client import LLMInvalidOutput, LLMTimeout
-from app.session_store import SessionStore
 from app.voice.protocol import SpeakerRevisionEvent, UtteranceEvent
 from tests.conftest import make_settings
 from tests.test_voice import START, FakeEngine, frames, receive_until, silence, tone

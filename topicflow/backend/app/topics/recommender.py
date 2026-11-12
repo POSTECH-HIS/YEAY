@@ -23,12 +23,12 @@ from functools import lru_cache
 
 from pydantic import BaseModel, Field, ValidationError, create_model
 
-from .conversation_service import RecommendationContext, RecommendationOutcome
-from .ollama_client import LLMError, LLMInvalidOutput, OllamaClient
-from .schemas import Suggestion, SuggestionType, Turn
-from .text import FOREIGN_SCRIPT, HANGUL, clean_topic, normalize_topic, sanitize_for_prompt
-from .topics import context as tctx
-from .topics import rank as trank
+from ..chat.schemas import Suggestion, SuggestionType, Turn
+from ..chat.service import RecommendationContext, RecommendationOutcome
+from ..ollama_client import LLMError, LLMInvalidOutput, OllamaClient
+from ..text import FOREIGN_SCRIPT, HANGUL, clean_topic, normalize_topic, sanitize_for_prompt
+from . import context as tctx
+from . import rank as trank
 
 metrics_log = logging.getLogger("topicflow.metrics")
 

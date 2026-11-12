@@ -8,11 +8,11 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from app.conversation_service import ConversationService
+from app.chat.service import ConversationService
+from app.chat.session_store import SessionStore
 from app.main import create_app
-from app.profile_service import ProfileService
-from app.profile_store import ProfileLibrary
-from app.session_store import SessionStore
+from app.profile.service import ProfileService
+from app.profile.store import ProfileLibrary
 from app.usermodel.pipeline import UserModelBuilder
 from app.usermodel.service import Busy, UserModelService
 from tests.conftest import make_settings

@@ -6,8 +6,8 @@ The User Model itself (import, interests, evidence, edits) is under /api/usermod
 from fastapi import FastAPI, Path, Request
 from fastapi.responses import JSONResponse
 
-from .profile_schemas import ProfileOut, ProfileSlotIn
-from .profile_service import ProfileService, ProfileSlotNotFound, TooManyProfiles
+from .schemas import ProfileOut, ProfileSlotIn
+from .service import ProfileService, ProfileSlotNotFound, TooManyProfiles
 
 PROFILE_ID = Path(pattern=r"^[a-f0-9]{8}$")
 

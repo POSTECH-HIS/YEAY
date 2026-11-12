@@ -22,11 +22,11 @@ sys.path.insert(0, str(BACKEND))
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.config import Settings  # noqa: E402
-from app.conversation_service import ConversationService  # noqa: E402
+from app.chat.service import ConversationService  # noqa: E402
 from app.explore.service import ExploreService  # noqa: E402
 from app.main import create_app  # noqa: E402
 from app.ollama_client import OllamaClient  # noqa: E402
-from app.session_store import SessionStore  # noqa: E402
+from app.chat.session_store import SessionStore  # noqa: E402
 
 MODEL = "qwen2.5:7b-instruct"
 ORIGIN = "http://127.0.0.1:5173"

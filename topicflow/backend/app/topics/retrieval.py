@@ -13,7 +13,7 @@ a partner's mention makes the topic shared, it never makes it the user's interes
 import re
 from dataclasses import dataclass, field
 
-from ..schemas import Turn
+from ..chat.schemas import Turn
 from ..usermodel.confidence import MIN_CONFIDENCE_FOR_RECOMMENDATION
 from ..usermodel.schemas import Interest, UserModel
 from ..usermodel.taxonomy import BRIDGES, DOMAIN_CUES, aliases_of, norm_key, sensitive_reason
