@@ -86,7 +86,7 @@ async def run(args) -> dict:
     stopped = None
     sampling = asyncio.create_task(sampler())
     async with websockets.connect(args.url, origin=args.origin, max_size=2**22) as ws:
-        await ws.send(json.dumps({"type": "session.start", "protocol": 1, "language": "auto", "diarization": True,
+        await ws.send(json.dumps({"type": "session.start", "protocol": 1, "language": "auto", "diarization": True, **({"token": os.environ[args.token_env]} if args.token_env else {}),
                                   "cue": {"assisted_speaker": args.assisted}, "client": {"chunk_ms": 40}}))
         ready = json.loads(await ws.recv())
         counts[ready["type"]] += 1
@@ -168,6 +168,7 @@ def main() -> None:
     p.add_argument("--url", default="ws://localhost:8001/api/voice/ws")
     p.add_argument("--origin", default=None, help="default: http://<host:port of --url>")
     p.add_argument("--assisted", default="A")
+    p.add_argument("--token-env", default=None, help="name of an env var holding TOPICFLOW_ACCESS_TOKEN (sent in session.start)")
     p.add_argument("--force-cue", action="store_true", help="send cue.force at the end (TOPICFLOW_DEBUG servers)")
     p.add_argument("--force-wait", type=float, default=6.0)
     args = p.parse_args()
