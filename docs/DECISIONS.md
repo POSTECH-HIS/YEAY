@@ -406,3 +406,17 @@ decision was made; code is the source of truth if this log and the code disagree
   ranking, timing); the main comparison is 1 vs 3.
 - **Consequences:** condition 2's topics are mostly bare interest names with the 7B model; acceptance is measured only
   through the feedback chips until a study protocol exists.
+
+### D32 · 2026-11-12 · Backend package layout: one package per feature, main.py only assembles
+- **Decision:** the loose top-level backend modules are grouped by feature: `app/chat/` (`service.py` = former
+  `conversation_service.py`, `session_store.py`, `schemas.py`, `youtube_search.py`, new `routes.py` with the
+  `/api/sessions` routes that lived in `main.py`), `app/profile/` (former `profile_{routes,schemas,service,store}.py`),
+  `app/topics/recommender.py` (former `app/recommender.py`). Shared text helpers (`clean_topic`, `normalize_topic`,
+  `sanitize_for_prompt`, `FOREIGN_SCRIPT`, `HANGUL`, `normalize_text`) move to `app/text.py`; the two ASGI middlewares to
+  `app/middleware.py`; `main.py` keeps `create_app` with `_build_cue` / `_build_explore` helpers. No shim modules: every
+  importer (app, tests, scripts) was rewritten. Requested by the user ("전체적으로 리팩토링", scope chosen: backend structure).
+- **Rationale:** the Cue Engine and every Explorer module imported private helpers from the topic recommender, and
+  `main.py` mixed app assembly with one feature's routes; every other feature already registered its own routes.
+- **Consequences:** old import paths (`app.conversation_service`, `app.recommender`, `app.profile_*`, ...) no longer
+  exist; behaviour unchanged (unit tests + golden replay, PROGRESS 2026-11-12). Frontend and large-module splits
+  (`explore/service.py`, `voice/diarization.py`) were deliberately left out of scope.

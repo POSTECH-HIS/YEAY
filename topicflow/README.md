@@ -68,7 +68,11 @@ flowchart LR
 
 ```
 topicflow/
-├── backend/app/          FastAPI: main.py(앱), config.py(설정), 대화·주제 추천(conversation_service, recommender, ollama_client)
+├── backend/app/          FastAPI: main.py(앱 조립), middleware.py, config.py(설정), ollama_client.py, text.py(공용 텍스트 처리)
+│   ├── chat/             대화 탭: service(발화·세션), session_store, schemas, routes, youtube_search
+│   ├── topics/           주제 추천: recommender(rec-v2), context, retrieval, rank, trigger, evaluate
+│   ├── profile/ usermodel/  프로필 슬롯과 YouTube 사용자 모델
+│   ├── explore/          Cue Explorer · Evolution Explorer · 표현 설계 공간
 │   ├── voice/            Live Voice: protocol, routes, session, vad, stt, scheduler, diarization, store, bus, service, 진단·평가 도구
 │   └── cue/              단서 엔진: state, llm(프롬프트·검증·관계도), engine(판단·생명주기), routes, evaluate, scenarios/
 ├── backend/diar/         화자 분리 워커 (backend/.venv-diar에서 실행)

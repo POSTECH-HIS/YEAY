@@ -5,7 +5,11 @@ Last updated: 2026-11-12. Status labels: **implemented** (code exists), **auto-t
 
 ## Current State
 
-- `feat/youtube-user-model` (current branch, off `feat/encoding-density` at `5b4a1b6`, with `feat/youtube-personalization`
+- `feat/backend-structure` (current branch, off `feat/youtube-user-model` at `3880b89`): 2026-11-12 **backend package
+  layout** (D32): `app/chat/`, `app/profile/`, `app/topics/recommender.py`, shared text helpers in `app/text.py`,
+  middlewares in `app/middleware.py`, chat routes out of `main.py` (448 → 247 lines). Behaviour unchanged (golden replay
+  identical, see Verification 2026-11-12 backend structure). Golden normaliser now also maps rec-v2 suggestion ids.
+- `feat/youtube-user-model` (off `feat/encoding-density` at `5b4a1b6`, with `feat/youtube-personalization`
   merged, D27):
   - 2026-11-12 **YouTube User Model + context-aware personalized topic recommendation** (`docs/USER_MODEL.md`, D28–D31):
     evidence-based User Model (five multi-label categories, engagement types, explainable confidence conf-v1, sensitive
@@ -224,6 +228,18 @@ Last updated: 2026-11-12. Status labels: **implemented** (code exists), **auto-t
    (e.g. qwen2.5:14b on GPU 1 — check STT contention); partial-transcript early intervention.
 4. Optional: dedicated recommender instance (or aligned `num_ctx`) with quality re-check; split mixed-speaker
    utterances with word timestamps.
+
+## Verification (2026-11-12, backend structure refactor, D32)
+
+| What | Result | Kind |
+|---|---|---|
+| Backend unit tests | 342 passed, 21 integration deselected — same count before and after (no tests added or removed; imports rewritten) | auto |
+| Frontend tests / `tsc -b` | 87 passed / clean (only a comment changed in `api/client.ts`) | auto |
+| Golden record (pre-refactor `3880b89`, git worktree) | 340 model exchanges, 2519 s, private test Ollama on GPU 1 :11436 (`qwen2.5:7b-instruct`, Ollama 0.34.2; ~4 GB free → partly CPU, ~22 tok/s) | scripted |
+| Golden replay, refactored code | 18/18 sections identical, 0 misses, 0 unused answers (two runs). First replay showed the two `chat/*` sections differing **also for the unchanged base code**: rec-v2 suggestion ids (`uuid4().hex[:10]`) were not normalised. Fixed in the script; with the same normaliser base and refactored outputs are identical | scripted |
+| Real stack (STT, diarization, live cue) | not re-run: no voice/cue/model-serving code changed, only import paths; prompts byte-identical per golden replay | unverified on real stack |
+| Integration tests (`-m integration`) | not run (GPU 1/2 had ~4 GB free each) | unverified |
+| Security | secret scan of every staged diff clean; no new dependencies; no data/DB/`.env` files staged | auto |
 
 ## Verification (2026-11-12, YouTube User Model + rec-v2; details EVALUATION §13)
 

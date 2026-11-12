@@ -38,7 +38,7 @@ Module boundaries (separate from audio / STT / diarization / Cue Engine, which a
 | `topics/rank.py` | filtering, ranking, diversity, explanations |
 | `topics/trigger.py` | when a round runs |
 | `topics/evaluate.py` | 12-scenario real-model evaluation (all three conditions) |
-| `recommender.py`, `conversation_service.py` | prompt + generation; orchestration, conditions, traces, feedback |
+| `topics/recommender.py`, `chat/service.py` | prompt + generation; orchestration, conditions, traces, feedback |
 | `frontend/src/components/UserModelView.tsx`, `TopicPanel.tsx`, `ConditionControl.tsx`, `ComparePanel.tsx`, `DebugPanel.tsx`, `usermodel/view.ts` | UI |
 
 What existed before (audit, 2026-11-12): the chat recommender (deepening / bridging / transition, one LLM call per

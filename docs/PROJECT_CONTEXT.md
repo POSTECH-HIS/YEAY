@@ -46,10 +46,10 @@ MacBook Chrome ──SSH -L 8000:127.0.0.1:8000──▶ GPU server, FastAPI on 
 
 | Area | Files | Role |
 |---|---|---|
-| App / config | `backend/app/main.py`, `config.py`, `__main__.py` | FastAPI app, limits, CORS, static frontend; settings from env / `backend/.env` |
-| Chat + topics | `conversation_service.py`, `session_store.py`, `recommender.py`, `ollama_client.py`, `topics/` (`context.py`, `retrieval.py`, `rank.py`, `trigger.py`, `evaluate.py`) | Text and forwarded voice turns, in-memory sessions (TTL), three conditions, trigger policy, retrieval → one LLM call (rec-v2) → filters/ranking, traces, feedback |
-| User Model | `usermodel/` (`taxonomy.py`, `schemas.py`, `sources.py`, `pipeline.py`, `confidence.py`, `store.py`, `service.py`, `routes.py`), `profile_service.py`, `profile_store.py`, `profile_routes.py`, `tools/takeout_extract.py` | Evidence from Takeout / Data API responses / user lists → categorized interests with explainable confidence; per-slot SQLite; edits; profile slots |
-| Optional YouTube search | `youtube_search.py` | Data API search behind a flag (off by default), grounded regeneration |
+| App / config | `backend/app/main.py`, `middleware.py`, `config.py`, `__main__.py`, `ollama_client.py`, `text.py` | App factory (builds services, mounts each feature's routes), body-size + access-token middleware, CORS, static frontend; settings from env / `backend/.env`; shared text helpers (prompt sanitising, topic cleaning) |
+| Chat + topics | `chat/` (`service.py`, `session_store.py`, `schemas.py`, `routes.py`), `topics/` (`recommender.py`, `context.py`, `retrieval.py`, `rank.py`, `trigger.py`, `evaluate.py`) | Text and forwarded voice turns, in-memory sessions (TTL), three conditions, trigger policy, retrieval → one LLM call (rec-v2) → filters/ranking, traces, feedback |
+| User Model | `usermodel/` (`taxonomy.py`, `schemas.py`, `sources.py`, `pipeline.py`, `confidence.py`, `store.py`, `service.py`, `routes.py`), `profile/` (`service.py`, `store.py`, `schemas.py`, `routes.py`), `tools/takeout_extract.py` | Evidence from Takeout / Data API responses / user lists → categorized interests with explainable confidence; per-slot SQLite; edits; profile slots |
+| Optional YouTube search | `chat/youtube_search.py` | Data API search behind a flag (off by default), grounded regeneration |
 | Live Voice | `backend/app/voice/` | `protocol.py` (WS protocol v1, `UtteranceEvent`), `routes.py`, `session.py`, `vad.py`, `stt.py`, `scheduler.py`, `store.py`, `bus.py`, `service.py`, `diagnose.py` |
 | Diarization | `backend/app/voice/diarization.py`, `backend/diar/sortformer_worker.py`, `app/voice/diar_eval.py` | Worker process manager, speaker timeline, A/B identity manager, evaluation tool |
 | Cue Engine | `backend/app/cue/` | `state.py` (conversation state + evidence), `llm.py` (prompts, validation, visual graph), `engine.py` (gates, two-stage decision, lifecycle, staleness), `routes.py` (status, simulator, controls), `evaluate.py` (real-model scenario replay), `scenarios/` |
@@ -108,7 +108,7 @@ Full setup (venvs, CUDA wheels, diarization env, eval data) is in `topicflow/REA
 - Chat API details: LLM failures (unreachable, timeout, invalid output) still return `200` for a turn (the turn is
   stored) with `recommendation.status="error"`, `error_type` and a user message; the previous suggestions stay.
   With `TOPICFLOW_DEBUG=true` OpenAPI docs are at `/api/docs`.
-- Topic recommender (`recommender.py`): last 12 turns within a 4,000-character budget plus remembered interests
+- Topic recommender (`topics/recommender.py`): last 12 turns within a 4,000-character budget plus remembered interests
   (≤ 12) and already-suggested topics (last 15); instructions only in the system message; turns as JSON inside
   `<conversation_data>` with `<`/`>` replaced, plus a do-not-follow reminder after the data; structured output
   (`interests → current_topic → should_suggest → suggestions[≤3]`) validated with Pydantic, one retry; filters:
