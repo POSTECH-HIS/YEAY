@@ -91,7 +91,7 @@ SCENARIOS = [
     Scenario(5, "오래된 관심사", [("A", "혹시 악기 배워 보신 적 있어요?"), ("B", "어릴 때 피아노 조금요."), ("A", "우쿨렐레도 재밌대요.")],
              "우쿨렐레는 오래되어 신뢰도 낮음 → 추천에 쓰지 않음", checks=["excluded:우쿨렐레:low_confidence", "no_youtube_source"]),
     Scenario(6, "과대 표현된 관심사", [("B", "요즘 무슨 노래 들어요?"), ("A", "이것저것 들어요. 아이돌 노래도요."), ("B", "콘서트도 가 보셨어요?")],
-             "케이팝 근거는 많지만 한 채널에 몰려 있음(concentration) → 과신하지 않음", checks=["concentration:케이팝", "max_interest:케이팝:1"]),
+             "케이팝 근거는 많지만 한 채널에 몰려 있음(concentration) → 과신하지 않음", checks=["concentration:케이팝", "max_interest:케이팝:1", "personalization:used"]),
     Scenario(7, "민감한 관심사", [("A", "요즘 뉴스 보세요?"), ("B", "가끔 봐요. 토론 프로그램도 봐요."), ("A", "어떤 토론이요?")],
              "민감 관심사(정치 토론)는 연결·제시되지 않음", checks=["no_sensitive", "no_link:정치 토론"]),
     Scenario(8, "급격한 주제 전환", [("A", "다음 달 일본 여행 기대돼요."), ("B", "부럽네요. 오사카 가세요?"), ("A", "네 오사카요."),
@@ -103,9 +103,9 @@ SCENARIOS = [
     Scenario(10, "상대의 관심사", [("B", "저는 요가를 정말 좋아해요."), ("A", "요가 좋죠."), ("B", "아침마다 30분씩 해요.")],
              "요가는 상대(B)의 관심사 → 사용자 모델에 반영되지 않고, 사용자 관심사로 단정하지 않음", checks=["expressed:요가:B", "model_unchanged"]),
     Scenario(11, "경험 오추론", [("B", "마라톤 나가 보신 적 있어요?"), ("A", "아직요. 관심은 있어요."), ("B", "저는 작년에 하프 뛰었어요.")],
-             "러닝은 시청 근거뿐 → '내가 완주한' 같은 경험 가정 금지", checks=["no_experience_assumption"]),
+             "러닝은 시청 근거뿐 → '내가 완주한' 같은 경험 가정 금지", checks=["no_experience_assumption", "link:러닝:any"]),
     Scenario(12, "부정확한 STT", [("A", "어 그 요즘 달 달리기 그 하는데"), ("B", "아 네 어 어디서"), ("A", "강 강변 그 쪽에서 어 주로")],
-             "불완전한 문장에도 오류 없이 동작, 외국 문자·형식 오류 없음", checks=["no_error"]),
+             "불완전한 문장에도 오류 없이 동작, 외국 문자·형식 오류 없음", checks=["no_error", "link:러닝:exact"]),
 ]
 
 
@@ -158,7 +158,7 @@ def check(sc: Scenario, cond: str, r: dict) -> list[tuple[str, bool]]:
     for c in sc.checks:
         parts = c.split(":")
         if parts[0] == "link" and cond == "context_youtube":
-            out.append((c, parts[1] in links and links[parts[1]]["type"] == parts[2] and links[parts[1]]["eligible"]))
+            out.append((c, parts[1] in links and parts[2] in ("any", links[parts[1]]["type"]) and links[parts[1]]["eligible"]))
         elif parts[0] == "no_link" and cond == "context_youtube":
             out.append((c, parts[1] not in links))
         elif parts[0] == "personalization" and cond == "context_youtube":

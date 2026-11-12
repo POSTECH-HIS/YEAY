@@ -13,7 +13,8 @@ Ranking (weights are unvalidated design values; personal support is a bonus that
 interest with enough evidence, so personalization does not always win):
   base  = 0.40*relevance + 0.25*naturalness + 0.20*novelty + 0.15*potential
   score = base + 0.15*support*reliability   (support = interest confidence x connection strength)
-Diversity: greedy selection; a candidate sharing an interest or most words with a picked one is penalized 0.2.
+Diversity: greedy selection; a candidate sharing an interest or most words with a picked one is penalized 0.2;
+at most one suggestion per interest per round.
 """
 
 import re
@@ -172,6 +173,9 @@ def rank(candidates: list[Candidate], *, links: list[InterestLink], model: UserM
         best = alive.pop(0)
         if any(similar(best.topic, p.topic, 0.6) for p in picked):
             best.rejected = "duplicate"
+            continue
+        if best.link is not None and any(p.link is not None and p.link.interest_id == best.link.interest_id for p in picked):
+            best.rejected = "same_interest"  # one interest never fills a round (evaluation run 3, S6)
             continue
         if condition == "context_youtube" and best.link is not None and sum(1 for p in picked if p.link is not None) >= MAX_PERSONAL:
             best.rejected = "personal_limit"

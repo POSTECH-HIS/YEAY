@@ -137,13 +137,21 @@ def retrieve(model: UserModel | None, turns: list[Turn], ctx: ConversationContex
     return eligible[:MAX_LINKS], considered
 
 
+SHIFT_MARKERS = ("근데", "그런데", "그나저나", "아 맞다", "참 그리고", "그건 그렇고", "다른 얘긴데", "다른 이야기")
+
+
 def topic_shifted(turns: list[Turn]) -> bool:
-    """The newest turn shares no content word with the three before it and brings >= 2 of its own."""
+    """Conservative: the newest turn opens with/contains a topic-change marker ("아 근데 …") AND shares no content
+    word with the three turns before it. Word overlap alone is not enough in Korean: continuations often reuse no
+    exact word ("마라톤" -> "하프 뛰었어요"); the first evaluation run lost real links that way."""
     from .trigger import content_words, is_backchannel  # local: trigger imports context only
 
     if len(turns) < 3 or is_backchannel(turns[-1].text):
         return False
-    last = content_words(turns[-1].text)
+    text = turns[-1].text
+    if not any(m in text for m in SHIFT_MARKERS):
+        return False
+    last = content_words(text)
     before: set[str] = set()
     for t in turns[-4:-1]:
         before |= content_words(t.text)

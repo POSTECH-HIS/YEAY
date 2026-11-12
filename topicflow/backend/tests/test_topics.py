@@ -190,6 +190,10 @@ def test_topic_shift_drops_links_from_the_previous_topic():
     links, considered = retrieval.retrieve(user_model(), shifted, None)
     assert links == [] and {link.excluded_reason for link in considered} == {"topic_shifted"}
     assert not retrieval.topic_shifted(turns(*TRIP, ("A", "오사카에서 뭐 하실 거예요?")))
+    # a continuation without shared words is not a shift (evaluation run 2: S11 lost its links this way)
+    marathon = turns(("B", "마라톤 나가 보신 적 있어요?"), ("A", "아직요. 관심은 있어요."), ("B", "저는 작년에 하프 뛰었어요."))
+    assert not retrieval.topic_shifted(marathon)
+    assert retrieval.retrieve(user_model(), marathon, None)[0]
 
 
 def test_youtube_only_is_not_capped_at_two_personal_topics():
@@ -211,15 +215,17 @@ def test_personalized_does_not_always_win_and_is_limited_to_two():
         ("여행지 아침 러닝", "bridging", "i_00000001"), ("여행지 야경 사진", "bridging", "i_00000002"),
         ("여행 사진 명소", "bridging", "i_00000002"), ("가장 기대되는 일정", "deepening", ""),
     ], links_for("러닝", "사진"))
-    assert len(picked) == 3 and sum(1 for c in picked if c.link) == 2
+    assert len(picked) == 3 and sum(1 for c in picked if c.link) == 2  # 러닝 + 사진, never two of one interest
+    assert len({c.link.interest_id for c in picked if c.link}) == 2
     assert any(c.link is None for c in picked)  # a context-only topic made the cut
     assert next(c for c in all_ if c.topic == "가장 기대되는 일정").factors["support"] == 0.0
 
 
-def test_diversity_penalizes_same_interest_twice():
+def test_one_interest_never_fills_a_round():
     picked, all_ = run_rank([("여행지 야경 사진", "bridging", "i_00000002"), ("여행 사진 명소", "bridging", "i_00000002"),
                              ("현지 음식 탐방", "transition", "")], links_for("사진"))
-    assert picked[1].topic == "현지 음식 탐방" or picked[1].factors.get("diversity_penalty", 0) == 0
+    assert sum(1 for c in picked if c.link) == 1 and "현지 음식 탐방" in [c.topic for c in picked]
+    assert next(c for c in all_ if c.topic in ("여행지 야경 사진", "여행 사진 명소") and c.rejected).rejected == "same_interest"
 
 
 def test_context_only_strips_interest_links():
