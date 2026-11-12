@@ -58,7 +58,7 @@ _TOPIC_STRIP = re.compile(r"^(?:[\s\"'“”‘’`#*\-•]|\d+[.)]\s)+|[\s\"'�
 _NORMALIZE = re.compile(r"[\s\W_]+")
 # Qwen occasionally leaks Chinese/Japanese characters into Korean output (e.g. "헬스器材").
 _HANGUL = re.compile(r"[가-힣]")
-_FOREIGN_SCRIPT = re.compile(r"[぀-ヿ㐀-䶿一-鿿豈-﫿]")
+_FOREIGN_SCRIPT = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
 
 
 def _sanitize_for_prompt(text: str) -> str:
