@@ -15,7 +15,7 @@ interpreted them yet, so the planner never claims an icon's meaning is obvious.
 
 from .schemas import ICONS
 from .semantics import RELATION_TYPES
-from ..recommender import normalize_topic
+from ..text import normalize_topic
 
 PLAN_RULES_VERSION = "plan-rules-v1"
 

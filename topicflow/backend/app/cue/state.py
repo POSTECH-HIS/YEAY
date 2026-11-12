@@ -15,7 +15,7 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 
-from ..recommender import clean_topic, normalize_topic
+from ..text import clean_topic, normalize_topic
 from .schemas import LLMStateUpdate
 
 _QUESTION = re.compile(r"(\?|？|나요|까요|가요|습니까|ㅂ니까|는지|을까|ㄹ까|어때)\s*[.!~]*$")

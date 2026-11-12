@@ -24,7 +24,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from ..recommender import _FOREIGN_SCRIPT, clean_topic, normalize_topic
+from ..text import FOREIGN_SCRIPT, clean_topic, normalize_topic
 from .schemas import CATEGORY_ACTS, SOCIAL_ACTS, ActId, SuggestionIn
 from .script import Turn
 from .service import _SPEAKER_LABEL, _SENTENCE_END
@@ -211,7 +211,7 @@ def validate_decomposition(d: LLMDecomposition, s: SuggestionIn, visible: list[T
     essential = [x for x in (_clean(e) for e in d.essential_meaning) if x]
     if not essential:
         ev("no_essential_meaning", "error")
-    if any(_FOREIGN_SCRIPT.search(x) for x in [referent, *essential]):
+    if any(FOREIGN_SCRIPT.search(x) for x in [referent, *essential]):
         ev("foreign_script", "error")
 
     labelled = [x for x in [referent, d.relation.source, d.relation.target, *essential] if _SPEAKER_LABEL.search(x)]

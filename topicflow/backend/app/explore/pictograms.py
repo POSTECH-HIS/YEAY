@@ -17,7 +17,7 @@ planner.referent_icon(); social meanings use the semantic ids below (rendered lo
 Everything is deterministic: no model chooses an icon, a layout or an arrow.
 """
 
-from ..recommender import normalize_topic
+from ..text import normalize_topic
 from .planner import IMAGEABLE, referent_icon
 from .schemas import ICONS
 from .semantics import RELATION_TYPES

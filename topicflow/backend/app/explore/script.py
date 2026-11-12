@@ -20,7 +20,7 @@ import json
 import re
 from dataclasses import dataclass, field
 
-from ..conversation_service import normalize_text
+from ..text import normalize_text
 
 _LINE = re.compile(r"^\s*([ABab])\s*[:：]\s*(.*\S)\s*$")
 _LABEL_ONLY = re.compile(r"^\s*([ABab])\s*[:：]\s*$")

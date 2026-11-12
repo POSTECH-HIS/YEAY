@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pydantic import ValidationError
 
 from ..ollama_client import LLMInvalidOutput, OllamaClient
-from ..recommender import _FOREIGN_SCRIPT, _sanitize_for_prompt, clean_topic, normalize_topic
+from ..text import FOREIGN_SCRIPT, HANGUL, clean_topic, normalize_topic, sanitize_for_prompt
 from .schemas import CUE_SCHEMA, DECISION_SCHEMA, LLMCue, LLMDecision, Visual, VisualEdge, VisualNode
 from .state import ConversationState
 
@@ -119,7 +119,7 @@ def build_context(state: ConversationState, assisted: str, shown: list[str]) -> 
     omitted = max(0, state.seq - len(recent))
     data = "\n".join(
         json.dumps({"id": u.id, "speaker": u.speaker, "role": _speaker_role(u.speaker, assisted), "question": u.is_question,
-                    "text": _sanitize_for_prompt(u.text)}, ensure_ascii=False)
+                    "text": sanitize_for_prompt(u.text)}, ensure_ascii=False)
         for u in recent
     )
     mem = state.summary()
@@ -128,10 +128,10 @@ def build_context(state: ConversationState, assisted: str, shown: list[str]) -> 
         "상대(partner)": "B" if assisted == "A" else "A",
         "앞서 창 밖으로 밀려난 발화 수": omitted,
         "현재 주제": mem["current_topic"]["label"] if mem["current_topic"] else None,
-        "이전 주제": [_sanitize_for_prompt(t["label"]) for t in mem["previous_topics"]],
-        "관심사": [{"speaker": i["speaker"], "label": _sanitize_for_prompt(i["label"])} for i in mem["interests"]],
-        "개념": [_sanitize_for_prompt(c["label"]) for c in mem["concepts"]],
-        "이미 보여 준 단서": [_sanitize_for_prompt(k) for k in shown[-8:]],
+        "이전 주제": [sanitize_for_prompt(t["label"]) for t in mem["previous_topics"]],
+        "관심사": [{"speaker": i["speaker"], "label": sanitize_for_prompt(i["label"])} for i in mem["interests"]],
+        "개념": [sanitize_for_prompt(c["label"]) for c in mem["concepts"]],
+        "이미 보여 준 단서": [sanitize_for_prompt(k) for k in shown[-8:]],
     }
     return (
         "<conversation_memory>\n" + json.dumps(memory, ensure_ascii=False) + "\n</conversation_memory>\n"
@@ -145,7 +145,6 @@ def decision_messages(context: str, categories: tuple[str, ...]) -> list[dict[st
     return [{"role": "system", "content": system}, {"role": "user", "content": context}]
 
 
-_HANGUL = re.compile(r"[가-힣]")
 
 
 def conversation_language(state: ConversationState) -> str:
@@ -156,7 +155,7 @@ def conversation_language(state: ConversationState) -> str:
         return max(set(langs), key=langs.count)
     text = "".join(u.text for u in recent)
     letters = sum(c.isalpha() for c in text) or 1
-    return "ko" if len(_HANGUL.findall(text)) / letters > 0.3 else "en"
+    return "ko" if len(HANGUL.findall(text)) / letters > 0.3 else "en"
 
 
 KEYWORD_FORM = {
@@ -176,7 +175,7 @@ def cue_messages(context: str, category: str, reason: str, assisted: str = "A", 
         .replace("{user}", assisted).replace("{partner}", "B" if assisted == "A" else "A")
         .replace("{language}", lang).replace("{brief_limit}", limit).replace("{keyword_form}", KEYWORD_FORM.get(category, ""))
     )
-    user = context + f"\n판단 근거(참고): {_sanitize_for_prompt(reason)}"
+    user = context + f"\n판단 근거(참고): {sanitize_for_prompt(reason)}"
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
@@ -192,7 +191,7 @@ def validate_cue(raw: LLMCue, valid_ids: set[str], category: str | None = None) 
     if _SENTENCE_END.search(keyword):
         raise CueInvalid("keyword_is_sentence")
     brief = re.sub(r"\s+", " ", raw.brief_text).strip()
-    if not brief or len(brief) > MAX_BRIEF_CHARS or _FOREIGN_SCRIPT.search(brief):
+    if not brief or len(brief) > MAX_BRIEF_CHARS or FOREIGN_SCRIPT.search(brief):
         raise CueInvalid("invalid_brief_text")
     evidence = [i for i in dict.fromkeys(raw.evidence_utterance_ids) if i in valid_ids]
     if not evidence or len(evidence) < len(set(raw.evidence_utterance_ids)):

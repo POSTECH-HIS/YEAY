@@ -15,7 +15,7 @@ import logging
 import time
 from collections import OrderedDict
 
-from ..recommender import _sanitize_for_prompt
+from ..text import sanitize_for_prompt
 from ..ollama_client import LLMError
 from .encoding import (
     ENCODE_PROMPT, ENCODE_PROMPT_VERSION, ENCODING_SCHEMA, VERIFICATION_SCHEMA, VERIFY_PROMPT, VERIFY_PROMPT_VERSION, LLMEncoding,
@@ -191,12 +191,12 @@ class DesignService:
             evidence_ids = set(rec["suggestion"]["evidence_utterance_ids"]) | {u for c in d["claims"] for u in c["utterance_ids"]}
             cited: list[Turn] = [x for x in visible if x.id in evidence_ids]
             data = "\n".join(json.dumps({"id": x.id, "role": "user" if x.speaker == assisted else "partner",
-                                         "text": _sanitize_for_prompt(x.text)}, ensure_ascii=False) for x in cited)
+                                         "text": sanitize_for_prompt(x.text)}, ensure_ascii=False) for x in cited)
             view = {k: d[k] for k in ("action", "secondary_action", "referent", "target", "question_focus", "sequence",
                                       "essential_meaning", "optional_context", "constraint_flags", "constraints", "uncertainty",
                                       "uncertainty_essential", "does_not_prescribe")}
             view["relation"] = {k: d["relation"].get(k) for k in ("type", "source", "target", "direction")}
-            user = ("<decomposition>\n" + _sanitize_for_prompt(json.dumps(view, ensure_ascii=False)) + "\n</decomposition>\n"
+            user = ("<decomposition>\n" + sanitize_for_prompt(json.dumps(view, ensure_ascii=False)) + "\n</decomposition>\n"
                     + "<evidence>\n" + data + "\n</evidence>\n위 분해 하나를 바꾸지 말고 각 형식의 짧은 말을 쓰세요.")
             system = ENCODE_PROMPT.replace("{user}", assisted).replace("{partner}", "B" if assisted == "A" else "A")
             trace.stage("context", "ok", 0.0, sent_turn_ids=[x.id for x in cited],
@@ -254,8 +254,8 @@ class DesignService:
         view = {k: d[k] for k in ("action", "secondary_action", "referent", "essential_meaning", "constraint_flags", "constraints",
                                   "uncertainty", "uncertainty_essential")}
         view["relation"] = {k: d["relation"].get(k) for k in ("type", "source", "target")}
-        user = ("<decomposition>\n" + _sanitize_for_prompt(json.dumps(view, ensure_ascii=False)) + "\n</decomposition>\n"
-                + f"<representation family=\"{family}\">\n" + _sanitize_for_prompt(describe_for_verification(family, spec))
+        user = ("<decomposition>\n" + sanitize_for_prompt(json.dumps(view, ensure_ascii=False)) + "\n</decomposition>\n"
+                + f"<representation family=\"{family}\">\n" + sanitize_for_prompt(describe_for_verification(family, spec))
                 + "\n</representation>")
         base = {"decomposition_id": did, "family": family, "kind": "model_judgement", "prompt_version": VERIFY_PROMPT_VERSION,
                 "model": self.x.client.model, "run": run, "cached": False,
@@ -306,8 +306,8 @@ class DesignService:
                                       "essential_meaning", "optional_context", "constraints", "uncertainty", "does_not_prescribe")}
             view["relation"] = {k: d["relation"].get(k) for k in ("type", "ko", "source", "target")}
             view["claims"] = [{"text": c["text"], "status": c["status"]} for c in d["claims"]]
-            user = ("<decomposition>\n" + _sanitize_for_prompt(json.dumps(view, ensure_ascii=False)) + "\n</decomposition>\n"
-                    + "<coverage_plan>\n" + _sanitize_for_prompt(json.dumps(plan_, ensure_ascii=False)) + "\n</coverage_plan>\n"
+            user = ("<decomposition>\n" + sanitize_for_prompt(json.dumps(view, ensure_ascii=False)) + "\n</decomposition>\n"
+                    + "<coverage_plan>\n" + sanitize_for_prompt(json.dumps(plan_, ensure_ascii=False)) + "\n</coverage_plan>\n"
                     + "위 분해 하나를 바꾸지 말고, 각 칸을 그 칸의 요소만으로 쓰세요.")
             system = (DENSITY_PROMPT.replace("{phrase_max}", str(lim["phrase_max_words"]))
                       .replace("{sentence_max}", str(lim["sentence_max_words"])).replace("{two_max}", str(lim["two_sentences_max_words"])))

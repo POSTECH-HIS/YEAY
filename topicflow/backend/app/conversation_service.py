@@ -4,8 +4,6 @@ Any input path (HTTP text form, future WebSocket/Qwen3-ASR) should call `add_tur
 topic recommendation is delegated to a separate recommender object.
 """
 
-import re
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -24,15 +22,12 @@ from .schemas import (
     Video,
 )
 from .session_store import Session, SessionStore, utcnow
+from .text import normalize_text
 from .topics import retrieval, trigger
 from .topics.context import ConversationContext
 from .usermodel.schemas import Evidence, UserModel
 from .youtube_search import MESSAGES as SEARCH_MESSAGES
 from .youtube_search import YouTubeSearchService, is_similar
-
-# C0/C1 control characters except tab/newline (which are folded to spaces below)
-_CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f​-‏ -‮⁠-⁯﻿]")
-_WHITESPACE = re.compile(r"\s+")
 
 
 class InvalidTurn(Exception):
@@ -119,11 +114,6 @@ class UserModelSource(Protocol):
 
 class Recommender(Protocol):
     async def recommend(self, ctx: RecommendationContext) -> RecommendationOutcome: ...
-
-
-def normalize_text(text: str) -> str:
-    text = _CONTROL_CHARS.sub("", text)
-    return _WHITESPACE.sub(" ", text).strip()
 
 
 class ConversationService:

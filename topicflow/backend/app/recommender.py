@@ -10,8 +10,7 @@ Three experimental conditions share model, options, schema and ranking:
   youtube_only    interests only (no conversation text is sent)
   context_youtube conversation + only the interests retrieval connected to it (none -> same prompt as context_only)
 
-The small helpers at the top (clean_topic, normalize_topic, _sanitize_for_prompt, _FOREIGN_SCRIPT) are shared with
-the Cue Engine and the Explorer and must not change behaviour.
+Text helpers shared with the Cue Engine and the Explorer live in app/text.py.
 """
 
 import json
@@ -27,6 +26,7 @@ from pydantic import BaseModel, Field, ValidationError, create_model
 from .conversation_service import RecommendationContext, RecommendationOutcome
 from .ollama_client import LLMError, LLMInvalidOutput, OllamaClient
 from .schemas import Suggestion, SuggestionType, Turn
+from .text import FOREIGN_SCRIPT, HANGUL, clean_topic, normalize_topic, sanitize_for_prompt
 from .topics import context as tctx
 from .topics import rank as trank
 
@@ -51,31 +51,6 @@ MESSAGES = {
     "llm_invalid_output": "추천 결과를 해석하지 못했어요. 다음 발화에서 다시 시도할게요.",
     "internal_error": "추천 중 오류가 발생했어요. 대화는 저장되었습니다.",
 }
-
-# ---------------- shared helpers (used by cue/ and explore/) ----------------
-
-_TOPIC_STRIP = re.compile(r"^(?:[\s\"'“”‘’`#*\-•]|\d+[.)]\s)+|[\s\"'“”‘’`.,!?~。…]+$")
-_NORMALIZE = re.compile(r"[\s\W_]+")
-# Qwen occasionally leaks Chinese/Japanese characters into Korean output (e.g. "헬스器材").
-_HANGUL = re.compile(r"[가-힣]")
-_FOREIGN_SCRIPT = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
-
-
-def _sanitize_for_prompt(text: str) -> str:
-    # Data is JSON-encoded; angle brackets are swapped so data can't fake the <conversation_data> delimiters.
-    return text.replace("<", "＜").replace(">", "＞")
-
-
-def normalize_topic(topic: str) -> str:
-    return _NORMALIZE.sub("", topic).lower()
-
-
-def clean_topic(topic: str) -> str:
-    """Strips list markers/quotes/punctuation; returns "" for text in a foreign script."""
-    if _FOREIGN_SCRIPT.search(topic):
-        return ""
-    return re.sub(r"\s+", " ", _TOPIC_STRIP.sub("", topic)).strip()
-
 
 def select_recent_turns(turns: list[Turn], window: int, char_budget: int = CONTEXT_CHAR_BUDGET) -> list[Turn]:
     """Most recent `window` turns, further cut (oldest first) so the prompt stays within the model context."""
@@ -237,13 +212,13 @@ def _interest_block(ctx: RecommendationContext) -> str:
     lines = []
     for link in ctx.links:
         interest = next((i for i in (ctx.user_model.interests if ctx.user_model else []) if i.interest_id == link.interest_id), None)
-        item = {"id": link.interest_id, "name": _sanitize_for_prompt(link.name),
-                "related": [_sanitize_for_prompt(t) for t in (interest.related_topics[:4] if interest else [])]}
+        item = {"id": link.interest_id, "name": sanitize_for_prompt(link.name),
+                "related": [sanitize_for_prompt(t) for t in (interest.related_topics[:4] if interest else [])]}
         if ctx.condition != "youtube_only":
-            conn = {"type": link.connection_type, "words": [_sanitize_for_prompt(w) for w in link.matched_terms[:3]],
+            conn = {"type": link.connection_type, "words": [sanitize_for_prompt(w) for w in link.matched_terms[:3]],
                     "turns": link.matched_turns[-3:]}
             if link.bridge:
-                conn["bridge"] = _sanitize_for_prompt(link.bridge)
+                conn["bridge"] = sanitize_for_prompt(link.bridge)
             item["connection"] = conn
         lines.append(json.dumps(item, ensure_ascii=False))
     return "<user_interests>\n" + "\n".join(lines) + "\n</user_interests>\n"
@@ -252,7 +227,7 @@ def _interest_block(ctx: RecommendationContext) -> str:
 def build_messages(ctx: RecommendationContext, window: int) -> list[dict[str, str]]:
     already = list(dict.fromkeys(reversed(ctx.suggested_history)))[:15]
     if ctx.condition == "youtube_only":
-        meta = {"이미 추천한 주제": [_sanitize_for_prompt(t) for t in already]}
+        meta = {"이미 추천한 주제": [sanitize_for_prompt(t) for t in already]}
         user = ("<conversation_meta>\n" + json.dumps(meta, ensure_ascii=False) + "\n</conversation_meta>\n" + _interest_block(ctx)
                 + "위 관심사로 지정된 JSON에 답하세요.\n" + REMINDER)
         return [{"role": "system", "content": INTERESTS_ONLY_PROMPT}, {"role": "user", "content": user}]
@@ -260,18 +235,18 @@ def build_messages(ctx: RecommendationContext, window: int) -> list[dict[str, st
     recent = select_recent_turns(ctx.turns, window)
     first = len(ctx.turns) - len(recent) + 1
     data = "\n".join(
-        json.dumps({"n": first + i, "speaker": t.speaker, "text": _sanitize_for_prompt(t.text)}, ensure_ascii=False)
+        json.dumps({"n": first + i, "speaker": t.speaker, "text": sanitize_for_prompt(t.text)}, ensure_ascii=False)
         for i, t in enumerate(recent)
     )
     meta = {
         "앞서 생략된 발화 수": first - 1,
-        "이전 대화에서 파악된 관심사": [_sanitize_for_prompt(t) for t in ctx.interest_memory[-10:]],
-        "이미 추천한 주제": [_sanitize_for_prompt(t) for t in already],
+        "이전 대화에서 파악된 관심사": [sanitize_for_prompt(t) for t in ctx.interest_memory[-10:]],
+        "이미 추천한 주제": [sanitize_for_prompt(t) for t in already],
     }
     if ctx.previous_context is not None and ctx.previous_context.topic_history:
-        meta["지난 주제 흐름"] = [_sanitize_for_prompt(s.topic) for s in ctx.previous_context.topic_history[-5:]]
+        meta["지난 주제 흐름"] = [sanitize_for_prompt(s.topic) for s in ctx.previous_context.topic_history[-5:]]
     if ctx.search_enabled:
-        meta["이전 검색어"] = [_sanitize_for_prompt(q) for q in ctx.search_history[-10:]]
+        meta["이전 검색어"] = [sanitize_for_prompt(q) for q in ctx.search_history[-10:]]
     user = (
         "<conversation_meta>\n" + json.dumps(meta, ensure_ascii=False) + "\n</conversation_meta>\n"
         "<conversation_data>\n" + data + "\n</conversation_data>\n"
@@ -283,7 +258,7 @@ def build_messages(ctx: RecommendationContext, window: int) -> list[dict[str, st
     if ctx.search_results:
         system += GROUNDED_RULES
         results = "\n".join(
-            json.dumps({"index": n, "title": _sanitize_for_prompt(v.title), "channel": _sanitize_for_prompt(v.channel)}, ensure_ascii=False)
+            json.dumps({"index": n, "title": sanitize_for_prompt(v.title), "channel": sanitize_for_prompt(v.channel)}, ensure_ascii=False)
             for n, v in enumerate(ctx.search_results, start=1)
         )
         user += f"<search_results>\n{results}\n</search_results>\n"
@@ -321,7 +296,7 @@ def filter_suggestions(raw, suggested_history: list[str], interest_names=None, v
     for s in getattr(raw, "candidates", []):
         topic = clean_topic(s.topic)
         key = normalize_topic(topic)
-        if not key or len(topic) > MAX_TOPIC_CHARS or len(topic.split()) > MAX_TOPIC_WORDS or not _HANGUL.search(topic):
+        if not key or len(topic) > MAX_TOPIC_CHARS or len(topic.split()) > MAX_TOPIC_WORDS or not HANGUL.search(topic):
             continue
         if key in seen or history[key] >= MAX_REPEATS:
             continue
@@ -404,7 +379,7 @@ class TopicRecommendationService:
                 trace["ranking"] = []
             if ctx.search_enabled and getattr(raw, "search_needed", False):
                 query = re.sub(r"\s+", " ", getattr(raw, "search_query", "")).strip()
-                if 2 <= len(query) <= 60 and not _FOREIGN_SCRIPT.search(query):
+                if 2 <= len(query) <= 60 and not FOREIGN_SCRIPT.search(query):
                     outcome.search_query = query
             trace["stages_ms"]["filter_rank"] = round((time.perf_counter() - t1) * 1000)
         except LLMError as exc:

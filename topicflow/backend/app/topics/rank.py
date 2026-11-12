@@ -20,10 +20,12 @@ at most one suggestion per interest per round.
 import re
 from dataclasses import dataclass, field
 
+from ..text import HANGUL
 from ..usermodel.schemas import Evidence, UserModel
 from ..usermodel.taxonomy import ENGAGEMENT_LABELS, sensitive_reason
 from .context import ConversationContext, key, similar, tokens
 from .retrieval import InterestLink
+
 
 MAX_TOPIC_CHARS = 20
 MAX_TOPIC_WORDS = 4
@@ -34,7 +36,6 @@ W_REL, W_NAT, W_NOV, W_POT, W_PERSONAL = 0.40, 0.25, 0.20, 0.15, 0.15
 DIVERSITY_PENALTY = 0.2
 NATURALNESS = {"deepening": 0.9, "bridging": 0.75, "transition": 0.65}
 WEAK_LINK_PENALTY = 0.15  # thematic bridge to a weakly supported interest
-_HANGUL = re.compile(r"[가-힣]")
 _FOREIGN = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u0e00-\u0e7f]")  # + Thai (seen in output)
 _STRIP = re.compile(r"^(?:[\s\"'“”‘’`#*\-•]|\d+[.)]\s)+|[\s\"'“”‘’`.,!?~。…]+$")
 DISCLOSURE_WORDS = ["유튜브", "youtube", "시청", "구독", "검색 기록", "검색기록", "좋아요", "알고리즘", "재생목록", "플레이리스트", "본 영상"]
@@ -83,7 +84,7 @@ def assumes_experience(topic: str) -> bool:
 def hard_filter(c: Candidate, links: dict[str, InterestLink], model: UserModel | None, private: list[str], n_turns: int,
                 condition: str = "context_youtube") -> str | None:
     topic = c.topic
-    if not topic or len(topic) > MAX_TOPIC_CHARS or len(topic.split()) > MAX_TOPIC_WORDS or not _HANGUL.search(topic):
+    if not topic or len(topic) > MAX_TOPIC_CHARS or len(topic.split()) > MAX_TOPIC_WORDS or not HANGUL.search(topic):
         return "format"
     if sensitive_reason(topic):
         return "sensitive"

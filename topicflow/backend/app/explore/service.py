@@ -20,7 +20,7 @@ from pydantic import ValidationError
 
 from ..cue.llm import CUE_NUM_CTX
 from ..ollama_client import LLMCancelled, LLMError, LLMInvalidOutput, OllamaClient
-from ..recommender import _FOREIGN_SCRIPT, _sanitize_for_prompt, clean_topic, normalize_topic
+from ..text import FOREIGN_SCRIPT, clean_topic, normalize_topic, sanitize_for_prompt
 from .schemas import (
     ACTION_ICON_CLASS, ACTION_WORDS, CATEGORY_ACTS, EXPLAIN_PROMPT_VERSION, ICONS, PROMPT_VERSION, RELATIONAL_LABEL_MAX,
     RELATIONAL_RELATION_MAX, RELATIONAL_STRUCTURES,
@@ -180,7 +180,7 @@ def ungrounded_icons(icons: list[str], context: str) -> list[str]:
 def _context(turns: list[Turn], assisted: str) -> str:
     data = "\n".join(
         json.dumps({"id": t.id, "speaker": t.speaker, "role": "user" if t.speaker == assisted else "partner",
-                    "text": _sanitize_for_prompt(t.text)}, ensure_ascii=False)
+                    "text": sanitize_for_prompt(t.text)}, ensure_ascii=False)
         for t in turns[-CONTEXT_WINDOW:]  # recent window; ids stay the script's own
     )
     partner = "B" if assisted == "A" else "A"
@@ -230,7 +230,7 @@ def fidelity(category: str, key_terms: list[str], text: str | None = None, icons
 def _text_check(kind: str, text: str) -> str | None:
     """Format rules. Returns an error code (the format is shown as invalid) or None."""
     clean = re.sub(r"\s+", " ", text).strip()
-    if not clean or _FOREIGN_SCRIPT.search(clean):
+    if not clean or FOREIGN_SCRIPT.search(clean):
         return "empty_or_foreign_text"
     if re.search(r"[~<>…]|\.\.\.", clean):
         return "template_placeholder"  # the model copied a format template instead of filling it in
@@ -258,7 +258,7 @@ def validate_candidates(suggestions: list, valid_ids: set[str], context: str) ->
         if not evidence:
             dropped.append({"action": action, "reason": "evidence_not_in_visible_context"})
             continue
-        if _FOREIGN_SCRIPT.search(action) or normalize_topic(action) in seen:
+        if FOREIGN_SCRIPT.search(action) or normalize_topic(action) in seen:
             dropped.append({"action": action, "reason": "foreign_script_or_duplicate"})
             continue
         terms = [k for k in (clean_topic(x) for x in s.key_terms) if k]
@@ -433,8 +433,8 @@ class ExploreService:
 
     @staticmethod
     def _suggestion_block(suggestion: SuggestionIn) -> str:
-        return ("<suggestion>\n" + json.dumps({"action": _sanitize_for_prompt(suggestion.action), "category": suggestion.category,
-                                               "key_terms": [_sanitize_for_prompt(k) for k in suggestion.key_terms]}, ensure_ascii=False)
+        return ("<suggestion>\n" + json.dumps({"action": sanitize_for_prompt(suggestion.action), "category": suggestion.category,
+                                               "key_terms": [sanitize_for_prompt(k) for k in suggestion.key_terms]}, ensure_ascii=False)
                 + "\n</suggestion>")
 
     def _suggestion_key(self, suggestion: SuggestionIn) -> dict:
@@ -642,7 +642,7 @@ def scaffold_error(scaffold: str) -> str | None:
     """An utterance scaffold must be a short, unfinished opening (shared by strategy-v2 and encode-v1)."""
     scaffold = _ELLIPSIS.sub("", scaffold).strip()
     n = len(_words(scaffold))
-    return ("empty_or_foreign_text" if not scaffold or _FOREIGN_SCRIPT.search(scaffold)
+    return ("empty_or_foreign_text" if not scaffold or FOREIGN_SCRIPT.search(scaffold)
             else "scaffold_too_long" if n > 4 or len(scaffold) > 20
             else "scaffold_is_complete_sentence" if _SENTENCE_END.search(scaffold.rstrip(".")) or _PLAIN_END.search(scaffold)
             or scaffold.endswith(".") else None)
@@ -688,7 +688,7 @@ def strategy_formats(r: LLMStrategies, s: SuggestionIn, visible: list[Turn]) -> 
 
     resp = re.sub(r"\s+", " ", r.ready_response).strip()
     n = len(_words(resp))
-    err = "empty_or_foreign_text" if not resp or _FOREIGN_SCRIPT.search(resp) else "ready_response_too_short" if n < 3 else None
+    err = "empty_or_foreign_text" if not resp or FOREIGN_SCRIPT.search(resp) else "ready_response_too_short" if n < 3 else None
     f = fidelity(cat, terms, text=resp)
     out["ready_response"] = {"status": "invalid" if err else "ok", "error": err, "text": resp, "topic_kept": f["topic_kept"],
                              "action_kept": f["action_kept"],
@@ -717,7 +717,7 @@ def _relational(r: LLMStrategies, cat: str, terms: list[str], context: str) -> d
     error = f"relational_missing_{'_'.join(missing)}" if missing else None
     if not error and d.structure == "action_choice" and not 2 <= len(spec["options"]) <= 3:
         error = "relational_needs_2_to_3_options"
-    if not error and any(_FOREIGN_SCRIPT.search(x) for x in [spec["left"], spec["right"], spec["center"], spec["relation"], *spec["options"]]):
+    if not error and any(FOREIGN_SCRIPT.search(x) for x in [spec["left"], spec["right"], spec["center"], spec["relation"], *spec["options"]]):
         error = "empty_or_foreign_text"
     if not error and (any(len(getattr(d, k)) >= RELATIONAL_LABEL_MAX for k in ("left", "right", "center"))
                       or len(d.relation) >= RELATIONAL_RELATION_MAX):

@@ -33,7 +33,7 @@ from pydantic import BaseModel, Field
 from ..cue.llm import CUE_NUM_CTX
 from ..cue.state import _QUESTION
 from ..ollama_client import LLMError, LLMInvalidOutput
-from ..recommender import _sanitize_for_prompt, clean_topic, normalize_topic
+from ..text import clean_topic, normalize_topic, sanitize_for_prompt
 from .schemas import PROMPT_VERSION, SUGGESTIONS_SCHEMA, LLMSuggestion, LLMSuggestions
 from .script import Script, Turn
 from .service import CATEGORY_KO, CONTEXT_WINDOW, SUGGEST_OPTIONS, SUGGEST_PROMPT, ExploreService, _context, validate_candidates
@@ -498,7 +498,7 @@ def state_ids(s: dict) -> set[str]:
 
 
 def _line(t: Turn) -> str:
-    return json.dumps({"id": t.id, "speaker": t.speaker, "text": _sanitize_for_prompt(t.text)}, ensure_ascii=False)
+    return json.dumps({"id": t.id, "speaker": t.speaker, "text": sanitize_for_prompt(t.text)}, ensure_ascii=False)
 
 
 def evolution_messages(prev: dict, visible: list[Turn]) -> list[dict]:

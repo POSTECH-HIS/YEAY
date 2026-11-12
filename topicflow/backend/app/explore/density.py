@@ -22,7 +22,7 @@ import re
 
 from pydantic import BaseModel, Field
 
-from ..recommender import _FOREIGN_SCRIPT, normalize_topic
+from ..text import FOREIGN_SCRIPT, normalize_topic
 from .encoding import ACT_WORDS, _EMOTION, _HEDGE, is_instruction
 from .pictograms import OPERATORS, build_flow, icon_set
 from .schemas import SOCIAL_ACTS
@@ -266,7 +266,7 @@ def text_checks(d: dict, texts: dict[str, str], context: str, mine: str) -> dict
     order = ["text:low:phrase", "text:medium:phrase", "text:medium:one_sentence", "text:high:one_sentence", "text:high:two_sentences"]
     for k, t in texts.items():
         r = out[k]
-        if not t or _FOREIGN_SCRIPT.search(t):
+        if not t or FOREIGN_SCRIPT.search(t):
             r["errors"].append("empty_or_foreign_text")
             continue
         if _SPEAKER_LABEL.search(t):
@@ -387,7 +387,7 @@ def build_matrix(d: dict, gen: LLMDensityText | None, baseline: str | None, limi
     b = cell("text", None, "full_response", baseline=True, rules=["DR6_high_is_advice_not_response"], generator="model (encode-v2, existing)")
     if baseline:
         # the same validity checks as the existing full-response family (encoding.build_specs), plus invented experience
-        err = ("empty_or_foreign_text" if _FOREIGN_SCRIPT.search(baseline) else "full_response_too_short" if len(_words(baseline)) < 3
+        err = ("empty_or_foreign_text" if FOREIGN_SCRIPT.search(baseline) else "full_response_too_short" if len(_words(baseline)) < 3
                else "full_response_is_an_instruction" if is_instruction(baseline)
                else "full_response_not_a_sentence" if sentence_count(baseline) == 0 else None)  # this check: matrix only
         contradicted = ["no_exact_wording"]

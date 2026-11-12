@@ -15,7 +15,7 @@ from fastapi import Path as PathParam
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..config import Settings
-from ..conversation_service import normalize_text
+from ..text import normalize_text
 from ..voice.protocol import UtteranceEvent
 from ..voice.routes import origin_allowed
 from .engine import CueEngine

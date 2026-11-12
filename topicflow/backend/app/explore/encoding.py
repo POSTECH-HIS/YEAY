@@ -20,7 +20,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from ..recommender import _FOREIGN_SCRIPT, clean_topic
+from ..text import FOREIGN_SCRIPT, clean_topic
 from .planner import ACT_ICON, FAMILY_IDS, IMAGEABLE, referent_icon
 from .schemas import ICONS, SOCIAL_ACTS
 from .semantics import QUESTION_ACTS, overlaps
@@ -145,7 +145,7 @@ VERIFY_PROMPT = """\
 def _label_issue(text: str, raw: str, limit: int, grounded: bool) -> str | None:
     if not text:
         return "empty"
-    if _FOREIGN_SCRIPT.search(text):
+    if FOREIGN_SCRIPT.search(text):
         return "foreign_script"
     if len(raw) >= limit:
         return "truncated"
@@ -226,7 +226,7 @@ def build_specs(e: LLMEncoding, d: dict, fams: dict, visible: list[Turn]) -> dic
 
     fr = _clean(e.full_response)
     put("full_response", {"text": fr, "baseline": True, "dictated_words": len(_words(fr))}, [],
-        "empty_or_foreign_text" if not fr or _FOREIGN_SCRIPT.search(fr) else "full_response_too_short" if len(_words(fr)) < 3
+        "empty_or_foreign_text" if not fr or FOREIGN_SCRIPT.search(fr) else "full_response_too_short" if len(_words(fr)) < 3
         else "full_response_is_an_instruction" if is_instruction(fr) else None)
 
     layout = fams["structured_visual"].get("variant")
