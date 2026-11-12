@@ -12,8 +12,8 @@ from app.recommender import output_model
 from app.session_store import SessionStore
 from app.youtube_search import SearchGate, YouTubeClient, YouTubeSearchService, is_similar, parse_items
 from tests.conftest import make_client, make_settings
-from tests.test_personalization import PROFILE
-from tests.test_recommendation import FakeOllama, make_recommender
+from tests.test_recommendation import FakeOllama, make_recommender, output
+from tests.test_topics import FakeSource, user_model
 
 API_KEY = "AIza-test-key-not-real"
 
@@ -121,29 +121,30 @@ def test_similarity():
 
 # ---------- flow ----------
 
-TOPICS = {
-    "interests": ["AI 드라마"],
-    "current_topic": "AI 드라마",
-    "should_suggest": True,
-    "suggestions": [{"topic": "AI 배우", "type": "deepening", "reason": "r"}],
-}
+def cand(topic, ty="deepening", video_index=None):
+    c = {"topic": topic, "type": ty, "interest_id": "", "context_turns": [2], "reason": "r"}
+    if video_index is not None:
+        c["video_index"] = video_index
+    return c
+
+
+def topics(*cands, **extra):
+    o = output(current="AI 드라마", expressed=(("AI 드라마", "A"),))
+    o["candidates"] = list(cands)
+    return {**o, **extra}
+
+
+TOPICS = topics(cand("AI 배우"))
 DECIDE = {**TOPICS, "search_needed": True, "search_query": "AI 드라마 제작 방법"}
-GROUNDED = {
-    **TOPICS,
-    "suggestions": [
-        {"topic": "AI 영상 제작 과정", "type": "deepening", "reason": "영상 1", "video_index": 1},
-        {"topic": "가짜 영상", "type": "transition", "reason": "없는 번호", "video_index": 7},
-        {"topic": "생성형 AI로 영상 만들기", "type": "deepening", "reason": "제목 복사", "video_index": 2},
-    ],
-}
+GROUNDED = topics(cand("AI 영상 제작 과정", video_index=1), cand("가짜 영상", "transition", 7), cand("생성형 AI로 영상 만들기", video_index=2))
 DIALOGUE = [("A", "요즘 AI 드라마가 인기라던데."), ("B", "실제로 어떻게 만드는 건지 궁금하네요.")]
 
 
-def flow_client(llm_responses, yt: FakeYouTube | None, profile=None, min_interval=0, **settings):
+def flow_client(llm_responses, yt: FakeYouTube | None, model=None, min_interval=0, **settings):
     fake = FakeOllama(*llm_responses)
     s = make_settings(youtube_search_enabled=yt is not None, youtube_api_key=API_KEY if yt else None, **settings)
     search = make_search(yt, min_interval=min_interval) if yt else YouTubeSearchService(None, SearchGate(0, 0, 0))
-    service = ConversationService(SessionStore(5, 60), s, make_recommender(fake), lambda: profile, search)
+    service = ConversationService(SessionStore(5, 60), s, make_recommender(fake), FakeSource(model) if model else None, search)
     return make_client(s, service=service), fake
 
 
@@ -228,7 +229,7 @@ def test_rate_limited_search_is_not_planned():
 def test_profile_terms_never_leak_into_search_queries():
     yt = FakeYouTube(YT_OK)
     leaking = {**DECIDE, "search_query": "마라톤 러닝화 추천"}  # profile keywords not said in the conversation
-    client, _ = flow_client([leaking], yt, profile=PROFILE)
+    client, _ = flow_client([leaking], yt, model=user_model())
     sid = client.post("/api/sessions").json()["session_id"]
     client.post(f"/api/sessions/{sid}/mode", json={"mode": "personalized"})
     body = talk(client, sid, [("A", "요즘 운동으로 러닝 하세요?"), ("B", "네 뭐 신고 뛰는지 궁금하네요.")])
@@ -238,6 +239,7 @@ def test_profile_terms_never_leak_into_search_queries():
 def test_output_model_variants():
     plain = output_model()
     full = output_model(True, True, True).model_json_schema()
+    assert "analysis" in json.dumps(full)
     assert "search_needed" not in json.dumps(plain.model_json_schema())
     assert {"search_needed", "search_query"} <= set(full["properties"])
     assert "video_index" in json.dumps(full) and "interest_id" in json.dumps(full)
@@ -245,7 +247,7 @@ def test_output_model_variants():
 
 def test_grounded_regeneration_never_wipes_existing_topics():
     yt = FakeYouTube(YT_OK)
-    all_filtered = {**TOPICS, "suggestions": [{"topic": "생성형 AI로 영상 만들기", "type": "deepening", "reason": "copy", "video_index": 2}]}
+    all_filtered = topics(cand("생성형 AI로 영상 만들기", video_index=2))
     client, _ = flow_client([DECIDE, all_filtered], yt)
     sid = client.post("/api/sessions").json()["session_id"]
     before = talk(client, sid, DIALOGUE)
@@ -256,7 +258,7 @@ def test_grounded_regeneration_never_wipes_existing_topics():
 
 def test_grounded_topics_are_merged_with_previous_ones():
     yt = FakeYouTube(YT_OK)
-    one = {**TOPICS, "suggestions": [{"topic": "AI 영상 제작 과정", "type": "deepening", "reason": "r", "video_index": 1}]}
+    one = topics(cand("AI 영상 제작 과정", video_index=1))
     client, _ = flow_client([DECIDE, one], yt)
     sid = client.post("/api/sessions").json()["session_id"]
     talk(client, sid, DIALOGUE)

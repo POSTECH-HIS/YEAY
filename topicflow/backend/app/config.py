@@ -120,6 +120,9 @@ class Settings:
 
     cue_categories: tuple[str, ...] = ("concept_connection", "analogy", "interest_alignment", "question_direction", "topic_transition")
 
+    # Recommendation rounds: "policy" (topics/trigger.py) or "every_turn" (one LLM call per turn, the old behaviour)
+    recommend_trigger: str = "policy"
+
     # Personal profile: enabled only when an access token is configured
     access_token: str | None = None
     profile_dir: Path = BACKEND_DIR / "data"
@@ -209,6 +212,7 @@ class Settings:
             cue_duplicate_window_s=_float("CUE_DUPLICATE_WINDOW_S", d.cue_duplicate_window_s),
             cue_categories=tuple(c.strip() for c in os.environ["CUE_CATEGORIES"].split(",") if c.strip())
             if os.environ.get("CUE_CATEGORIES") else d.cue_categories,
+            recommend_trigger="every_turn" if os.environ.get("RECOMMEND_TRIGGER", "").strip() == "every_turn" else "policy",
             access_token=os.environ.get("TOPICFLOW_ACCESS_TOKEN", "").strip() or None,
             profile_dir=_path("PROFILE_DIR", d.profile_dir),
             profile_max_upload_bytes=_int("PROFILE_MAX_UPLOAD_BYTES", d.profile_max_upload_bytes),

@@ -103,6 +103,14 @@ class UserModelService:
         self._cache[slot] = (mtime, model)
         return model
 
+    def evidence_by_ids(self, ids: list[str]) -> list[Evidence]:
+        store = self.store()
+        return store.evidence(ids) if store and ids else []
+
+    def active_name(self) -> str | None:
+        active = self.library.active_id()
+        return self.slot_name(active) if active else None
+
     def slot_name(self, slot: str) -> str | None:
         return next((s["name"] for s in self.library.slots() if s["id"] == slot), None)
 
@@ -309,6 +317,14 @@ class UserModelService:
         rejected = model.rejected if interest.origin == "manual" else list(dict.fromkeys([*model.rejected, interest.canonical_name]))
         store.put_interests(remaining, rejected, "remove", interest_id, {"origin": interest.origin})
         return store.load()  # type: ignore[return-value]
+
+    async def cancel_slot(self, slot: str) -> None:
+        """Before a slot is deleted: stop a build that would write into it."""
+        if self.job.status == "running" and self.job.slot == slot and self._task is not None:
+            self._task.cancel()
+            await asyncio.gather(self._task, return_exceptions=True)
+            self.job = Job()
+        self._cache.pop(slot, None)
 
     async def delete_data(self) -> None:
         """Deletes the active slot's User Model, its evidence and any v1 extract/profile (the slot stays)."""

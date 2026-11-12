@@ -20,7 +20,10 @@ HANGUL = re.compile(r"[가-힣]")
 
 @pytest.fixture(scope="module")
 def settings() -> Settings:
-    return Settings.from_env()
+    # Real Ollama settings from backend/.env, but without the access token (these tests call the API directly) and
+    # without Live Voice / Cue Engine / Explorer (not under test here; avoids loading STT or touching GPU 1/2).
+    return replace(Settings.from_env(), access_token=None, voice_enabled=False, diar_enabled=False, cue_enabled=False,
+                   explore_enabled=False)
 
 
 @pytest.fixture(scope="module")
@@ -191,73 +194,73 @@ def synthetic_extract_for_integration() -> dict:
             "subscriptions": [{"channel": "running-channel"}, {"channel": "ai-channel"}]}
 
 
-def test_profile_build_on_synthetic_history(settings):
+def test_user_model_build_on_synthetic_history(settings):
     import asyncio
     from app.ollama_client import OllamaClient
-    from app.profile_builder import ProfileBuilder
-    from app.profile_schemas import ExtractIn
+    from app.usermodel.pipeline import UserModelBuilder
+    from app.usermodel.sources import parse_upload
 
     async def run():
         client = OllamaClient(settings.ollama_base_url, settings.ollama_model, 180, 1)
         try:
-            return await ProfileBuilder(client).build(ExtractIn.model_validate(synthetic_extract_for_integration()))
+            _, evidence = parse_upload(synthetic_extract_for_integration())
+            return await UserModelBuilder(client).build(evidence), evidence
         finally:
             await client.aclose()
 
-    profile = asyncio.run(run())
-    print("\n=== Profile (synthetic history) ===")
-    for it in profile.interests:
-        print(f"{it.name} [{it.category}] conf={it.confidence}({it.confidence_label}) recent={it.recent_ratio} "
-              f"signals={it.signals.model_dump()} kw={it.keywords[:6]} ev={it.evidence[:2]}")
-    print("summary:", profile.summary.model_dump())
-    names = " ".join(i.name + " " + " ".join(i.keywords) for i in profile.interests)
+    model, evidence = asyncio.run(run())
+    print("\n=== User Model (synthetic history) ===")
+    for it in model.interests:
+        br = it.confidence_breakdown
+        print(f"{it.canonical_name} {it.categories} conf={it.confidence} n={it.evidence_count} ch={br.distinct_channels} "
+              f"rec={br.recency} eng={it.engagement_type} related={it.related_topics[:5]}")
+    print("build:", model.build.model_dump(exclude={"data_first", "data_last"}))
+    names = " ".join(i.canonical_name + " " + " ".join(i.related_topics) for i in model.interests)
     assert re.search(r"러닝|마라톤|달리기", names)
     assert re.search(r"AI|인공지능", names)
     assert re.search(r"여행", names)
-    assert 3 <= len(profile.interests) <= 25
-    top = profile.interests[0]
-    assert top.confidence_label in ("높음", "보통")
+    ids = {e.evidence_id for e in evidence}
+    assert all(i.evidence_ids and set(i.evidence_ids) <= ids for i in model.interests)  # grounded
+    assert all(i.engagement_type != "confirmed_participation" for i in model.interests)
 
 
-# ---------------------------------------------------------------- personalized vs conversation-only
+# ---------------------------------------------------------------- three conditions (real model, synthetic User Model)
 
 
-def test_compare_modes_with_profile(settings):
+def test_compare_conditions_with_user_model(settings):
     from app.conversation_service import ConversationService
     from app.ollama_client import OllamaClient
     from app.recommender import TopicRecommendationService
     from app.session_store import SessionStore
-    from tests.test_personalization import PROFILE
+    from tests.test_topics import FakeSource, user_model
 
     def run(texts, label):
         ollama = OllamaClient(settings.ollama_base_url, settings.ollama_model, 120, 2)
-        service = ConversationService(
-            SessionStore(5, 600), settings, TopicRecommendationService(ollama, 12, 1), lambda: PROFILE
-        )
+        service = ConversationService(SessionStore(5, 600), settings, TopicRecommendationService(ollama, 12, 1), FakeSource(user_model()))
         with TestClient(create_app(settings, service, ollama.health)) as c:
             sid = c.post("/api/sessions").json()["session_id"]
-            c.post(f"/api/sessions/{sid}/mode", json={"mode": "conversation"})
             for i, t in enumerate(texts):
                 c.post(f"/api/sessions/{sid}/turns", json={"speaker": "AB"[i % 2], "text": t})
             body = c.post(f"/api/sessions/{sid}/compare").json()
         print(f"\n=== Compare: {label} ===")
-        for mode in ("conversation", "personalized"):
-            item = body[mode]
+        for cond, item in body["conditions"].items():
             rec = item["recommendation"]
-            tops = ", ".join(f"{s['topic']}({s['type']}{'/' + s['interest'] if s['interest'] else ''})" for s in item["suggestions"])
-            print(f"[{mode}] {rec['personalization'] or ''} hints={rec['used_interests']} | {tops} | {rec['latency_ms']}ms")
-        return body
+            tops = ", ".join(f"{s['topic']}({s['type']}/{s['source']})" for s in item["suggestions"])
+            print(f"[{cond}] {rec['personalization']} | {tops} | {rec['latency_ms']}ms")
+        return body["conditions"]
 
-    related = run(["주말에 뭐 하세요?", "요즘 러닝에 빠졌어요.", "오 어디서 뛰세요?", "한강에서 뛰는데 마라톤도 나가보고 싶어요."], "러닝 대화")
-    p = related["personalized"]
-    assert p["recommendation"]["personalization"] == "used"
-    assert "러닝" in p["recommendation"]["used_interests"]
-    assert len(p["suggestions"]) <= 3 and related["conversation"]["recommendation"]["personalization"] is None
+    related = run(["다음 달에 일본 여행 가려고 해요.", "어디로 갈 생각이에요?", "도쿄나 오사카를 생각 중이에요."], "일본 여행")
+    assert related["context_youtube"]["recommendation"]["personalization"] == "used"
+    assert related["context_only"]["recommendation"]["personalization"] == "not_applicable"
+    assert all(s["source"] == "context" for s in related["context_only"]["suggestions"])
+    assert all(s["source"] == "youtube" for s in related["youtube_only"]["suggestions"])
+    for item in related.values():
+        assert_well_formed(item["suggestions"])
 
     unrelated = run(["오늘 날씨 정말 좋네요.", "그러게요, 산책하기 딱 좋아요.", "점심은 드셨어요?", "네, 근처 김밥집에서 먹었어요."], "무관한 대화")
-    u = unrelated["personalized"]
+    u = unrelated["context_youtube"]
     assert u["recommendation"]["personalization"] == "no_relevant_interest"
-    assert all(s["basis"] == "conversation" for s in u["suggestions"])
+    assert all(s["source"] == "context" for s in u["suggestions"])
 
 
 # ---------------------------------------------------------------- search decision (real model, mocked YouTube API)

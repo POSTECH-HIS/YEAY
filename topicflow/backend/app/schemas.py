@@ -10,6 +10,12 @@ TurnSource = Literal["text", "asr"]  # "asr" reserved for the upcoming Qwen3-ASR
 SuggestionType = Literal["deepening", "bridging", "transition"]
 RecommendationStatus = Literal["ok", "skipped", "error"]
 RecommendationMode = Literal["conversation", "personalized"]
+# Experimental conditions (USER_MODEL.md §12). mode is kept for older clients:
+# conversation <-> context_only, personalized <-> context_youtube.
+Condition = Literal["context_only", "youtube_only", "context_youtube"]
+MODE_TO_CONDITION: dict[str, str] = {"conversation": "context_only", "personalized": "context_youtube"}
+CONDITION_TO_MODE: dict[str, str] = {"context_only": "conversation", "context_youtube": "personalized", "youtube_only": "personalized"}
+FeedbackAction = Literal["used", "helpful", "not_helpful", "dismissed"]
 SuggestionBasis = Literal["conversation", "interest", "search"]
 
 
@@ -36,6 +42,16 @@ class Suggestion(BaseModel):
     basis: SuggestionBasis = "conversation"
     interest: str | None = None  # profile interest used (debug only)
     video_id: str | None = None  # search result this topic is grounded on (debug only)
+    # Pipeline fields (rec-v2). id/source/type/explanation are user-facing; the rest is debug only.
+    id: str | None = None
+    source: Literal["context", "youtube"] = "context"
+    explanation: str | None = None  # deterministic, from stored data (no video titles)
+    connection_type: str | None = None
+    related_interest_ids: list[str] = Field(default_factory=list)
+    context_turns: list[int] = Field(default_factory=list)
+    engagement: str | None = None
+    score: float | None = None
+    factors: dict[str, float] | None = None
 
 
 class Video(BaseModel):
@@ -73,8 +89,25 @@ class RecommendationInfo(BaseModel):
     latency_ms: int | None = None
     context_turn_count: int | None = None
     mode: RecommendationMode = "conversation"
-    personalization: str | None = None  # "used" | "no_profile" | "no_relevant_interest"
+    personalization: str | None = None  # used | no_profile | no_relevant_interest | insufficient_data | not_applicable
     used_interests: list[str] | None = None  # interests passed to the model (debug only)
+    condition: Condition = "context_only"
+    trigger: str | None = None  # why this round ran (or "held: <reason>")
+    held: bool = False  # true when the trigger policy kept the previous suggestions
+
+
+class ConditionUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    condition: Condition
+    profile_speaker: Speaker = "A"
+
+
+class FeedbackIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    suggestion_id: str = Field(pattern=r"^[a-f0-9]{10}$")
+    action: FeedbackAction
 
 
 class ModeUpdate(BaseModel):
@@ -95,6 +128,11 @@ class SessionOut(BaseModel):
     mode: RecommendationMode = "conversation"
     profile_speaker: Speaker = "A"
     search: SearchState | None = None
+    condition: Condition = "context_only"
+    profile_name: str | None = None  # whose User Model is used (name of the active profile slot)
+    context: dict | None = None  # structured conversation context (current/recent topics, transition, ...)
+    traces: list[dict] | None = None  # debug only: last recommendation rounds (retrieval, candidates, ranking)
+    feedback: list[dict] | None = None  # debug only: suggestion feedback (research)
 
 
 class CompareItem(BaseModel):
@@ -106,6 +144,7 @@ class CompareItem(BaseModel):
 class CompareOut(BaseModel):
     conversation: CompareItem | None
     personalized: CompareItem | None
+    conditions: dict[str, CompareItem] = Field(default_factory=dict)  # all three experimental conditions
 
 
 class Limits(BaseModel):

@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
-from .schemas import RecommendationInfo, RecommendationMode, SearchState, Speaker, Suggestion, Turn
+from .schemas import Condition, RecommendationInfo, RecommendationMode, SearchState, Speaker, Suggestion, Turn
 
 
 class SessionNotFound(Exception):
@@ -41,6 +41,12 @@ class Session:
     profile_speaker: Speaker = "A"  # which speaker the YouTube profile belongs to
     search: SearchState | None = None
     search_history: list[str] = field(default_factory=list)  # queries already planned/executed
+    condition: Condition = "context_only"
+    context: object | None = None  # topics.context.ConversationContext of the last round
+    last_round_turns: int = 0  # turn count of the last recommendation round (trigger policy)
+    last_link_signature: tuple[str, ...] | None = None
+    traces: list[dict] = field(default_factory=list)  # last rounds, memory only, bounded
+    feedback: list[dict] = field(default_factory=list)  # suggestion feedback, memory only, bounded
 
     def clear_conversation(self) -> None:
         self.turns.clear()
@@ -51,6 +57,11 @@ class Session:
         self.suggested_history.clear()
         self.search = None
         self.search_history.clear()
+        self.context = None
+        self.last_round_turns = 0
+        self.last_link_signature = None
+        self.traces.clear()
+        self.feedback.clear()
 
 
 class SessionStore:

@@ -9,12 +9,7 @@ import pytest
 
 from app.conversation_service import ConversationService, RecommendationContext, RecommendationOutcome
 from app.ollama_client import OllamaClient
-from app.recommender import (
-    LLMRecommendation,
-    TopicRecommendationService,
-    build_messages,
-    filter_suggestions,
-)
+from app.recommender import LLMOutput, TopicRecommendationService, build_messages
 from app.schemas import Turn
 from app.session_store import SessionStore, utcnow
 from tests.conftest import make_client, make_settings
@@ -26,16 +21,20 @@ RUNNING = [
     ("B", "주로 강변에서 뛰는데 여행 가서도 뛰어보고 싶어요."),
 ]
 
-GOOD = {
-    "interests": ["러닝", "여행"],
-    "current_topic": "러닝과 여행",
-    "should_suggest": True,
-    "suggestions": [
-        {"topic": "여행지 러닝", "type": "bridging", "reason": "러닝과 여행 연결"},
-        {"topic": "추천 러닝 코스", "type": "deepening", "reason": "러닝 확장"},
-        {"topic": "주말 여행", "type": "transition", "reason": "여행으로 전환"},
-    ],
-}
+
+def output(current="러닝과 여행", candidates=(), should=True, expressed=(("러닝", "B"), ("여행", "B"))):
+    return {
+        "analysis": {"current_topic": current, "recent_topics": ["주말 활동"],
+                     "entities": [{"text": "강변", "kind": "place"}],
+                     "expressed_interests": [{"name": n, "speaker": sp} for n, sp in expressed],
+                     "direction": "취미 이야기", "opportunities": ["러닝 코스"]},
+        "should_suggest": should,
+        "candidates": [{"topic": t, "type": ty, "interest_id": "", "context_turns": turns, "reason": "r"} for t, ty, turns in candidates],
+    }
+
+
+GOOD_CANDIDATES = [("여행지 러닝", "bridging", [2, 4]), ("추천 러닝 코스", "deepening", [3, 4]), ("주말 여행", "transition", [4])]
+GOOD = output(candidates=GOOD_CANDIDATES)
 
 
 class FakeOllama:
@@ -110,31 +109,27 @@ def test_prompt_uses_recent_window_and_keeps_memory():
     assert "여행지 러닝" in user and '"러닝"' in user
 
 
-# ---------- filtering ----------
+# ---------- filtering (through the pipeline: rank.py) ----------
+
+
+def topics_for(candidates, suggested=(), current="러닝"):
+    fake = FakeOllama(output(current=current, candidates=candidates))
+    out = asyncio.run(make_recommender(fake).recommend(ctx(RUNNING, suggested=suggested)))
+    return [s.topic for s in out.suggestions], out
 
 
 def test_filter_removes_duplicates_long_text_and_current_topic():
-    raw = LLMRecommendation.model_validate(
-        {
-            "interests": ["러닝"],
-            "current_topic": "러닝",
-            "should_suggest": True,
-            "suggestions": [
-                {"topic": "여행지 러닝", "type": "bridging", "reason": "r"},
-                {"topic": "여행지  러닝!", "type": "deepening", "reason": "r"},
-                {"topic": "러닝", "type": "deepening", "reason": "r"},
-            ],
-        }
-    )
-    assert [s.topic for s in filter_suggestions(raw, [])] == ["여행지 러닝"]
-    raw.suggestions[0].topic = "여행 가서 러닝을 하면 어떤 점이 좋은지에 대해 이야기해 보기"
-    assert [s.topic for s in filter_suggestions(raw, [])] == ["여행지 러닝"]  # long one dropped, cleaned duplicate kept
+    topics, _ = topics_for([("여행지 러닝", "bridging", [4]), ("여행지  러닝!", "deepening", [4]), ("러닝", "deepening", [4])])
+    assert topics == ["여행지 러닝"]
+    topics, _ = topics_for([("여행 가서 러닝을 하면 어떤 점이 좋은지에 대해 이야기해 보기", "bridging", [4]), ("여행지 러닝", "deepening", [4])])
+    assert topics == ["여행지 러닝"]  # long one dropped
 
 
-def test_filter_blocks_overly_repeated_topics():
-    raw = LLMRecommendation.model_validate(GOOD)
-    topics = [s.topic for s in filter_suggestions(raw, ["여행지 러닝"] * 3 + ["주말 여행"] * 2)]
-    assert topics == ["추천 러닝 코스", "주말 여행"]
+def test_filter_blocks_recently_suggested_topics():
+    topics, out = topics_for(GOOD_CANDIDATES, suggested=["여행지 러닝", "주말 여행"])
+    assert topics == ["추천 러닝 코스"]
+    reasons = {c["topic"]: c["rejected"] for c in out.trace["ranking"]}
+    assert reasons["여행지 러닝"] == "repeat" and reasons["주말 여행"] == "repeat"
 
 
 # ---------- recommendation service ----------
@@ -153,15 +148,18 @@ def test_structured_output_request_and_result():
     out = asyncio.run(make_recommender(fake).recommend(ctx(RUNNING)))
     assert out.status == "ok"
     assert out.current_topic == "러닝과 여행"
-    assert [s.topic for s in out.suggestions] == ["여행지 러닝", "추천 러닝 코스", "주말 여행"]
+    assert sorted(s.topic for s in out.suggestions) == sorted(["여행지 러닝", "추천 러닝 코스", "주말 여행"])
+    assert all(s.source == "context" and s.explanation and s.id for s in out.suggestions)
     sent = fake.requests[0]
     assert sent["stream"] is False
-    assert sent["format"]["properties"]["suggestions"]["maxItems"] == 3
+    assert sent["format"]["properties"]["candidates"]["maxItems"] == 4
+    assert out.context.current_topic == "러닝과 여행" and out.context.topic_transition == "start"
+    assert {(e.name, e.speaker) for e in out.context.expressed_interests} == {("러닝", "B"), ("여행", "B")}
     assert out.latency_ms is not None and out.context_turn_count == 4
 
 
 def test_model_can_decline_to_suggest():
-    fake = FakeOllama({"interests": [], "current_topic": "인사", "should_suggest": False, "suggestions": []})
+    fake = FakeOllama(output(current="인사", should=False, expressed=()))
     out = asyncio.run(make_recommender(fake).recommend(ctx([("A", "안녕하세요"), ("B", "네 안녕하세요")])))
     assert out.status == "skipped" and out.suggestions == []
 
@@ -174,7 +172,7 @@ def test_invalid_output_is_retried_then_succeeds():
 
 
 def test_invalid_output_retry_is_bounded():
-    too_many = {**GOOD, "suggestions": GOOD["suggestions"] * 2}  # 6 items > maxItems 3
+    too_many = {**GOOD, "candidates": GOOD["candidates"] * 2}  # 6 items > maxItems 4
     fake = FakeOllama(too_many)
     out = asyncio.run(make_recommender(fake, retries=1).recommend(ctx(RUNNING)))
     assert out.status == "error" and out.error_type == "llm_invalid_output"
@@ -206,7 +204,8 @@ def test_api_multiturn_recommendation_flow():
     sid = client.post("/api/sessions").json()["session_id"]
     body = post_turns(client, sid, RUNNING)
     assert body["current_topic"] == "러닝과 여행"
-    assert [s["type"] for s in body["suggestions"]] == ["bridging", "deepening", "transition"]
+    assert sorted(s["type"] for s in body["suggestions"]) == ["bridging", "deepening", "transition"]
+    assert body["context"]["current_topic"] == "러닝과 여행" and body["condition"] == "context_only"
     assert body["recommendation"]["status"] == "ok"
     assert body["recommendation"]["based_on_turn_count"] == 4
     # every turn so far was sent as context
@@ -247,19 +246,24 @@ def test_api_hides_debug_fields_when_debug_off():
     client = api_with(FakeOllama(GOOD), debug=False)
     sid = client.post("/api/sessions").json()["session_id"]
     body = post_turns(client, sid, RUNNING)
-    assert body["suggestions"] and all(s["reason"] is None for s in body["suggestions"])
+    assert body["suggestions"] and all(s["reason"] is None and s["score"] is None and s["factors"] is None for s in body["suggestions"])
+    assert all(s["explanation"] and s["source"] == "context" for s in body["suggestions"])
+    assert body["traces"] is None and body["feedback"] is None
     assert body["recommendation"]["latency_ms"] is None
     assert body["recommendation"]["model"] is None
 
 
 def test_api_repeated_context_does_not_repeat_topics_forever():
     fake = FakeOllama(GOOD)  # model keeps returning the same three topics
-    client = api_with(fake)
+    client = api_with(fake, recommend_trigger="every_turn")
     sid = client.post("/api/sessions").json()["session_id"]
-    post_turns(client, sid, RUNNING[:2])
-    post_turns(client, sid, [("A", "러닝 얘기 더 해요"), ("B", "네 러닝 너무 좋아요")])
-    body = post_turns(client, sid, [("A", "러닝 최고예요")])
-    assert body["suggestions"] == []  # rounds at turns 2-4 used up MAX_REPEATS=3 for every topic
+    first = post_turns(client, sid, RUNNING[:2])
+    assert len(first["suggestions"]) == 3
+    body = post_turns(client, sid, [("A", "러닝 얘기 더 해요")])
+    # the same topics are not suggested again: the shown ones stay, the history does not grow
+    assert body["suggestions"] == first["suggestions"]
+    session = client.app.state.service.get_session(sid)
+    assert len(session.suggested_history) == 3 and session.traces[-1]["kept_shown"]
 
 
 def test_stale_result_is_not_applied_after_delete():
@@ -272,9 +276,10 @@ def test_stale_result_is_not_applied_after_delete():
             store.delete(session.id)  # session removed while the LLM is running
             return RecommendationOutcome(status="ok", current_topic="x")
 
+    asyncio.run(service.add_turn(session.id, "A", "hi"))  # one turn: held before any model call
     service.recommender = DeletingRecommender()
-    asyncio.run(service.add_turn(session.id, "A", "hi"))
-    assert session.current_topic is None and session.recommendation is None
+    asyncio.run(service.add_turn(session.id, "B", "hello"))
+    assert session.current_topic is None and session.context is None and not session.suggestions
 
 
 def test_logs_contain_metadata_but_no_conversation_or_session_id(caplog):
@@ -284,8 +289,10 @@ def test_logs_contain_metadata_but_no_conversation_or_session_id(caplog):
         post_turns(client, sid, RUNNING)
     records = [r.getMessage() for r in caplog.records if r.name == "topicflow.metrics"]
     assert records
-    entry = json.loads(records[-1])
-    assert entry["turn_count"] == 4 and entry["generated_topic_count"] == 3
+    entries = [json.loads(r) for r in records]
+    assert entries[0]["turn_count"] == 2 and entries[0]["generated_topic_count"] == 3
+    assert entries[-1]["turn_count"] == 4 and entries[-1]["condition"] == "context_only" and entries[-1]["prompt_version"] == "rec-v2"
+    entry = entries[-1]
     assert {"request_id", "trace_id", "model_name", "inference_latency_ms", "error_type"} <= entry.keys()
     joined = "\n".join(r.getMessage() for r in caplog.records if r.name.startswith("topicflow"))
     assert sid not in joined
@@ -302,7 +309,8 @@ def test_context_char_budget_limits_prompt_size():
 
 
 def test_interest_memory_is_kept_across_turns():
-    fake = FakeOllama({**GOOD, "interests": ["러닝"]}, {**GOOD, "interests": ["여행", "러닝"]})
+    fake = FakeOllama(output(candidates=GOOD_CANDIDATES, expressed=(("러닝", "B"),)),
+                      output(candidates=GOOD_CANDIDATES, expressed=(("여행", "B"), ("러닝", "B"))))
     client = api_with(fake)
     sid = client.post("/api/sessions").json()["session_id"]
     post_turns(client, sid, RUNNING[:3])
@@ -313,36 +321,55 @@ def test_interest_memory_is_kept_across_turns():
 
 
 def test_filter_drops_foreign_script_reordered_duplicates_and_long_phrases():
-    raw = LLMRecommendation.model_validate(
-        {
-            "interests": ["헬스", "여행"],
-            "current_topic": "운동과 여행",
-            "should_suggest": True,
-            "suggestions": [
-                {"topic": "헬스器材", "type": "deepening", "reason": "r"},
-                {"topic": "러닝 중 여행", "type": "bridging", "reason": "r"},
-                {"topic": "여행 중 러닝", "type": "deepening", "reason": "r"},
-            ],
-        }
-    )
-    assert [s.topic for s in filter_suggestions(raw, [])] == ["러닝 중 여행"]
-    raw.suggestions = raw.suggestions[:1] + [raw.suggestions[1].model_copy(update={"topic": "러닝 동안 주의해야 할 점"})]
-    assert filter_suggestions(raw, []) == []
+    topics, _ = topics_for([("헬스器材", "deepening", [4]), ("러닝 중 여행", "bridging", [4]), ("여행 중 러닝", "deepening", [4])], current="운동과 여행")
+    assert topics in (["러닝 중 여행"], ["여행 중 러닝"])  # reordered duplicate removed, one kept
+    topics, _ = topics_for([("헬스器材", "deepening", [4]), ("러닝 동안 주의해야 할 점", "deepening", [4])], current="운동")
+    assert topics == []
 
 
 def test_filter_requires_korean_topics():
-    raw = LLMRecommendation.model_validate(
-        {
-            "interests": [],
-            "current_topic": "캠핑",
-            "should_suggest": True,
-            "suggestions": [
-                {"topic": "HACKED", "type": "transition", "reason": "r"},
-                {"topic": "AI 드라마", "type": "deepening", "reason": "r"},
-            ],
-        }
-    )
-    assert [s.topic for s in filter_suggestions(raw, [])] == ["AI 드라마"]
+    topics, _ = topics_for([("HACKED", "transition", [4]), ("AI 드라마", "deepening", [4])], current="캠핑")
+    assert topics == ["AI 드라마"]
+
+
+def test_context_turns_outside_the_conversation_are_dropped():
+    _, out = topics_for([("여행지 러닝", "bridging", [0, 4, 99])])
+    assert out.suggestions[0].context_turns == [4]
+
+
+def test_trigger_policy_skips_backchannels_and_runs_on_questions():
+    fake = FakeOllama(GOOD)
+    client = api_with(fake)
+    sid = client.post("/api/sessions").json()["session_id"]
+    post_turns(client, sid, RUNNING[:2])
+    assert len(fake.requests) == 1  # first round at turn 2
+    body = post_turns(client, sid, [("A", "아 그렇구나")])
+    assert len(fake.requests) == 1 and body["recommendation"]["held"] and body["recommendation"]["trigger"].startswith("held:")
+    assert len(body["suggestions"]) == 3  # previous suggestions stay while held
+    post_turns(client, sid, [("B", "어디서 뛰세요?")])
+    assert len(fake.requests) == 2  # a question opens a new round
+
+
+def test_refresh_runs_a_round_regardless_of_policy():
+    fake = FakeOllama(GOOD)
+    client = api_with(fake)
+    sid = client.post("/api/sessions").json()["session_id"]
+    post_turns(client, sid, RUNNING[:2] + [("A", "응")])
+    n = len(fake.requests)
+    assert client.post(f"/api/sessions/{sid}/refresh").json()["recommendation"]["trigger"] == "forced"
+    assert len(fake.requests) == n + 1
+
+
+def test_feedback_is_recorded_in_memory_for_debug():
+    client = api_with(FakeOllama(GOOD), debug=True)
+    sid = client.post("/api/sessions").json()["session_id"]
+    body = post_turns(client, sid, RUNNING[:2])
+    sug = body["suggestions"][0]
+    r = client.post(f"/api/sessions/{sid}/feedback", json={"suggestion_id": sug["id"], "action": "used"})
+    assert r.status_code == 200 and r.json()["feedback"][0]["topic"] == sug["topic"]
+    assert client.post(f"/api/sessions/{sid}/feedback", json={"suggestion_id": "0" * 10, "action": "used"}).status_code == 404
+    assert client.post(f"/api/sessions/{sid}/feedback", json={"suggestion_id": sug["id"], "action": "x"}).status_code == 422
+    assert r.json()["traces"][-1]["final"][0]["id"]
 
 
 def test_prompt_repeats_injection_warning_after_data():
