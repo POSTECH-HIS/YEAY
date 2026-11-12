@@ -5,7 +5,8 @@ Hard filters (a candidate failing one is removed, the reason is recorded):
   sensitive         sensitive-topic lexicon (taxonomy.SENSITIVE_TERMS)
   disclosure        reveals private activity: YouTube/viewing words, or a video title / channel name from evidence
   experience        assumes the user's own experience ("내 러닝 기록", "다녀온") without confirmed participation
-  unsupported_link  cites an interest id that retrieval did not offer (or that is disabled)
+  unsupported_link  youtube_only: cites no offered interest (other conditions: the link is dropped, topic kept)
+  bare_interest     the topic is just the interest's name
   repeat            same as / very similar to a recent suggestion or the current topic
   duplicate         same as / very similar to a better candidate of this round
 Ranking (weights are unvalidated design values; personal support is a bonus that only applies to a linked
@@ -54,6 +55,7 @@ class Candidate:
     factors: dict[str, float] = field(default_factory=dict)
     score: float = 0.0
     rejected: str | None = None
+    link_stripped: bool = False  # cited an interest that was not offered; kept as a conversation topic
 
 
 def clean_topic(topic: str) -> str:
@@ -77,7 +79,8 @@ def assumes_experience(topic: str) -> bool:
     return any(w in FIRST_PERSON for w in words) or any(v in key(topic) for v in EXPERIENCE_VERBS)
 
 
-def hard_filter(c: Candidate, links: dict[str, InterestLink], model: UserModel | None, private: list[str], n_turns: int) -> str | None:
+def hard_filter(c: Candidate, links: dict[str, InterestLink], model: UserModel | None, private: list[str], n_turns: int,
+                condition: str = "context_youtube") -> str | None:
     topic = c.topic
     if not topic or len(topic) > MAX_TOPIC_CHARS or len(topic.split()) > MAX_TOPIC_WORDS or not _HANGUL.search(topic):
         return "format"
@@ -91,12 +94,16 @@ def hard_filter(c: Candidate, links: dict[str, InterestLink], model: UserModel |
         return "disclosure"
     if c.interest_id:
         link = links.get(c.interest_id)
-        if link is None:
-            return "unsupported_link"
-        c.link = link
         interest = next((i for i in (model.interests if model else []) if i.interest_id == c.interest_id), None)
-        if interest is None or interest.status != "active":
-            return "unsupported_link"
+        if link is None or interest is None or interest.status != "active":
+            # The model cited an interest it was not given. No personal data went into the prompt for it, so the
+            # topic itself is still a conversation topic: drop the link, keep the candidate (and say so).
+            c.interest_id = ""
+            c.link_stripped = True
+            return None if condition != "youtube_only" else "unsupported_link"
+        c.link = link
+        if key(topic) == key(interest.canonical_name):
+            return "bare_interest"  # an interest label is not a topic to bring up
         if interest.engagement_type != "confirmed_participation" and assumes_experience(topic):
             return "experience"
     c.context_turns = sorted({t for t in c.context_turns if 1 <= t <= n_turns})
@@ -141,7 +148,7 @@ def rank(candidates: list[Candidate], *, links: list[InterestLink], model: UserM
         c.topic = clean_topic(c.topic)
         if condition == "context_only":
             c.interest_id = ""
-        c.rejected = hard_filter(c, by_id, model, private, n_turns)
+        c.rejected = hard_filter(c, by_id, model, private, n_turns, condition)
         if c.rejected:
             continue
         if any(similar(c.topic, h) for h in recent) or (current and similar(c.topic, current, 0.8)):
@@ -166,7 +173,7 @@ def rank(candidates: list[Candidate], *, links: list[InterestLink], model: UserM
         if any(similar(best.topic, p.topic, 0.6) for p in picked):
             best.rejected = "duplicate"
             continue
-        if best.link is not None and sum(1 for p in picked if p.link is not None) >= MAX_PERSONAL:
+        if condition == "context_youtube" and best.link is not None and sum(1 for p in picked if p.link is not None) >= MAX_PERSONAL:
             best.rejected = "personal_limit"
             continue
         picked.append(best)

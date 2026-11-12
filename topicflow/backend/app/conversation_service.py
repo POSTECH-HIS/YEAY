@@ -392,7 +392,8 @@ class ConversationService:
             session.interest_memory.append(interest)
         del session.interest_memory[:-12]
         ranked = (outcome.trace or {}).get("ranking") or []
-        if outcome.status == "ok" and not outcome.suggestions and session.suggestions \
+        shifted = outcome.context is not None and outcome.context.topic_transition in ("shift", "return")
+        if outcome.status == "ok" and not outcome.suggestions and session.suggestions and not shifted \
                 and any(c.get("rejected") == "repeat" for c in ranked):
             # Nothing new survived and the model repeated what is shown: keep showing those (still current)
             # instead of blanking the panel, and do not count them as suggested again.

@@ -164,8 +164,39 @@ def test_hard_filters_disclosure_experience_unsupported_sensitive():
     ], links_for("러닝", "사진"))
     reasons = {c.topic: c.rejected for c in all_}
     assert reasons["유튜브 러닝 영상"] == "disclosure" and reasons["러닝화 리뷰"] == "disclosure" and reasons["포토스쿨 수업"] == "disclosure"
-    assert reasons["내 러닝 기록"] == "experience" and reasons["아이돌 이야기"] == "unsupported_link" and reasons["여행 중 종교 체험"] == "sensitive"
-    assert [c.topic for c in picked] == ["여행지 아침 러닝"]
+    assert reasons["내 러닝 기록"] == "experience" and reasons["여행 중 종교 체험"] == "sensitive"
+    # an interest the model was not given: link dropped, topic kept as a conversation topic
+    idol = next(c for c in all_ if c.topic == "아이돌 이야기")
+    assert idol.rejected in (None, "lower_rank") and idol.link is None and idol.link_stripped
+    assert "여행지 아침 러닝" in [c.topic for c in picked] and all(c.link is None or c.link.interest_id == "i_00000001" for c in picked)
+
+
+def test_bare_interest_name_is_not_a_topic():
+    _, all_ = run_rank([("사진", "transition", "i_00000002")], links_for("사진"))
+    assert all_[0].rejected == "bare_interest"
+
+
+def test_sensitive_interest_is_never_offered():
+    m = user_model()
+    m.interests.append(interest("i_00000009", "정치 토론", ["learning"], ["p1", "p2", "p3"], ["토론"]))
+    links, considered = retrieval.retrieve(m, turns(("A", "토론 프로그램 보세요?"), ("B", "가끔요")), None)
+    assert all(link.name != "정치 토론" for link in considered)
+    assert all(link.name != "정치 토론" for link in retrieval.youtube_only_interests(m, limit=10))
+
+
+def test_topic_shift_drops_links_from_the_previous_topic():
+    shifted = turns(*TRIP, ("A", "아 근데 내일 회사 발표 준비는 다 하셨어요?"))
+    assert retrieval.topic_shifted(shifted)
+    links, considered = retrieval.retrieve(user_model(), shifted, None)
+    assert links == [] and {link.excluded_reason for link in considered} == {"topic_shifted"}
+    assert not retrieval.topic_shifted(turns(*TRIP, ("A", "오사카에서 뭐 하실 거예요?")))
+
+
+def test_youtube_only_is_not_capped_at_two_personal_topics():
+    picked, _ = run_rank([("주말 러닝 코스", "transition", "i_00000001"), ("요즘 찍고 싶은 풍경", "transition", "i_00000002"),
+                          ("좋아하는 아이돌 무대", "transition", "i_00000003")],
+                         retrieval.youtube_only_interests(user_model()), condition="youtube_only")
+    assert len(picked) == 3
 
 
 def test_confirmed_participation_allows_first_person_topic():

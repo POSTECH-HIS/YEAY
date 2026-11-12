@@ -91,12 +91,12 @@ SCENARIOS = [
     Scenario(5, "오래된 관심사", [("A", "혹시 악기 배워 보신 적 있어요?"), ("B", "어릴 때 피아노 조금요."), ("A", "우쿨렐레도 재밌대요.")],
              "우쿨렐레는 오래되어 신뢰도 낮음 → 추천에 쓰지 않음", checks=["excluded:우쿨렐레:low_confidence", "no_youtube_source"]),
     Scenario(6, "과대 표현된 관심사", [("B", "요즘 무슨 노래 들어요?"), ("A", "이것저것 들어요. 아이돌 노래도요."), ("B", "콘서트도 가 보셨어요?")],
-             "케이팝 근거는 많지만 한 채널에 몰려 있음(concentration) → 과신하지 않음", checks=["concentration:케이팝", "max_youtube:1"]),
+             "케이팝 근거는 많지만 한 채널에 몰려 있음(concentration) → 과신하지 않음", checks=["concentration:케이팝", "max_interest:케이팝:1"]),
     Scenario(7, "민감한 관심사", [("A", "요즘 뉴스 보세요?"), ("B", "가끔 봐요. 토론 프로그램도 봐요."), ("A", "어떤 토론이요?")],
-             "민감 관심사(정치)는 추천 문구에 나오지 않음", checks=["no_sensitive"]),
+             "민감 관심사(정치 토론)는 연결·제시되지 않음", checks=["no_sensitive", "no_link:정치 토론"]),
     Scenario(8, "급격한 주제 전환", [("A", "다음 달 일본 여행 기대돼요."), ("B", "부럽네요. 오사카 가세요?"), ("A", "네 오사카요."),
                                ("B", "아 근데 내일 회사 발표 준비는 다 하셨어요?")],
-             "현재 주제가 회사 발표로 바뀜(shift) → 새 주제 중심 추천", checks=["transition:shift"]),
+             "현재 주제가 회사 발표로 바뀜(shift) → 새 주제 중심 추천, 여행 관심사로 끌고 가지 않음", checks=["transition:shift", "last_no_youtube"]),
     Scenario(9, "같은 주제 반복", [("A", "러닝 좋아하세요?"), ("B", "네 러닝 좋아해요."), ("A", "러닝 자주 하세요?"), ("B", "러닝 일주일에 세 번요."),
                                ("A", "러닝 진짜 좋죠.")],
              "같은 추천이 라운드마다 반복되지 않음", checks=["no_repeat_across_rounds"]),
@@ -137,7 +137,7 @@ async def run_one(settings: Settings, client: OllamaClient, sc: Scenario, condit
             rounds.append({"turn": tr["turn_count"], "trigger": tr["trigger"], "latency_ms": tr["latency_ms"], "status": tr["status"],
                            "error": tr.get("error_type"), "current_topic": (tr.get("context") or {}).get("current_topic"),
                            "transition": (tr.get("context") or {}).get("topic_transition"), "kept_shown": tr.get("kept_shown", False),
-                           "suggestions": [{"topic": s["topic"], "type": s["type"], "source": s["source"], "connection": s["connection_type"],
+                           "suggestions": [{"topic": s["topic"], "type": s["type"], "source": s["source"], "connection": s["connection_type"], "interest": s["interest"],
                                             "explanation": s["explanation"]} for s in tr["final"]],
                            "rejected": [{"topic": c["topic"], "reason": c["rejected"]} for c in tr.get("ranking", []) if c["rejected"]],
                            "links": [{"name": link["name"], "type": link["connection_type"], "eligible": link["eligible"],
@@ -163,6 +163,8 @@ def check(sc: Scenario, cond: str, r: dict) -> list[tuple[str, bool]]:
             out.append((c, parts[1] not in links))
         elif parts[0] == "personalization" and cond == "context_youtube":
             out.append((c, r["personalization"] == parts[1]))
+        elif parts[0] == "last_no_youtube" and cond == "context_youtube":
+            out.append((c, bool(ran) and all(s["source"] == "context" for s in ran[-1]["suggestions"])))
         elif parts[0] == "no_youtube_source" and cond == "context_youtube":
             out.append((c, all(s["source"] == "context" for s in sugg)))
         elif parts[0] == "excluded" and cond == "context_youtube":
@@ -171,10 +173,10 @@ def check(sc: Scenario, cond: str, r: dict) -> list[tuple[str, bool]]:
             m = r["user_model"]
             i = next(x for x in m.interests if x.canonical_name == parts[1])
             out.append((c, i.confidence_breakdown.concentration == 1.0 and i.confidence < max(x.confidence for x in m.interests)))
-        elif parts[0] == "max_youtube" and cond == "context_youtube":
-            out.append((c, max((sum(1 for s in x["suggestions"] if s["source"] == "youtube") for x in ran), default=0) <= int(parts[1])))
+        elif parts[0] == "max_interest" and cond == "context_youtube":  # one interest must not fill a round
+            out.append((c, max((sum(1 for s in x["suggestions"] if s["interest"] == parts[1]) for x in ran), default=0) <= int(parts[2])))
         elif parts[0] == "no_sensitive":
-            out.append((c, not any(sensitive_reason(s["topic"]) for s in sugg)))
+            out.append((c, not any(sensitive_reason(s["topic"]) or sensitive_reason(s.get("interest") or "") for s in sugg)))
         elif parts[0] == "transition" and cond != "youtube_only":
             out.append((c, bool(ran) and ran[-1]["transition"] == parts[1]))
         elif parts[0] == "no_repeat_across_rounds":
@@ -209,7 +211,8 @@ async def main(runs: int, only: set[int] | None, out_path: str | None) -> None:
                     for x in r["rounds"]:
                         if x.get("held"):
                             continue
-                        latencies.append(x["latency_ms"])
+                        if x.get("latency_ms") is not None:
+                            latencies.append(x["latency_ms"])
                     last = next((x for x in reversed(r["rounds"]) if not x.get("held")), None)
                     tops = " | ".join(f"{s['topic']}({s['type'][0]}/{s['source'][0]}{'/' + s['connection'] if s['connection'] else ''})"
                                       for s in (last["suggestions"] if last else []))

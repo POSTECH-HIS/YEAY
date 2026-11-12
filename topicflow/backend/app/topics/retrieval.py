@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from ..schemas import Turn
 from ..usermodel.confidence import MIN_CONFIDENCE_FOR_RECOMMENDATION
 from ..usermodel.schemas import Interest, UserModel
-from ..usermodel.taxonomy import BRIDGES, DOMAIN_CUES, aliases_of, norm_key
+from ..usermodel.taxonomy import BRIDGES, DOMAIN_CUES, aliases_of, norm_key, sensitive_reason
 from .context import ConversationContext
 
 RELEVANCE_TURNS = 6
@@ -114,15 +114,21 @@ def retrieve(model: UserModel | None, turns: list[Turn], ctx: ConversationContex
     if model is None or not turns:
         return [], []
     keys = _turn_keys(turns)
+    shifted = topic_shifted(turns)
     considered: list[InterestLink] = []
     for interest in model.interests:
-        if interest.status != "active":
-            continue
+        if interest.status != "active" or sensitive_reason(interest.canonical_name):
+            continue  # a sensitive interest (e.g. added before the filter existed) is never offered
         link = link_interest(interest, keys, ctx)
         if link is None:
             continue
         if not link.eligible:
             link.excluded_reason = "low_confidence"
+        elif shifted and len(turns) not in link.matched_turns:
+            # the newest turn moved to a new topic: links found only in the older turns would pull the
+            # suggestions back to the previous topic
+            link.eligible = False
+            link.excluded_reason = "topic_shifted"
         considered.append(link)
     considered.sort(key=lambda link: link.score, reverse=True)
     eligible = [link for link in considered if link.eligible]
@@ -131,11 +137,25 @@ def retrieve(model: UserModel | None, turns: list[Turn], ctx: ConversationContex
     return eligible[:MAX_LINKS], considered
 
 
+def topic_shifted(turns: list[Turn]) -> bool:
+    """The newest turn shares no content word with the three before it and brings >= 2 of its own."""
+    from .trigger import content_words, is_backchannel  # local: trigger imports context only
+
+    if len(turns) < 3 or is_backchannel(turns[-1].text):
+        return False
+    last = content_words(turns[-1].text)
+    before: set[str] = set()
+    for t in turns[-4:-1]:
+        before |= content_words(t.text)
+    return len(last) >= 2 and not (last & before)
+
+
 def youtube_only_interests(model: UserModel | None, limit: int = MAX_LINKS) -> list[InterestLink]:
     """Condition 2: no conversation input. Highest-confidence active interests, one per primary category first."""
     if model is None:
         return []
-    pool = sorted([i for i in model.interests if i.status == "active" and i.confidence >= MIN_CONFIDENCE_FOR_RECOMMENDATION],
+    pool = sorted([i for i in model.interests if i.status == "active" and i.confidence >= MIN_CONFIDENCE_FOR_RECOMMENDATION
+                   and not sensitive_reason(i.canonical_name)],
                   key=lambda i: i.confidence, reverse=True)
     picked: list[Interest] = []
     seen_cat: set[str] = set()
