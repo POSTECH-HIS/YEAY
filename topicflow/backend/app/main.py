@@ -31,6 +31,8 @@ from .ollama_client import OllamaClient
 from .profile.routes import add_profile_routes
 from .profile.service import ProfileService
 from .profile.store import ProfileLibrary
+from .replay.routes import add_replay_routes
+from .replay.service import ReplayService
 from .topics.recommender import TopicRecommendationService
 from .usermodel.pipeline import UserModelBuilder
 from .usermodel.routes import IMPORT_PATH, add_usermodel_routes
@@ -239,6 +241,8 @@ def create_app(
     add_voice_routes(app, voice, settings)
     add_cue_routes(app, cue, settings, cue_info)
     add_explore_routes(app, explore, settings, explore_info)
+    # Scenario Replay: same ConversationService (real pipeline); the user's own model only behind the access token
+    add_replay_routes(app, ReplayService(service, usermodel if profiles.enabled else None, settings.debug))
 
     # Built web app (npm run build) on the same origin, so a single SSH tunnel to this port is enough.
     # Mounted last: /api routes always take precedence.
