@@ -122,6 +122,17 @@ export function PhoneView({ sessionId, speaker, health, onRoute }: {
       onRoute('#phone')
     })
   }, [sessionId, onRoute])
+  // the operator ended the session: stop the microphone (its turns would go nowhere) and return to the code screen
+  const { stopMic } = v
+  const ended = sh.connection === 'ended'
+  useEffect(() => {
+    if (!ended) return
+    phonePass.set(null)
+    void stopMic().then(() => {
+      setJoinNotice('세션이 끝났어요. 새 대화는 진행 화면의 새 참여 코드로 들어와 주세요.')
+      onRoute('#phone')
+    })
+  }, [ended, stopMic, onRoute])
   const attachedVoice = s?.voice?.attached ? s.voice.voice_session : null
   useEffect(() => {
     if (sessionId && v.sessionId && attachedVoice !== v.sessionId.slice(0, 6)) void attachVoice(v.sessionId)

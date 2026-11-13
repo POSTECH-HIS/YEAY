@@ -22,7 +22,7 @@ export const accessToken = {
   },
 }
 
-// Phone pass (D36): the 6-digit join code returns a pass scoped to one shared session and one participant, so a
+// Phone pass: the 6-digit join code returns a pass scoped to one shared session and one participant, so a
 // phone never has to type the long access token. Used only on the #phone screen.
 const PASS_KEY = 'topicflow.phone_pass'
 

@@ -433,6 +433,7 @@ export const api = {
   // Shared session (phone + operator screen)
   sharedOptions: () => request<SharedOptions>('GET', '/shared/options'),
   sharedCreate: () => request<SharedSession>('POST', '/shared'),
+  sharedEnd: (id: string) => request<void>('DELETE', `/shared/${encodeURIComponent(id)}`),
   sharedJoin: (code: string, as: Speaker) =>
     request<{ session_id: string; phone_token?: string }>('GET', `/shared/join/${encodeURIComponent(code)}?as=${as}`),
   sharedBind: (id: string, speaker: Speaker, kind: 'none' | 'imported' | 'demo', ref: string | null, viewer: Viewer = 'operator') =>

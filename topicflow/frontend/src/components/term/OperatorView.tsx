@@ -118,6 +118,21 @@ export function OperatorView({ sessionId, health, onRoute }: { sessionId: string
   const [oauthNote, setOauthNote] = useState<string | null>(() => oauthResultMessage(window.location.hash))
   useEffect(() => { api.sharedOptions().then(setOptions, () => setOptions(null)) }, [sessionId])
 
+  const [ending, setEnding] = useState(false)
+  // Ends the session for every device (memory only on the server): phones see "ended" and return to the code screen.
+  const end = async () => {
+    if (!sessionId || !window.confirm('이 세션을 종료할까요? 대화와 추천이 모든 기기에서 사라져요.')) return
+    setEnding(true)
+    try {
+      await api.sharedEnd(sessionId)
+    } catch {
+      /* already gone (expired): nothing left to end */
+    } finally {
+      setEnding(false)
+      onRoute('#operator')
+    }
+  }
+
   const create = async () => {
     setCreating(true)
     try {
@@ -156,7 +171,8 @@ export function OperatorView({ sessionId, health, onRoute }: { sessionId: string
           <label><input type="checkbox" checked={personal} disabled={sh.busy} onChange={(e) => void sh.setPersonalization(e.target.checked)} /> 관심사 사용</label>
           <button type="button" className="btn btn--ghost btn--small" disabled={sh.busy || !s?.turns.length} onClick={() => void sh.refresh()}>지금 추천</button>
           <button type="button" className="btn btn--ghost btn--small" disabled={sh.busy} onClick={() => void sh.reset()}>대화 초기화</button>
-          <button type="button" className="btn btn--ghost btn--small" onClick={() => onRoute('#operator')}>새 세션</button>
+          <button type="button" className="btn btn--ghost btn--small" disabled={ending} onClick={() => void end()}
+            title="모든 기기에서 이 세션을 끝내요(휴대폰은 참여 코드 화면으로 돌아감)">세션 종료</button>
         </div>
       </section>
       {oauthNote && <div className="alert" role="status"><span>{oauthNote} 끝나면 위 목록에서 그 프로필(LIVE)을 고르세요.</span><button type="button" className="alert__close" onClick={() => setOauthNote(null)}>×</button></div>}
@@ -182,7 +198,7 @@ export function OperatorView({ sessionId, health, onRoute }: { sessionId: string
       <section className="op-demo">
         <button type="button" className="btn btn--small" disabled={sh.busy} onClick={() => void bindDemoPair()}>DEMO 페르소나 연결 (A·B)</button>
         <button type="button" className="btn btn--small" disabled={sh.busy || scriptDone} onClick={sendNext}>
-          대본 다음 발화 ({Math.min(nextIndex + 1, DEMO_SCRIPT.length)}/{DEMO_SCRIPT.length})
+          DEMO 대본 다음 발화 ({Math.min(nextIndex + 1, DEMO_SCRIPT.length)}/{DEMO_SCRIPT.length})
         </button>
         {!scriptDone && <span className="op-small">대본 {DEMO_SCRIPT[nextIndex].speaker}: “{DEMO_SCRIPT[nextIndex].text}”</span>}
         {generating && <span className="op-small">처리 중…</span>}
