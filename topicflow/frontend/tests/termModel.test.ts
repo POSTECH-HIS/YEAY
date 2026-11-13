@@ -43,7 +43,8 @@ test('newer state wins regardless of arrival order', () => {
 test('term routes round-trip and reject bad ids', () => {
   assert.deepEqual(parseTermHash('#phone/abcdefgh12/B'), { view: 'phone', sessionId: 'abcdefgh12', speaker: 'B' })
   assert.deepEqual(parseTermHash('#operator/x'), { view: 'operator', sessionId: null, speaker: null })
-  assert.equal(parseTermHash('#replay'), null)
+  assert.equal(parseTermHash('#replay'), null) // removed screens fall back to the operator view (App)
+  assert.deepEqual(parseTermHash('#profile'), { view: 'profile', sessionId: null, speaker: null })
   assert.equal(termHash({ view: 'phone', sessionId: 'abcdefgh12', speaker: 'A' }), '#phone/abcdefgh12/A')
 })
 

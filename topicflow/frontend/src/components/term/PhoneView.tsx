@@ -7,7 +7,7 @@ import { useEffect, useState } from 'react'
 import { api, errorMessage, onUnauthorized, phonePass, type Health, type Speaker, type SuggestionEvidence } from '../../api/client'
 import { useLiveVoice } from '../../hooks/useLiveVoice'
 import { useSharedSession, type Connection } from '../../hooks/useSharedSession'
-import { FLOW_LABEL, presentation } from '../../yeay/view'
+import { FLOW_LABEL, presentation } from '../../term/presentation'
 import { cardView, enrollmentDone, SOURCE_LABEL, speakerLabel, termHash, type CardView } from '../../term/model'
 
 const CONN_LABEL: Record<Connection, string> = { idle: '연결 안 됨', connecting: '연결 중…', live: '실시간 연결됨', reconnecting: '다시 연결 중…', ended: '세션 종료' }
@@ -102,7 +102,7 @@ export function PhoneView({ sessionId, speaker, health, onRoute }: {
   const s = sh.session
   const [lastSpeechAt, setLastSpeechAt] = useState<number | null>(null)
   const [now, setNow] = useState(() => Date.now())
-  const v = useLiveVoice(() => setLastSpeechAt(Date.now()), () => undefined) // turns are added server-side
+  const v = useLiveVoice(() => setLastSpeechAt(Date.now())) // turns are added server-side
   const { setLanguage } = v
   useEffect(() => setLanguage('ko'), [setLanguage])
   useEffect(() => {

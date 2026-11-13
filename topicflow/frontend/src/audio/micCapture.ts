@@ -173,18 +173,5 @@ export class MicCapture {
   }
 }
 
-export async function listMicrophones(): Promise<MediaDeviceInfo[]> {
-  if (!navigator.mediaDevices?.enumerateDevices) return []
-  return (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput')
-}
-
 export type PermissionStatus = 'granted' | 'denied' | 'prompt' | 'unknown'
 
-export async function microphonePermission(): Promise<PermissionStatus> {
-  try {
-    const status = await navigator.permissions.query({ name: 'microphone' as PermissionName })
-    return status.state
-  } catch {
-    return 'unknown' // Permissions API without 'microphone' (e.g. some Safari versions)
-  }
-}

@@ -1,6 +1,6 @@
 // Pure view derivations for the User Model screen and the recommendation panel (no React, unit-tested).
 
-import type { Category, Condition, Engagement, Personalization, SourceType, UserInterest } from '../api/client.ts'
+import type { Category, Engagement, SourceType, UserInterest } from '../api/client.ts'
 
 export const CATEGORY_ORDER: Category[] = ['hobbies_activities', 'entertainment_media', 'learning', 'cultural', 'lifestyle']
 
@@ -35,34 +35,6 @@ export const SOURCE_LABEL: Record<SourceType, string> = {
   watch_history: '시청 기록',
   search_history: '검색 기록',
   user_provided: '직접 입력',
-}
-
-export const CONDITION_LABEL: Record<Condition, string> = {
-  context_only: '대화만',
-  youtube_only: 'YouTube만',
-  context_youtube: '대화+YouTube',
-}
-
-export const CONDITION_HINT: Record<Condition, string> = {
-  context_only: '조건 1: 현재 대화 맥락만 사용',
-  youtube_only: '조건 2: 대화 내용 없이 YouTube 관심사만 사용',
-  context_youtube: '조건 3: 대화와 연결되는 YouTube 관심사만 함께 사용',
-}
-
-export const PERSONALIZATION_LABEL: Record<Personalization, string> = {
-  used: '대화와 연결된 관심사 사용',
-  no_profile: '사용자 모델 없음 → 대화만 사용',
-  no_relevant_interest: '연결되는 관심사 없음 → 대화만 사용',
-  insufficient_data: '쓸 만한 관심사 부족 → 대화만 사용',
-  not_applicable: '관심사 사용 안 함',
-}
-
-export const TRANSITION_LABEL: Record<string, string> = {
-  start: '시작',
-  continue: '이어짐',
-  shift: '전환',
-  return: '복귀',
-  unknown: '',
 }
 
 export type ConfidenceBand = 'high' | 'medium' | 'low'

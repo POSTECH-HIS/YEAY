@@ -127,7 +127,7 @@ export class LiveVoiceClient {
   }
 
   /** Opens the socket and sends session.start; resolves when the socket is open. */
-  connect(start: { language: Language; vad?: Partial<VadParams>; diarization?: boolean; cue?: Record<string, unknown>; client: { input_sample_rate?: number; chunk_ms: number } }): Promise<void> {
+  connect(start: { language: Language; vad?: Partial<VadParams>; diarization?: boolean; client: { input_sample_rate?: number; chunk_ms: number } }): Promise<void> {
     return new Promise((resolve, reject) => {
       const ws = this.factory(this.url)
       ws.binaryType = 'arraybuffer'
@@ -183,11 +183,6 @@ export class LiveVoiceClient {
 
   configure(update: { language?: Language; vad?: Partial<VadParams> }): void {
     this.ws?.send(JSON.stringify({ type: 'session.config', ...update }))
-  }
-
-  /** Any other control message (e.g. cue.config, cue.trigger); ignored when not connected. */
-  send(message: { type: string } & Record<string, unknown>): void {
-    if (this.ws?.readyState === 1) this.ws.send(JSON.stringify(message))
   }
 
   stop(): void {

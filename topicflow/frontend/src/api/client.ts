@@ -5,10 +5,9 @@ import { authHeaders, reportUnauthorized } from './auth'
 export { accessToken, needsTokenGate, onUnauthorized, phonePass } from './auth'
 
 export type Speaker = 'A' | 'B'
-export type TurnSource = 'text' | 'asr'
+export type TurnSource = 'text' | 'asr' // 'asr': voice turns from the phone (chat/voice_bridge.py)
 export type SuggestionType = 'deepening' | 'bridging' | 'transition'
-export type RecommendationMode = 'conversation' | 'personalized'
-export type SuggestionBasis = 'conversation' | 'interest' | 'search'
+export type SuggestionBasis = 'conversation' | 'interest'
 
 export type TurnSpeaker = Speaker | 'U' // U = automatic attribution could not say who spoke
 
@@ -26,7 +25,8 @@ export interface Turn {
   revisions?: number
 }
 
-export type Condition = 'context_only' | 'youtube_only' | 'context_youtube'
+// personalization off / on (the operator's toggle); backend chat/schemas.py
+export type Condition = 'context_only' | 'context_youtube'
 
 export interface Suggestion {
   topic: string
@@ -34,7 +34,6 @@ export interface Suggestion {
   reason: string | null
   basis: SuggestionBasis
   interest: string | null // debug only
-  video_id: string | null // debug only
   id: string | null
   source: 'context' | 'youtube'
   explanation: string | null // deterministic, built from stored data (no video titles)
@@ -148,25 +147,6 @@ export interface SuggestionEvidence {
   redacted?: boolean
 }
 
-export interface Video {
-  video_id: string
-  title: string
-  channel: string
-  url: string
-  thumbnail_url: string | null
-  published_at: string | null
-}
-
-export interface SearchState {
-  status: 'planned' | 'ok' | 'empty' | 'error' // 'planned' = not executed yet
-  query: string
-  videos: Video[]
-  error_type: string | null
-  message: string | null
-  cached: boolean
-  based_on_turn_count: number
-}
-
 export interface RecommendationInfo {
   status: 'ok' | 'skipped' | 'error'
   based_on_turn_count: number
@@ -176,7 +156,6 @@ export interface RecommendationInfo {
   model: string | null
   latency_ms: number | null
   context_turn_count: number | null
-  mode: RecommendationMode
   personalization: Personalization | null
   used_interests: string[] | null
   generated_at?: string | null // when the round finished (shared sessions)
@@ -236,8 +215,6 @@ export interface RoundTrace {
   kept_shown?: boolean
 }
 
-export type FeedbackAction = 'used' | 'helpful' | 'not_helpful' | 'dismissed'
-
 export interface Session {
   session_id: string
   created_at: string
@@ -246,134 +223,16 @@ export interface Session {
   current_topic: string | null
   suggestions: Suggestion[]
   recommendation: RecommendationInfo | null
-  mode: RecommendationMode
-  profile_speaker: Speaker
-  search: SearchState | null
   condition: Condition
-  profile_name: string | null
   context: ConversationContext | null
   traces: RoundTrace[] | null // debug only
   flow?: Flow | null // presentation policy (backend topics/flow.py)
-  feedback: { suggestion_id: string; topic: string; source: string; action: FeedbackAction; condition: Condition; turn_count: number; at: string }[] | null
 }
 
 export type FlowState = 'warming_up' | 'needs_help' | 'flowing' | 'steady'
 export interface Flow {
   state: FlowState
   reason: string
-}
-
-// ---- Scenario Replay (backend app/replay) ----
-export interface ReplayScenarioMeta {
-  id: string
-  letter: string
-  title: string
-  situation: string
-  turns: number
-  two_users: boolean
-}
-export interface SampleInterest {
-  name: string
-  categories: string[]
-  engagement: string
-  confidence: number
-  evidence_count: number
-  related_topics: string[]
-  confirmed: boolean
-  status: string
-}
-export interface ModelSummary {
-  key: string
-  label: string
-  synthetic: boolean
-  description: string
-  interests: SampleInterest[]
-}
-export interface ReplayLaneSpec {
-  id: string
-  label: string
-  condition: Condition
-  speaker: Speaker
-  model: string | null
-}
-export interface ReplayScenario extends Omit<ReplayScenarioMeta, 'turns'> {
-  goal: string
-  roles: Record<string, string>
-  turns: { speaker: Speaker; text: string }[]
-  expected: string[]
-  checks: string[]
-  lanes: ReplayLaneSpec[]
-  owner_model: ModelSummary
-  partner_model: ModelSummary | null
-  profile_available: boolean
-}
-export interface ReplayLink {
-  name: string
-  connection_type: string
-  matched_terms: string[]
-  matched_turns: number[]
-  eligible: boolean
-  excluded_reason: string | null
-  confidence: number
-  bridge: string | null
-}
-export interface ReplaySuggestion {
-  id: string | null
-  topic: string
-  type: SuggestionType
-  source: 'context' | 'youtube'
-  explanation: string | null
-  interest: string | null
-  connection_type: string | null
-  engagement: string | null
-}
-export interface ReplayLaneStep {
-  lane_id: string
-  ran: boolean
-  held: boolean
-  trigger: string | null
-  status: string | null
-  error_type: string | null
-  latency_ms: number | null
-  wall_ms: number
-  stages_ms: Record<string, number> | null
-  kept_shown: boolean
-  current_topic: string | null
-  transition: string | null
-  personalization: string | null
-  flow: Flow
-  suggestions: ReplaySuggestion[]
-  links: ReplayLink[]
-  candidates?: { topic: string; type: string | null; rejected: string | null; score: number | null }[] // debug only
-}
-export interface ReplayStep {
-  index: number
-  speaker: Speaker
-  text: string
-  lanes: ReplayLaneStep[]
-}
-export interface ReplayRun {
-  run_id: string
-  scenario_id: string
-  model: 'sample' | 'profile'
-  next_index: number
-  total: number
-  finished: boolean
-  lanes: { id: string; label: string; condition: Condition; speaker: Speaker; model_label: string | null }[]
-  steps: ReplayStep[]
-  checks: { check: string; passed: boolean }[] | null
-}
-
-export interface CompareItem {
-  current_topic: string | null
-  suggestions: Suggestion[]
-  recommendation: RecommendationInfo
-}
-
-export interface CompareResult {
-  conversation: CompareItem | null
-  personalized: CompareItem | null
-  conditions: Partial<Record<Condition, CompareItem>>
 }
 
 export type Category = 'hobbies_activities' | 'entertainment_media' | 'learning' | 'cultural' | 'lifestyle'
@@ -527,7 +386,6 @@ export interface Health {
   voice: boolean // Live Voice (local STT) available
   auth_required: boolean
   profile_enabled: boolean
-  search_enabled: boolean
   limits: { max_turn_chars: number; max_turns_per_session: number }
 }
 
@@ -572,28 +430,11 @@ async function request<T>(method: string, path: string, body?: unknown, rawBody?
 
 export const api = {
   health: () => request<Health>('GET', '/health'),
-  createSession: () => request<Session>('POST', '/sessions'),
-  getSession: (id: string) => request<Session>('GET', `/sessions/${encodeURIComponent(id)}`),
-  deleteSession: (id: string) => request<void>('DELETE', `/sessions/${encodeURIComponent(id)}`),
-  addTurn: (id: string, speaker: Speaker, text: string, source: TurnSource = 'text') =>
-    request<Session>('POST', `/sessions/${encodeURIComponent(id)}/turns`, { speaker, text, source }),
-  setMode: (id: string, mode: RecommendationMode, profile_speaker: Speaker) =>
-    request<Session>('POST', `/sessions/${encodeURIComponent(id)}/mode`, { mode, profile_speaker }),
-  compare: (id: string) => request<CompareResult>('POST', `/sessions/${encodeURIComponent(id)}/compare`),
-  runSearch: (id: string) => request<Session>('POST', `/sessions/${encodeURIComponent(id)}/search`),
-
-  setCondition: (id: string, condition: Condition, profile_speaker: Speaker) =>
-    request<Session>('POST', `/sessions/${encodeURIComponent(id)}/condition`, { condition, profile_speaker }),
-  refresh: (id: string) => request<Session>('POST', `/sessions/${encodeURIComponent(id)}/refresh`),
-  feedback: (id: string, suggestion_id: string, action: FeedbackAction) =>
-    request<Session>('POST', `/sessions/${encodeURIComponent(id)}/feedback`, { suggestion_id, action }),
-
   // Shared session (phone + operator screen)
   sharedOptions: () => request<SharedOptions>('GET', '/shared/options'),
   sharedCreate: () => request<SharedSession>('POST', '/shared'),
   sharedJoin: (code: string, as: Speaker) =>
     request<{ session_id: string; phone_token?: string }>('GET', `/shared/join/${encodeURIComponent(code)}?as=${as}`),
-  sharedGet: (id: string, viewer: Viewer) => request<SharedSession>('GET', `/shared/${encodeURIComponent(id)}?viewer=${viewer}`),
   sharedBind: (id: string, speaker: Speaker, kind: 'none' | 'imported' | 'demo', ref: string | null, viewer: Viewer = 'operator') =>
     request<SharedSession>('PUT', `/shared/${encodeURIComponent(id)}/participants/${speaker}?viewer=${viewer}`, { kind, ref }),
   sharedAttachVoice: (id: string, voiceSessionId: string, viewer: Viewer) =>
@@ -617,12 +458,6 @@ export const api = {
   youtubeSync: (slotId: string) => request<YouTubeSlotStatus>('POST', `/oauth/youtube/${encodeURIComponent(slotId)}/sync`),
   youtubeDisconnect: (slotId: string) => request<YouTubeSlotStatus>('DELETE', `/oauth/youtube/${encodeURIComponent(slotId)}`),
 
-  // Scenario Replay (real pipeline on prepared scripts)
-  replayLibrary: () => request<{ scenarios: ReplayScenarioMeta[]; profile_available: boolean }>('GET', '/replay/scenarios'),
-  replayScenario: (id: string) => request<ReplayScenario>('GET', `/replay/scenarios/${encodeURIComponent(id)}`),
-  replayCreate: (scenario_id: string, model: 'sample' | 'profile') => request<ReplayRun>('POST', '/replay/runs', { scenario_id, model }),
-  replayStep: (runId: string) => request<ReplayRun>('POST', `/replay/runs/${encodeURIComponent(runId)}/step`),
-  replayDelete: (runId: string) => request<void>('DELETE', `/replay/runs/${encodeURIComponent(runId)}`),
 
   // User Model of the active profile slot
   getUserModel: () => request<UserModelState>('GET', '/usermodel'),
@@ -668,12 +503,6 @@ const ERROR_MESSAGES: Record<string, string> = {
   too_many_profiles: '프로필은 최대 10개까지 만들 수 있어요.',
   interest_not_found: '관심사를 찾을 수 없어요. 새로고침해 주세요.',
   invalid_extract: 'TopicFlow 추출 파일 형식이 아니에요. takeout_extract.py로 만든 JSON을 선택해 주세요.',
-  no_planned_search: '실행할 검색이 없어요.',
-  unknown_scenario: '시나리오를 찾을 수 없어요.',
-  unknown_run: '재생 기록이 만료되었어요. 다시 시작해 주세요.',
-  step_in_progress: '이전 발화를 처리하는 중이에요.',
-  finished: '시나리오가 끝났어요.',
-  profile_unavailable: '내 사용자 모델은 접근 토큰이 설정된 서버에서만 쓸 수 있어요.',
   unknown_demo: '시연용 페르소나를 찾을 수 없어요.',
   unknown_profile: '프로필을 찾을 수 없어요. 새로고침해 주세요.',
   profiles_disabled: '서버에서 프로필 기능이 꺼져 있어요. (TOPICFLOW_ACCESS_TOKEN 설정 필요)',

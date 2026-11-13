@@ -56,26 +56,19 @@ export const CATEGORY_LABEL: Record<string, string> = {
   lifestyle: '라이프스타일',
 }
 
-export const CONNECTION_LABEL: Record<string, string> = {
-  exact: '대화에 직접 등장',
-  shared_entity: '같은 대상',
-  semantic: '관련 주제',
-  thematic_bridge: '주제 연결',
-  none: '맥락 없음',
-}
-
 export const PAIR_LABEL: Record<PairConnection['kind'], string> = { same: '같은 관심사', bridge: '연결되는 관심사', category: '같은 분야' }
 
 // ---- routes: #phone/<id>/<A|B>, #operator/<id> ----
 
 export interface TermRoute {
-  view: 'phone' | 'operator'
+  view: 'phone' | 'operator' | 'profile'
   sessionId: string | null
   speaker: Speaker | null
 }
 
 export function parseTermHash(hash: string): TermRoute | null {
   const [view, id, who] = hash.replace(/^#/, '').split('?')[0].split('/')
+  if (view === 'profile') return { view, sessionId: null, speaker: null }
   if (view !== 'phone' && view !== 'operator') return null
   const sessionId = id && /^[A-Za-z0-9_-]{8,64}$/.test(id) ? id : null
   const speaker = who === 'A' || who === 'B' ? who : null
