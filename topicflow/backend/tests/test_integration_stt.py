@@ -45,7 +45,8 @@ def pcm_frames(path, chunk_ms=40):
 
 @pytest.fixture(scope="module")
 def client(tmp_path_factory):
-    settings = replace(Settings.from_env(), voice_enabled=True, access_token=None)  # loopback test client, no token
+    # loopback test client, no token; in-memory sessions (never the real history database)
+    settings = replace(Settings.from_env(), voice_enabled=True, access_token=None, session_db_path=None)
     app = create_app(settings, ConversationService(SessionStore(5, 60), settings))
     with TestClient(app) as c:
         for _ in range(600):  # model load + warm-up

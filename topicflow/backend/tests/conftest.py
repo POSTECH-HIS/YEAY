@@ -1,5 +1,9 @@
+import os
 import tempfile
 from pathlib import Path
+
+# Settings.from_env() (integration tests) must never open the real history database (backend/data/topicflow.db)
+os.environ["SESSION_DB_PATH"] = str(Path(tempfile.mkdtemp(prefix="topicflow-test-db-")) / "topicflow.db")
 
 import pytest
 from fastapi.testclient import TestClient

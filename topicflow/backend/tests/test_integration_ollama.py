@@ -22,7 +22,8 @@ HANGUL = re.compile(r"[가-힣]")
 def settings() -> Settings:
     # Real Ollama settings from backend/.env, but without the access token (these tests call the API directly) and
     # without Live Voice (not under test here; avoids loading STT or touching GPU 1/2).
-    return replace(Settings.from_env(), access_token=None, voice_enabled=False, diar_enabled=False)
+    # session_db_path=None: in-memory sessions, never the real history database (backend/data/topicflow.db)
+    return replace(Settings.from_env(), access_token=None, voice_enabled=False, diar_enabled=False, session_db_path=None)
 
 
 @pytest.fixture(scope="module")
