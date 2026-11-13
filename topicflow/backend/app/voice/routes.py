@@ -10,32 +10,19 @@ import asyncio
 import hmac
 import json
 import logging
-from typing import Literal
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI, HTTPException, Request, WebSocket
-from fastapi import Path as PathParam
-from pydantic import BaseModel, ConfigDict, ValidationError
+from fastapi import FastAPI, Request, WebSocket
+from pydantic import ValidationError
 from starlette.websockets import WebSocketDisconnect, WebSocketState
 
 from ..config import Settings
-from ..cue.schemas import CueConfigUpdate
 from .protocol import MAX_TEXT_MESSAGE_CHARS, PROTOCOL_VERSION, SessionConfig, SessionStart, SessionStop, utc_now_iso
-from .protocol import SpeakerRevisionEvent
 from .service import LiveVoiceService, TooManySessions
-from .store import UtteranceNotFound
 
 log = logging.getLogger("topicflow.voice")
 
 START_TIMEOUT_S = 10
-
-
-class SpeakerCorrection(BaseModel):
-    """Researcher's label for one committed utterance; null removes the correction."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    speaker: Literal["A", "B", "unknown"] | None
 
 
 def origin_allowed(ws: WebSocket | Request, settings: Settings) -> bool:
@@ -53,67 +40,10 @@ async def _reject(ws: WebSocket, code: str, message: str, close_code: int) -> No
     await ws.close(code=close_code)
 
 
-async def handle_cue_message(session, kind: str, msg: dict) -> None:
-    """cue.config / cue.trigger / cue.force / cue.dismiss / cue.reset for this connection's cue session."""
-    cue = session.cue
-    if cue is None:
-        await session.error("cue_unavailable", "대화 단서 엔진이 꺼져 있어요.", fatal=False)
-        return
-    if kind == "cue.config":
-        cue.configure(CueConfigUpdate.model_validate({k: v for k, v in msg.items() if k != "type"}))
-    elif kind == "cue.trigger":
-        cue.request("manual")
-    elif kind == "cue.force":
-        if not cue.timing.allow_force:
-            await session.error("cue_force_disabled", "Force Generate는 개발 모드(TOPICFLOW_DEBUG)에서만 쓸 수 있어요.", fatal=False)
-            return
-        cue.request("force")
-    elif kind == "cue.dismiss":
-        cue.dismiss()
-    elif kind == "cue.reset":
-        cue.reset()
-    else:
-        raise ValueError
-
-
 def add_voice_routes(app: FastAPI, voice: LiveVoiceService, settings: Settings) -> None:
     @app.get("/api/voice/status")
     async def voice_status() -> dict:
         return voice.status()
-
-    ids = {"pattern": r"^[A-Za-z0-9_-]{1,64}$"}
-
-    def store_or_409():
-        if voice.store is None:
-            raise HTTPException(status_code=409, detail="transcript storage is off (VOICE_STORE_TRANSCRIPTS)")
-        return voice.store
-
-    @app.get("/api/voice/sessions/{session_id}/utterances")
-    async def voice_utterances(session_id: str = PathParam(**ids)) -> dict:
-        """Research export: committed utterances with predicted / revised / corrected speaker, and all revisions."""
-        store = store_or_409()
-        utterances = await asyncio.to_thread(store.utterances, session_id)
-        revisions = await asyncio.to_thread(store.revisions, session_id)
-        return {"session_id": session_id, "utterances": utterances, "revisions": revisions}
-
-    @app.post("/api/voice/sessions/{session_id}/utterances/{utterance_id}/speaker")
-    async def correct_speaker(request: Request, body: SpeakerCorrection, session_id: str = PathParam(**ids), utterance_id: str = PathParam(**ids)) -> dict:
-        """Manual speaker correction (research debugging). Stored next to the model's prediction; it does not
-        change the live session's speaker identities."""
-        if not origin_allowed(request, settings):
-            raise HTTPException(status_code=403, detail="origin not allowed")
-        store = store_or_409()
-        try:
-            before = await asyncio.to_thread(store.utterance, session_id, utterance_id)
-            row = await asyncio.to_thread(store.correct_speaker, session_id, utterance_id, utc_now_iso(), body.speaker)
-        except UtteranceNotFound:
-            raise HTTPException(status_code=404, detail="utterance not found") from None
-        voice.bus.publish_revision(SpeakerRevisionEvent(
-            session_id=session_id, utterance_id=utterance_id, kind="manual",
-            previous_speaker=before.get("corrected_speaker") or before.get("speaker_current"), previous_status=None,
-            speaker=body.speaker, status="corrected" if body.speaker else None,
-        ))
-        return {k: row.get(k) for k in ("session_id", "utterance_id", "speaker_id", "speaker_status", "speaker_current", "speaker_current_status", "corrected_speaker", "corrected_at")}
 
     @app.websocket("/api/voice/ws")
     async def voice_ws(ws: WebSocket) -> None:
@@ -138,7 +68,7 @@ def add_voice_routes(app: FastAPI, voice: LiveVoiceService, settings: Settings) 
             return
         except WebSocketDisconnect:
             return
-        passes = getattr(ws.app.state, "phone_passes", None)  # a phone's join-code pass also opens the microphone (D36)
+        passes = getattr(ws.app.state, "phone_passes", None)  # a phone's join-code pass also opens the microphone
         if settings.access_token and not (hmac.compare_digest((start.token or "").encode(), settings.access_token.encode())
                                           or (passes is not None and passes.get(start.token or "") is not None)):
             log.warning("voice websocket rejected: missing or wrong access token")
@@ -172,9 +102,6 @@ def add_voice_routes(app: FastAPI, voice: LiveVoiceService, settings: Settings) 
                         SessionStop.model_validate_json(text)
                         await session.stop("client_stop")
                         break
-                    if kind is not None and kind.startswith("cue."):
-                        await handle_cue_message(session, kind, json.loads(text))
-                        continue
                     if kind == "session.config":
                         cfg = SessionConfig.model_validate_json(text)
                         applied = session.configure(cfg.language, cfg.vad)

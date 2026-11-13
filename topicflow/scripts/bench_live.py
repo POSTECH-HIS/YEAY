@@ -1,14 +1,14 @@
-"""Repeatable end-to-end benchmark of the live pipeline (no browser): a 16 kHz mono WAV is streamed in 40 ms frames
-at real time to a running backend's voice WebSocket with diarization and the Cue Engine on.
+"""Repeatable end-to-end benchmark of the voice pipeline (no browser): a 16 kHz mono WAV is streamed in 40 ms frames
+at real time to a running backend's voice WebSocket with diarization on (= one phone microphone).
 
     cd backend
-    .venv/bin/python ../scripts/bench_live.py --url ws://localhost:8001/api/voice/ws data/diar_eval/ko_conv_2.wav
+    TOPICFLOW_TOKEN=... .venv/bin/python ../scripts/bench_live.py --url ws://localhost:8001/api/voice/ws \
+        --token-env TOPICFLOW_TOKEN data/diar_eval/ko_conv_2.wav
 
-Prints one JSON object: pipeline latencies (server-measured fields from the events, plus this client's
-final -> cue time), event counts per type (to compare event sequencing between versions), cue decisions, and
-resources sampled every second during the run (GPU memory per GPU via nvidia-smi, RSS of the backend and the
-diarization worker from /proc). Optionally forces one cue at the end (development servers only) so the cue
-display path is exercised even when the recording needs no cue.
+Prints one JSON object: pipeline latencies (server-measured fields from the events), event counts per type (to
+compare event sequencing between versions), and resources sampled every second during the run (GPU memory per GPU
+via nvidia-smi, RSS of the backend and the diarization worker from /proc). Recommendation latency on real audio is
+measured by app.voice.term_eval (shared session + enrollment).
 """
 
 import argparse
@@ -81,13 +81,12 @@ async def run(args) -> dict:
                 pass
 
     counts: Counter = Counter()
-    finals, decisions, cues, errors = [], [], [], []
-    final_at, utt_src, client_cue_ms = {}, {}, []
+    finals, errors = [], []
     stopped = None
     sampling = asyncio.create_task(sampler())
     async with websockets.connect(args.url, origin=args.origin, max_size=2**22) as ws:
-        await ws.send(json.dumps({"type": "session.start", "protocol": 1, "language": "auto", "diarization": True, **({"token": os.environ[args.token_env]} if args.token_env else {}),
-                                  "cue": {"assisted_speaker": args.assisted}, "client": {"chunk_ms": 40}}))
+        await ws.send(json.dumps({"type": "session.start", "protocol": 1, "language": "auto", "diarization": True,
+                                  **({"token": os.environ[args.token_env]} if args.token_env else {}), "client": {"chunk_ms": 40}}))
         ready = json.loads(await ws.recv())
         counts[ready["type"]] += 1
 
@@ -95,21 +94,10 @@ async def run(args) -> dict:
             nonlocal stopped
             async for m in ws:
                 e = json.loads(m)
-                now = time.monotonic()
                 t = e["type"]
                 counts[t] += 1
                 if t == "transcript.final":
                     finals.append(e)
-                    final_at[e["utterance_id"]] = now
-                elif t == "cue.context" and e.get("utterance"):
-                    utt_src[e["utterance"]["id"]] = e["utterance"]["source_id"]
-                elif t == "cue.decision":
-                    decisions.append(e)
-                    src = utt_src.get(e.get("trigger_utterance_id") or "")
-                    if e["outcome"] == "displayed" and src in final_at:
-                        client_cue_ms.append(round((now - final_at[src]) * 1000))
-                elif t == "cue.update" and e["state"] == "displayed":
-                    cues.append(e)
                 elif t == "session.error":
                     errors.append(e["code"])
                 elif t == "session.stopped":
@@ -121,17 +109,11 @@ async def run(args) -> dict:
         for i, off in enumerate(range(0, len(pcm), 640)):
             await ws.send(struct.pack("<I", i) + pcm[off : off + 640].tobytes())
             await asyncio.sleep(max(0.0, start + (i + 1) * 0.04 - time.monotonic()))
-        if args.force_cue:
-            await asyncio.sleep(1.5)
-            await ws.send(json.dumps({"type": "cue.force"}))
-            await asyncio.sleep(args.force_wait)
         await ws.send(json.dumps({"type": "session.stop"}))
         await asyncio.wait_for(reading, 120)
     stop_sampling.set()
     await sampling
 
-    llm = [d for d in decisions if d["stage"] == "llm"]
-    forced = [d for d in decisions if d["trigger"] == "force"]
     diar = (stopped or {}).get("metrics", {}).get("diar") or {}
     gpus = list(zip(*[s["gpu"] for s in samples])) if samples else []
     return {
@@ -141,16 +123,6 @@ async def run(args) -> dict:
         "stt_final_ms": {"median": med([f["stt_ms"] for f in finals]), "p95": p95([f["stt_ms"] for f in finals])},
         "diar_wait_ms_median": med([f.get("diar_wait_ms") for f in finals]),
         "diar_compute_ms_avg": diar.get("compute_ms_avg"), "diar_label_latency_ms_avg": diar.get("label_latency_ms_avg"),
-        "cue": {
-            "decisions": len(decisions), "by_decision": dict(Counter(d["decision"] for d in decisions)),
-            "llm_decisions": len(llm), "decision_ms": {"median": med([d.get("decision_ms") for d in llm]), "p95": p95([d.get("decision_ms") for d in llm])},
-            "generation_ms": [d.get("generation_ms") for d in llm if d.get("generation_ms")],
-            "event_to_display_ms": [d.get("event_to_display_ms") for d in llm if d.get("event_to_display_ms")],
-            "client_final_to_cue_ms": client_cue_ms, "stale": sum(d["outcome"] == "stale" for d in decisions),
-            "errors": sum(d["outcome"] == "error" for d in decisions),
-            "forced": [{"outcome": d["outcome"], "generation_ms": d.get("generation_ms")} for d in forced],
-            "cues": [(c["category"], c["keyword"]) for c in cues],
-        },
         "event_counts": dict(sorted(counts.items())), "session_errors": errors,
         "resources": {
             "samples": len(samples),
@@ -167,10 +139,7 @@ def main() -> None:
     p.add_argument("wav")
     p.add_argument("--url", default="ws://localhost:8001/api/voice/ws")
     p.add_argument("--origin", default=None, help="default: http://<host:port of --url>")
-    p.add_argument("--assisted", default="A")
     p.add_argument("--token-env", default=None, help="name of an env var holding TOPICFLOW_ACCESS_TOKEN (sent in session.start)")
-    p.add_argument("--force-cue", action="store_true", help="send cue.force at the end (TOPICFLOW_DEBUG servers)")
-    p.add_argument("--force-wait", type=float, default=6.0)
     args = p.parse_args()
     args.origin = args.origin or "http://" + args.url.split("//")[1].split("/")[0]
     print(json.dumps(asyncio.run(run(args)), ensure_ascii=False))

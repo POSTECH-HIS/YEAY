@@ -7,7 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
-from .schemas import Condition, RecommendationInfo, RecommendationMode, SearchState, Speaker, Suggestion, Turn
+from .schemas import Condition, RecommendationInfo, Suggestion, Turn
 
 
 class SessionNotFound(Exception):
@@ -38,21 +38,12 @@ class Session:
     interest_memory: list[str] = field(default_factory=list)
     # Every topic suggested so far, used to reduce repeated suggestions
     suggested_history: list[str] = field(default_factory=list)
-    mode: RecommendationMode = "conversation"
-    profile_speaker: Speaker = "A"  # which speaker the YouTube profile belongs to
-    search: SearchState | None = None
-    search_history: list[str] = field(default_factory=list)  # queries already planned/executed
-    condition: Condition = "context_only"
+    condition: Condition = "context_youtube"  # personalization on (the operator can switch it off)
     context: object | None = None  # topics.context.ConversationContext of the last round
     last_round_turns: int = 0  # turn count of the last recommendation round (trigger policy)
     last_link_signature: tuple[str, ...] | None = None
     traces: list[dict] = field(default_factory=list)  # last rounds, memory only, bounded
-    feedback: list[dict] = field(default_factory=list)  # suggestion feedback, memory only, bounded
-    # Scenario replay: a per-session User Model source (synthetic sample or a chosen profile) instead of the app's
-    # active profile. None = the app's User Model service (normal chat and Live Voice).
-    model_source: object | None = None
-    # Shared (multi-device) session: participants A/B each bound to a data source (chat/participants.py). None = the
-    # older single-profile behaviour (profile_speaker + the app's active profile).
+    # Participants A/B, each bound to a data source (chat/participants.py); set by ConversationService.create_session
     participants: dict | None = None
     join_code: str | None = None
     # Change counter for the event stream: every visible change bumps it and wakes the waiting streams.
@@ -85,13 +76,10 @@ class Session:
         self.recommendation = None
         self.interest_memory.clear()
         self.suggested_history.clear()
-        self.search = None
-        self.search_history.clear()
         self.context = None
         self.last_round_turns = 0
         self.last_link_signature = None
         self.traces.clear()
-        self.feedback.clear()
         self.touch()
 
 

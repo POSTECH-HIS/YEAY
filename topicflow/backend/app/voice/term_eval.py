@@ -205,7 +205,7 @@ async def run_file(base: str, ws_url: str, origin: str, token: str | None, path:
         "rounds_applied": sum(1 for tr in (state.get("traces") or []) if tr.get("status") == "ok"),
         "wrong_examples": [{"ref": r["ref"], "got": r["speaker"], "status": r["status"], "kind": r["kind"]} for r in named if r["speaker"] != r["ref"]][:5],
     })
-    await http.delete(f"/api/sessions/{sid}")
+    await http.delete(f"/api/shared/{sid}")
     await http.aclose()
     return report
 

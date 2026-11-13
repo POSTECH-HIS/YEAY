@@ -1,7 +1,6 @@
-"""In-process fan-out of committed utterances to downstream consumers (e.g. a future cue engine).
+"""In-process fan-out of committed utterances to downstream consumers (chat/voice_bridge.py).
 
-The STT pipeline publishes one UtteranceEvent per final transcript; a text chat simulator can publish the same
-schema with source="text". Consumers register an async handler:
+The STT pipeline publishes one UtteranceEvent per final transcript. Consumers register an async handler:
 
     async def on_final_utterance(event: UtteranceEvent) -> None: ...
     bus.subscribe(on_final_utterance)

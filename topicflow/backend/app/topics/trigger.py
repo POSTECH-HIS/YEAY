@@ -1,14 +1,14 @@
-"""When to run a new recommendation round (docs/USER_MODEL.md §8).
+"""When to run a new recommendation round.
 
 Not every turn (or every STT final) calls the LLM. A round runs when one of these holds, checked in order:
-  forced            condition/mode change, manual refresh
+  forced            personalization switched, participant data rebound, manual refresh
   first             first eligible point (MIN_TURNS turns)
   question          the newest turn is a question (an opening to answer or follow up)
-  new_interest_link the set of interests the conversation connects to changed (personalized conditions)
+  new_interest_link the set of interests the conversation connects to changed (personalization on)
   new_content       the turns since the last round add >= NEW_TOKENS content words not seen before
   max_gap           MAX_GAP turns since the last round (fallback so long sessions do not go silent)
 Otherwise the round is held ("held": the previous suggestions stay). Backchannels ("응", "그렇구나") never count
-as new content. `every_turn` mode keeps the previous behaviour (one round per turn) for comparisons.
+as new content.
 """
 
 import re
@@ -49,14 +49,12 @@ def is_backchannel(text: str) -> bool:
 
 
 def decide(turns: list[Turn], last_round_turns: int, link_signature: tuple[str, ...] | None,
-           last_link_signature: tuple[str, ...] | None, policy: str = "policy", forced: bool = False) -> TriggerDecision:
+           last_link_signature: tuple[str, ...] | None, forced: bool = False) -> TriggerDecision:
     n = len(turns)
     if n < MIN_TURNS:
         return TriggerDecision(False, "too_short")
     if forced:
         return TriggerDecision(True, "forced")
-    if policy == "every_turn":
-        return TriggerDecision(True, "every_turn")
     if last_round_turns == 0:
         return TriggerDecision(True, "first")
     new = turns[last_round_turns:]

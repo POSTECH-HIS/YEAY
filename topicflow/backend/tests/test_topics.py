@@ -2,9 +2,9 @@
 LLM mocked (FakeOllama); User Model synthetic."""
 
 import asyncio
-import json
 from datetime import datetime, timedelta, timezone
 
+from app.chat.participants import Participant
 from app.chat.schemas import Turn
 from app.chat.service import ConversationService
 from app.chat.session_store import SessionStore, utcnow
@@ -59,9 +59,6 @@ class FakeSource:
 
     def evidence_by_ids(self, ids):
         return [e for e in EVIDENCE if e.evidence_id in ids]
-
-    def active_name(self):
-        return "사람 A"
 
 
 def turns(*pairs):
@@ -130,12 +127,6 @@ def test_low_confidence_old_interest_is_not_eligible_and_disabled_is_skipped():
     assert all(link.name != "러닝" for link in considered)
 
 
-def test_youtube_only_picks_diverse_confident_interests():
-    links = retrieval.youtube_only_interests(user_model())
-    names = [link.name for link in links]
-    assert "우쿨렐레" not in names and names[0] in ("러닝", "사진") and "케이팝" in names
-
-
 # ---------- filtering / ranking ----------
 
 
@@ -181,7 +172,6 @@ def test_sensitive_interest_is_never_offered():
     m.interests.append(interest("i_00000009", "정치 토론", ["learning"], ["p1", "p2", "p3"], ["토론"]))
     links, considered = retrieval.retrieve(m, turns(("A", "토론 프로그램 보세요?"), ("B", "가끔요")), None)
     assert all(link.name != "정치 토론" for link in considered)
-    assert all(link.name != "정치 토론" for link in retrieval.youtube_only_interests(m, limit=10))
 
 
 def test_topic_shift_drops_links_from_the_previous_topic():
@@ -194,13 +184,6 @@ def test_topic_shift_drops_links_from_the_previous_topic():
     marathon = turns(("B", "마라톤 나가 보신 적 있어요?"), ("A", "아직요. 관심은 있어요."), ("B", "저는 작년에 하프 뛰었어요."))
     assert not retrieval.topic_shifted(marathon)
     assert retrieval.retrieve(user_model(), marathon, None)[0]
-
-
-def test_youtube_only_is_not_capped_at_two_personal_topics():
-    picked, _ = run_rank([("주말 러닝 코스", "transition", "i_00000001"), ("요즘 찍고 싶은 풍경", "transition", "i_00000002"),
-                          ("좋아하는 아이돌 무대", "transition", "i_00000003")],
-                         retrieval.youtube_only_interests(user_model()), condition="youtube_only")
-    assert len(picked) == 3
 
 
 def test_confirmed_participation_allows_first_person_topic():
@@ -239,23 +222,29 @@ def test_explanation_uses_counts_not_titles():
     assert "러닝" in text and "근거 3개" in text and "채널 3곳" in text and "훈련법" not in text
 
 
-# ---------- conditions through the service ----------
+# ---------- personalization through the service (the model is participant A's) ----------
 
 
 CANDS = [("여행지 아침 러닝", "bridging", [1, 3]), ("가장 기대되는 일정", "deepening", [3])]
 
 
-def personal_output(iid="i_00000001"):
+def personal_output(iid="A:i_00000001"):
     o = output(current="일본 여행", candidates=CANDS, expressed=())
     o["candidates"][0]["interest_id"] = iid
     return o
 
 
+def bind_a(session, model):
+    session.participants["A"] = Participant(speaker="A", kind="imported", ref="slot_a", label="사람 A",
+                                            source=FakeSource(model) if model is not None else None)
+
+
 def service_with(model, *responses, condition="context_youtube"):
     fake = FakeOllama(*responses)
     s = make_settings()
-    svc = ConversationService(SessionStore(5, 60), s, make_recommender(fake), FakeSource(model))
+    svc = ConversationService(SessionStore(5, 60), s, make_recommender(fake))
     session = svc.create_session()
+    bind_a(session, model)
     session.condition = condition
     return svc, session, fake
 
@@ -273,7 +262,8 @@ def test_context_youtube_uses_only_connected_interests():
     assert '"러닝"' in block and '"사진"' in block and "케이팝" not in block and "우쿨렐레" not in block
     assert "훈련법" not in user  # no evidence titles in the prompt
     sug = {s.topic: s for s in session.suggestions}
-    assert sug["여행지 아침 러닝"].source == "youtube" and sug["여행지 아침 러닝"].related_interest_ids == ["i_00000001"]
+    assert sug["여행지 아침 러닝"].source == "youtube" and sug["여행지 아침 러닝"].related_interest_ids == ["A:i_00000001"]
+    assert '"owner": "A"' in block  # whose interest it is goes into the prompt
     assert sug["가장 기대되는 일정"].source == "context"
     assert session.recommendation.personalization == "used"
 
@@ -295,16 +285,6 @@ def test_insufficient_or_missing_user_data_falls_back():
     assert session.recommendation.personalization == "no_profile" and session.suggestions
 
 
-def test_youtube_only_sends_no_conversation_text():
-    o = {"should_suggest": True, "candidates": [{"topic": "좋아하는 러닝 코스", "type": "transition", "interest_id": "i_00000001", "context_turns": [], "reason": "r"},
-                                                {"topic": "요즘 듣는 음악", "type": "transition", "interest_id": "", "context_turns": [], "reason": "r"}]}
-    svc, session, fake = service_with(user_model(), o, condition="youtube_only")
-    add(svc, session, TRIP)
-    msgs = fake.requests[-1]["messages"]
-    assert all("오사카" not in m["content"] for m in msgs) and "<conversation_data>" not in msgs[1]["content"]
-    assert [s.topic for s in session.suggestions] == ["좋아하는 러닝 코스"]  # unlinked topic rejected in this condition
-
-
 def test_partner_mentions_never_change_the_user_model():
     model = user_model()
     before = model.model_dump_json()
@@ -314,34 +294,23 @@ def test_partner_mentions_never_change_the_user_model():
     assert session.context.expressed_interests[0].speaker == "B"
 
 
-def test_compare_runs_three_conditions_with_same_options():
-    svc, session, fake = service_with(user_model(), personal_output())
-    add(svc, session, TRIP)
-    n = len(fake.requests)
-    out = asyncio.run(svc.compare(session.id))
-    assert set(out) == {"context_only", "youtube_only", "context_youtube"}
-    reqs = fake.requests[n:]
-    assert len(reqs) == 3 and len({json.dumps(r["options"], sort_keys=True) for r in reqs}) == 1
-    assert len({r["model"] for r in reqs}) == 1
-    assert session.condition == "context_youtube"  # unchanged
-
-
-def test_condition_api_and_debug_traces():
+def test_personalization_api_and_debug_traces():
     m = user_model()
-    fake = FakeOllama(personal_output())
+    fake = FakeOllama(personal_output(), personal_output())
     s = make_settings(debug=True)
-    svc = ConversationService(SessionStore(5, 60), s, make_recommender(fake), FakeSource(m))
+    svc = ConversationService(SessionStore(5, 60), s, make_recommender(fake))
     client = make_client(s, service=svc)
-    sid = client.post("/api/sessions").json()["session_id"]
-    r = client.post(f"/api/sessions/{sid}/condition", json={"condition": "context_youtube", "profile_speaker": "B"})
-    assert r.status_code == 200 and r.json()["condition"] == "context_youtube" and r.json()["profile_speaker"] == "B"
+    sid = client.post("/api/shared").json()["session_id"]
+    bind_a(svc.store.get(sid), m)
     for sp, text in TRIP:
-        body = client.post(f"/api/sessions/{sid}/turns", json={"speaker": sp, "text": text}).json()
+        body = client.post(f"/api/shared/{sid}/turns", json={"speaker": sp, "text": text}).json()
+    assert body["condition"] == "context_youtube"
     tr = next(t for t in body["traces"] if t.get("final"))
     assert tr["prompt_version"] == "rec-v3" and tr["links"] and tr["ranking"] and tr["final"] and "generation" in tr["stages_ms"]
-    assert body["profile_name"] == "사람 A"
-    assert client.post(f"/api/sessions/{sid}/condition", json={"condition": "nope"}).status_code == 422
-    assert client.post(f"/api/sessions/{sid}/mode", json={"mode": "conversation"}).json()["condition"] == "context_only"
+    off = client.post(f"/api/shared/{sid}/personalization", json={"on": False}).json()
+    assert off["condition"] == "context_only" and "<user_interests>" not in fake.requests[-1]["messages"][1]["content"]
+    assert all(not x["related_interest_ids"] for x in off["suggestions"])  # interest-based cards removed at once
+    assert client.post(f"/api/shared/{sid}/personalization", json={"on": "maybe"}).status_code == 422
 
 
 # ---------- trigger ----------
@@ -358,5 +327,4 @@ def test_trigger_policy():
     assert trigger.decide(more, 2, ("i_1",), ()).reason == "new_interest_link"
     gap = ts + turns(("A", "응"), ("B", "네"), ("A", "그렇구나"), ("B", "맞아요"))
     assert trigger.decide(gap, 2, None, None).reason == "max_gap"
-    assert trigger.decide(more, 2, None, None, policy="every_turn").run
     assert trigger.decide(more, 2, None, None, forced=True).reason == "forced"

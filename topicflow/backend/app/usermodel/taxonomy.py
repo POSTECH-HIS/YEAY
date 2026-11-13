@@ -1,6 +1,6 @@
 """Interest taxonomy, normalization, sensitive-topic hard filter and thematic bridges.
 
-All tables are hand-written design values (docs/USER_MODEL.md §2). They are not learned or validated; they exist
+All tables are hand-written design values (docs/ARCHITECTURE.md §4). They are not learned or validated; they exist
 so that categorization, merging and filtering are deterministic and explainable.
 """
 
@@ -152,7 +152,7 @@ BRIDGES: dict[tuple[str, str], str] = {
     ("주말", "등산"): "주말 활동",
     ("주말", "러닝"): "주말 활동",
     ("주말", "카페"): "주말에 가는 곳",
-    # exam period -> quick meals (proposal example: "what do you cook when you're busy studying?", D33)
+    # exam period -> quick meals (proposal example: "what do you cook when you're busy studying?")
     ("시험 기간", "요리"): "시험 기간 간단한 끼니",
 }
 

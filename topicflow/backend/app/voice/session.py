@@ -10,8 +10,8 @@ Concurrency model (per session):
                      Sortformer worker, so speaker frames and VAD/STT use one sample timeline; finals wait (bounded)
                      for the speaker timeline to cover the utterance
 
-All state below belongs to exactly one connection; nothing is shared between sessions except the scheduler,
-the store and the bus. Memory is bounded: inbound queue <= MAX_QUEUED_MS of audio, the segmenter keeps at most
+All state below belongs to exactly one connection; nothing is shared between sessions except the scheduler
+the bus. Memory is bounded: inbound queue <= MAX_QUEUED_MS of audio, the segmenter keeps at most
 one utterance (<= max_utterance_ms) plus pre-roll.
 """
 
@@ -30,7 +30,6 @@ from .bus import UtteranceBus
 from .diarization import Attribution, SessionDiarizer
 from .protocol import FRAME_HEADER_BYTES, MAX_FRAME_BYTES, PROTOCOL_VERSION, SAMPLE_RATE, SessionStart, SpeakerRevisionEvent, UtteranceEvent, VadParams, utc_now_iso
 from .scheduler import SttOutcome, SttOverloaded, SttScheduler, SttUnavailable
-from .store import VoiceStore
 from .vad import WINDOW_SAMPLES, SpeechEnd, SpeechStart, VadConfig, VadSegmenter
 
 log = logging.getLogger("topicflow.voice")
@@ -89,7 +88,6 @@ class LiveVoiceSession:
         vad_model: VadModel,
         scheduler: SttScheduler,
         bus: UtteranceBus,
-        store: VoiceStore | None,
         send: Send,
         stt_info: dict[str, Any],
         partial_interval_ms: int,
@@ -107,13 +105,11 @@ class LiveVoiceSession:
         self._pending_vad: VadConfig | None = None
         self._scheduler = scheduler
         self._bus = bus
-        self._store = store
         self._send_raw = send
         self._stt_info = stt_info
         self._partial_interval = partial_interval_ms / 1000
         self._max_session_s = max_session_s
         self.diarizer = diarizer
-        self.cue = None  # CueSession of this conversation (set by LiveVoiceService)
         self._diar_info = diar_info or {"enabled": False}
         self._diar_final_wait_s = diar_final_wait_ms / 1000
         self._diar_events: list[tuple[str, dict]] = []
@@ -157,11 +153,6 @@ class LiveVoiceSession:
     # ---------------------------------------------------------------- lifecycle
 
     async def open(self) -> None:
-        if self._store is not None:
-            await asyncio.to_thread(
-                self._store.start_session, self.id, utc_now_iso(), PROTOCOL_VERSION, self.language,
-                self._stt_info, self.vad_config.__dict__, self.client_info, self._diar_info,
-            )
         if self.diarizer is not None:
             await self.diarizer.open()
         await self.send(
@@ -175,7 +166,6 @@ class LiveVoiceSession:
             partial_interval_ms=round(self._partial_interval * 1000),
             limits={"max_frame_bytes": MAX_FRAME_BYTES, "max_queued_ms": MAX_QUEUED_MS, "max_session_s": self._max_session_s},
             diarization=self._diar_info,
-            cue=None if self.cue is None else self.cue.snapshot() | {"available": self.cue.llm is not None},
         )
         self._processor = asyncio.create_task(self._run_processor())
         self._status = asyncio.create_task(self._run_status())
@@ -216,8 +206,7 @@ class LiveVoiceSession:
 
     async def _wait_stopped(self) -> None:
         """A stop is already running (e.g. the max-duration stop when the client disconnects): wait until its final
-        utterance is committed and the session is recorded as ended, so callers never close the cue session or the
-        store underneath it. Bounded by the flush's own waits."""
+        utterance is committed and the session is marked ended. Bounded by the flush's own waits."""
         try:
             await asyncio.wait_for(self._stopped.wait(), STOP_WAIT_S)
         except TimeoutError:
@@ -240,8 +229,6 @@ class LiveVoiceSession:
         if notify:
             await self.send("session.stopped", reason=self.stop_reason, utterances=self.finalized, audio_ms=samples_to_ms(self.samples_received), metrics=metrics)
         self.closed = True
-        if self._store is not None:
-            await asyncio.to_thread(self._store.end_session, self.id, utc_now_iso(), self.stop_reason or "unknown", metrics)
 
     # ---------------------------------------------------------------- control + audio input (from the receiver)
 
@@ -470,12 +457,6 @@ class LiveVoiceSession:
             latency_ms=latency_ms,
             event_time=event.event_time.isoformat(),
         )
-        if self._store is not None:
-            await asyncio.to_thread(
-                self._store.add_utterance, event, language_probability=result.language_probability, end_reason=end.reason,
-                stt_ms=outcome.stt_ms, queue_ms=outcome.queue_ms, latency_ms=latency_ms, model=self._stt_info.get("model"),
-                speaker=speaker or None,
-            )
         if self.diarizer is not None and attribution is not None:  # later evidence may still improve it -> speaker.revised
             self.diarizer.track(utt.id, end.start_sample, end.end_sample, attribution, mark.received)
         self._bus.publish(event)
@@ -491,7 +472,7 @@ class LiveVoiceSession:
     # ---------------------------------------------------------------- diarization events (ordered)
 
     def _queue_diar_event(self, type_: str, fields: dict) -> None:
-        """Called synchronously from worker callbacks; events are sent (and revisions stored) in order."""
+        """Called synchronously from worker callbacks; events are sent (and revisions published) in order."""
         self._diar_events.append((type_, fields))
         if self._diar_sender is None or self._diar_sender.done():
             self._diar_sender = asyncio.create_task(self._send_diar_events())
@@ -501,11 +482,6 @@ class LiveVoiceSession:
             type_, fields = self._diar_events.pop(0)
             if type_ == "speaker.revised":
                 prev = fields["previous"]
-                if self._store is not None:
-                    await asyncio.to_thread(
-                        self._store.revise_speaker, self.id, fields["utterance_id"], utc_now_iso(), fields["speaker_id"],
-                        fields["speaker_status"], fields.get("speaker_reason"), fields.get("label_latency_ms"),
-                    )
                 self._bus.publish_revision(SpeakerRevisionEvent(
                     session_id=self.id, utterance_id=fields["utterance_id"], kind="model", previous_speaker=prev["speaker_id"],
                     previous_status=prev["speaker_status"], speaker=fields["speaker_id"], status=fields["speaker_status"],
@@ -562,8 +538,6 @@ class LiveVoiceSession:
     async def error(self, code: str, message: str, fatal: bool) -> None:
         """Errors carry a code and a fixed user-facing message only: never audio, transcripts or secrets."""
         log.warning("voice session error: %s", code)
-        if self._store is not None:
-            await asyncio.to_thread(self._store.add_error, self.id, utc_now_iso(), code, None)
         await self.send("session.error", code=code, message=message, fatal=fatal)
 
     async def send(self, type_: str, **fields: Any) -> None:

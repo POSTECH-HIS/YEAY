@@ -1,8 +1,8 @@
-"""Participants A/B of a shared session and the User Model each one brings (docs/TERM_AUDIT.md).
+"""Participants A/B of a shared session and the User Model each one brings.
 
 Each participant is bound independently to exactly one data source:
   imported  a profile slot built from a file the person provided (Takeout extract, saved API JSON, own list)
-  demo      a synthetic persona (app/replay/data/samples.json); always labelled DEMO, invented titles
+  demo      a synthetic persona (app/usermodel/demo_personas.json); always labelled DEMO, invented titles
   none      no interest data: recommendations for this person use the conversation only
 A profile slot's kind comes from how its records were collected (slot_kind): live = OAuth-collected records and the
 account is still connected; cached = OAuth-collected records, account disconnected; imported = files only. There is
@@ -35,13 +35,10 @@ AVAILABILITY_NOTES: dict[str, str] = {
 class ModelSource(Protocol):
     def model(self, slot: str | None = None) -> UserModel | None: ...
     def evidence_by_ids(self, ids: list[str]) -> list[Evidence]: ...
-    def active_name(self) -> str | None: ...
 
 
 class SlotSource:
     """One profile slot of the User Model service, regardless of which slot is active."""
-
-    synthetic = False
 
     def __init__(self, service, slot: str, label: str):
         self.service, self.slot, self.label = service, slot, label
@@ -52,9 +49,6 @@ class SlotSource:
     def evidence_by_ids(self, ids: list[str]) -> list[Evidence]:
         store = self.service.store(self.slot)
         return store.evidence(ids) if store and ids else []
-
-    def active_name(self) -> str:
-        return self.label
 
 
 @dataclass
@@ -101,9 +95,7 @@ def split_id(interest_id: str) -> tuple[str | None, str]:
 
 
 class PairSource:
-    """The merged model of both participants for one round (UserModelSource for ConversationService)."""
-
-    synthetic = False
+    """The merged model of both participants for one round (what ConversationService reads)."""
 
     def __init__(self, participants: dict[str, Participant]):
         self.participants = participants
@@ -129,9 +121,6 @@ class PairSource:
             for e in (src.evidence_by_ids(raws) if src else []):
                 out.append(e.model_copy(update={"evidence_id": prefixed(owner, e.evidence_id)}))
         return out
-
-    def active_name(self) -> str:
-        return " · ".join(f"{s}: {p.label or '없음'}" for s, p in self.participants.items())
 
     def connections(self) -> list[dict]:
         return pair_connections(self.models.get("A"), self.models.get("B"))

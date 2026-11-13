@@ -55,11 +55,11 @@ def test_token_required_for_all_api_routes_except_health(tmp_path):
     client, _, _ = make_app(tmp_path)
     assert client.get("/api/health").status_code == 200
     assert client.get("/api/health").json()["auth_required"] is True
-    for method, path in [("GET", "/api/profile"), ("POST", "/api/sessions"), ("GET", "/api/usermodel"), ("DELETE", "/api/usermodel"),
-                         ("GET", "/api/cue/status"), ("GET", "/api/explore/status"), ("GET", "/api/voice/status")]:
+    for method, path in [("GET", "/api/profile"), ("POST", "/api/shared"), ("GET", "/api/shared/options"), ("GET", "/api/usermodel"),
+                         ("DELETE", "/api/usermodel"), ("GET", "/api/voice/status"), ("GET", "/api/oauth/youtube/status")]:
         assert client.request(method, path).status_code == 401, path
         assert client.request(method, path, headers={"Authorization": "Bearer wrong"}).status_code == 401
-    assert client.post("/api/sessions", headers=AUTH).status_code == 201
+    assert client.post("/api/shared", headers=AUTH).status_code == 201
 
 
 def test_v1_profile_endpoints_are_gone(tmp_path):

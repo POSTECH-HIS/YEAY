@@ -2,7 +2,7 @@
 
 Each slot holds that person's User Model (app/usermodel, built and edited through /api/usermodel). The v1
 profile builder (one LLM-built profile.json per slot) was retired in favour of the evidence-based User Model
-(docs/DECISIONS.md D27); a v1 extract left in a slot can still be rebuilt into a User Model.
+a v1 extract left in a slot can still be rebuilt into a User Model.
 """
 
 import re

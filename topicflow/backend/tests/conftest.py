@@ -15,7 +15,7 @@ from app.profile.store import ProfileLibrary
 def make_settings(**overrides) -> Settings:
     # Live Voice off by default in tests: never load a real model or touch backend/data
     # (profile_dir: a fresh temporary directory, so no test ever reads or writes real profiles)
-    defaults = {"profile_dir": Path(tempfile.mkdtemp(prefix="topicflow-test-")), "max_sessions": 5, "max_turns_per_session": 10, "max_turn_chars": 50, "voice_enabled": False, "diar_enabled": False, "cue_enabled": False, "explore_enabled": False}
+    defaults = {"profile_dir": Path(tempfile.mkdtemp(prefix="topicflow-test-")), "max_sessions": 5, "max_turns_per_session": 10, "max_turn_chars": 50, "voice_enabled": False, "diar_enabled": False}
     return Settings(**{**defaults, **overrides})
 
 

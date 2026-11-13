@@ -1,4 +1,4 @@
-"""Phone passes (D36): the 6-digit join code admits a phone to one shared session as one participant, without the
+"""Phone passes: the 6-digit join code admits a phone to one shared session as one participant, without the
 long access token. LLM mocked (FakeOllama)."""
 
 from app.chat.phone_pass import FAILED_JOIN_LIMIT, PhonePass, PhonePasses, phone_allowed
@@ -81,7 +81,8 @@ def test_phone_joins_with_code_and_is_limited_to_its_session(tmp_path):
         assert "phone_token" not in client.get(f"/api/shared/join/{code}").json()  # no participant -> no pass
         assert client.get("/api/shared/join/12345").status_code == 401  # not 6 digits: not public
 
-        client.delete(f"/api/sessions/{sid}", headers=AUTH)
+        assert client.delete(f"/api/shared/{sid}", headers=phone).status_code == 403  # a phone cannot end the session
+        assert client.delete(f"/api/shared/{sid}", headers=AUTH).status_code == 204
         assert client.get(f"/api/shared/{sid}?viewer=A", headers=phone).status_code == 401  # pass died with session
 
 

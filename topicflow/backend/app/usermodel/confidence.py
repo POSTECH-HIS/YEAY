@@ -1,4 +1,4 @@
-"""Explainable interest confidence (docs/USER_MODEL.md §3.3).
+"""Explainable interest confidence (docs/ARCHITECTURE.md §4).
 
     confidence = 0.30*volume + 0.25*diversity + 0.20*reliability + 0.15*recency + 0.10*specificity
                  then * (1 - 0.5*max(0, concentration - 0.6))      # one channel dominating
@@ -32,7 +32,7 @@ FORMULA = (
     "x(1-0.5*max(0,concentration-0.6)); confirmed -> max(.,0.9)"
 )
 
-# Below this an inferred interest is shown but not used for personalization (USER_MODEL.md §3.3).
+# Below this an inferred interest is shown but not used for personalization (docs/ARCHITECTURE.md §4).
 MIN_CONFIDENCE_FOR_RECOMMENDATION = 0.35
 
 

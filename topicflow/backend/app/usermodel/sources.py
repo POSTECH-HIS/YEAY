@@ -1,4 +1,4 @@
-"""Data sources -> Evidence (docs/USER_MODEL.md §4).
+"""Data sources -> Evidence (docs/ARCHITECTURE.md §4).
 
 Supported inputs (all local; the server never calls Google for the user model):
   * Takeout extract (tools/takeout_extract.py): watch history, search history, subscriptions (titles/names only).

@@ -19,7 +19,6 @@ from app.voice.protocol import SessionStart, UtteranceEvent
 from app.voice.scheduler import SttScheduler
 from app.voice.service import LiveVoiceService
 from app.voice.session import MAX_QUEUED_MS, LiveVoiceSession
-from app.voice.store import VoiceStore
 from app.voice.stt import SttResult, is_hallucination, trim_tail_repetition
 from app.voice.vad import WINDOW_SAMPLES, SpeechEnd, SpeechStart, VadConfig, VadSegmenter
 from tests.conftest import make_settings
@@ -74,7 +73,7 @@ class FakeEngine:
 
 def make_service(tmp_path, engine=None, **overrides) -> LiveVoiceService:
     settings = make_settings(
-        voice_enabled=True, voice_db_path=tmp_path / "data" / "voice.db", stt_warmup=False,
+        voice_enabled=True, stt_warmup=False,
         stt_partial_interval_ms=200, vad_min_silence_ms=320, vad_speech_pad_ms=96, **overrides,
     )
     return LiveVoiceService(settings, engine or FakeEngine(), lambda: energy_vad)
@@ -163,7 +162,7 @@ def test_vad_flush_finalizes_open_utterance_and_bounds_memory():
     assert seg.flush() is None
 
 
-# ---------------------------------------------------------------- STT helpers / scheduler / bus / store
+# ---------------------------------------------------------------- STT helpers / scheduler / bus
 
 
 def test_hallucination_filter_only_matches_whole_text():
@@ -229,21 +228,6 @@ def test_bus_accepts_asr_and_text_events_and_isolates_failures(caplog):
     assert "consumer bug" not in caplog.text and "안녕하세요" not in caplog.text
 
 
-def test_store_is_private_and_commits_each_utterance_once(tmp_path):
-    store = VoiceStore(tmp_path / "data" / "voice.db")
-    assert oct((tmp_path / "data").stat().st_mode & 0o777) == "0o700"
-    assert oct((tmp_path / "data" / "voice.db").stat().st_mode & 0o777) == "0o600"
-    store.start_session("s1", "2026-10-14T00:00:00Z", 1, "ko", {"model": "m"}, {}, {})
-    event = UtteranceEvent(session_id="s1", utterance_id="utt_0001", text="한 번만", language="ko", audio_start_ms=0, audio_end_ms=500)
-    kwargs = dict(language_probability=0.9, end_reason="silence", stt_ms=10, queue_ms=0, latency_ms=20, model="m")
-    assert store.add_utterance(event, **kwargs) is True
-    assert store.add_utterance(event, **kwargs) is False
-    assert [u["text"] for u in store.utterances("s1")] == ["한 번만"]
-    store.close()
-    reopened = VoiceStore(tmp_path / "data" / "voice.db")  # migration is idempotent
-    assert len(reopened.utterances("s1")) == 1
-
-
 # ---------------------------------------------------------------- session: frames, buffering, partial -> final
 
 
@@ -257,7 +241,7 @@ def test_frame_validation_gaps_and_bounded_queue(tmp_path):
         voice = make_service(tmp_path)
         session = LiveVoiceSession(
             "lv_test", SessionStart.model_validate(START), default_language="auto", default_vad=voice.default_vad(),
-            vad_model=energy_vad, scheduler=voice.scheduler, bus=voice.bus, store=None, send=send,
+            vad_model=energy_vad, scheduler=voice.scheduler, bus=voice.bus, send=send,
             stt_info={}, partial_interval_ms=200, max_session_s=60,
         )
         assert session.enqueue_frame(b"\x00\x00\x00") == "invalid_frame"  # shorter than the header
@@ -317,14 +301,9 @@ def test_websocket_partial_then_final_exactly_once(tmp_path):
     assert final["latency_ms"] >= final["stt_ms"] >= 0 and isinstance(final["trigger_seq"], int)
     assert stopped["reason"] == "client_stop" and stopped["utterances"] == 1
     assert {"dropped_frames", "overruns", "vad_ms_per_window", "frame_interval_ms"} <= set(stopped["metrics"])
-    # committed downstream exactly once, persisted exactly once, partials never persisted
-    assert [e.utterance_id for e in received] == [final["utterance_id"]]
-    store = VoiceStore(voice.settings.voice_db_path)
-    rows = store.utterances(sid)
-    assert [r["text"] for r in rows] == [final["text"]]
-    session_row = store.session(sid)
-    assert session_row["end_reason"] == "client_stop" and json.loads(session_row["stt_config"])["engine"] == "faster-whisper"
-    assert "부분" not in json.dumps(rows, ensure_ascii=False)
+    # committed downstream exactly once (the final text, never a partial); nothing is written to disk
+    assert [(e.utterance_id, e.text) for e in received] == [(final["utterance_id"], final["text"])]
+    assert not (tmp_path / "data").exists()
     assert all(c[2] == "ko" for c in engine.calls)  # configured language passed to the engine
 
 
@@ -344,27 +323,28 @@ def test_stop_flushes_utterance_in_progress(tmp_path):
 
 def test_disconnect_cleans_up_and_still_commits(tmp_path):
     voice = make_service(tmp_path, FakeEngine(delay=0.05))
+    committed: list[UtteranceEvent] = []
+
+    async def on_final(event: UtteranceEvent) -> None:
+        committed.append(event)
+
+    voice.bus.subscribe(on_final)
     with make_client(tmp_path, voice) as client:
         with client.websocket_connect("/api/voice/ws") as ws:
             ws.send_text(json.dumps(START))
             ready, _ = receive_until(ws, "session.ready")
+            session = voice.sessions[ready["session_id"]]
             for f in frames(np.concatenate([silence(200), tone(800)])):
                 ws.send_bytes(f)
             receive_until(ws, "vad.speech_start")
         # connection dropped without session.stop
         for _ in range(200):
-            if not voice.sessions:
+            if not voice.sessions and session.closed and committed:
                 break
             time.sleep(0.01)
         assert voice.sessions == {}
-        store = VoiceStore(voice.settings.voice_db_path)
-        for _ in range(200):
-            row = store.session(ready["session_id"])
-            if row["end_reason"]:
-                break
-            time.sleep(0.01)
-        assert row["end_reason"] == "disconnect"
-        assert len(store.utterances(ready["session_id"])) == 1  # open utterance was committed (not sent)
+        assert session.stop_reason == "disconnect" and session.closed
+        assert [e.session_id for e in committed] == [ready["session_id"]]  # open utterance was committed (not sent)
 
 
 def test_parallel_sessions_have_separate_state(tmp_path):
@@ -479,7 +459,7 @@ def test_voice_disabled_keeps_existing_api_working(tmp_path):
         health = client.get("/api/health").json()
         assert health["voice"] is False and health["status"] == "ok"
         assert client.get("/api/voice/status").json()["available"] is False
-        assert client.post("/api/sessions").status_code == 201
+        assert client.post("/api/shared").status_code == 201
         with client.websocket_connect("/api/voice/ws") as ws:
             assert ws.receive_json()["code"] == "voice_unavailable"
     assert not (tmp_path / "data").exists()
@@ -496,7 +476,7 @@ def test_status_reports_configuration(tmp_path):
 
 def test_second_stop_waits_for_the_stop_already_running(tmp_path):
     """The max-duration stop runs as its own task; a disconnect arriving meanwhile must not return (and let the
-    caller close the cue session / store) before that stop has committed the last utterance."""
+    caller release the session) before that stop has committed the last utterance."""
     async def scenario():
         sent = []
 
@@ -507,7 +487,7 @@ def test_second_stop_waits_for_the_stop_already_running(tmp_path):
         await voice.start()
         session = LiveVoiceSession(
             "lv_stop", SessionStart.model_validate(START), default_language="auto", default_vad=voice.default_vad(),
-            vad_model=energy_vad, scheduler=voice.scheduler, bus=voice.bus, store=None, send=send,
+            vad_model=energy_vad, scheduler=voice.scheduler, bus=voice.bus, send=send,
             stt_info={}, partial_interval_ms=200, max_session_s=60,
         )
         await session.open()
@@ -528,7 +508,7 @@ def test_second_stop_waits_for_the_stop_already_running(tmp_path):
 
 
 def test_phone_pass_opens_the_voice_socket(tmp_path):
-    # D36: a phone that joined with the 6-digit code uses its pass in session.start instead of the access token
+    # a phone that joined with the 6-digit code uses its pass in session.start instead of the access token
     voice = make_service(tmp_path, access_token="tok-123456")
     with make_client(tmp_path, voice) as client:
         sid = client.post("/api/shared", headers={"Authorization": "Bearer tok-123456"}).json()["session_id"]

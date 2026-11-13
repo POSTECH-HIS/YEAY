@@ -1,4 +1,4 @@
-"""Shared multi-device session with participants A/B (docs/TERM_AUDIT.md §8 verification). LLM mocked (FakeOllama)."""
+"""Shared multi-device session with participants A/B. LLM mocked (FakeOllama)."""
 
 import asyncio
 import json
@@ -11,7 +11,7 @@ from app.chat.session_store import SessionStore
 from app.main import create_app
 from app.profile.service import ProfileService
 from app.profile.store import ProfileLibrary
-from app.replay.samples import samples
+from app.usermodel.demo import demo_personas as samples
 from app.usermodel.service import UserModelService
 from app.usermodel.store import UserModelStore
 from tests.conftest import make_settings
@@ -47,7 +47,7 @@ def app_with(fake, tmp_path, token=None):
     lib = ProfileLibrary(tmp_path)
     um = UserModelService(lib, UserModelBuilder(FakeClient()) if token else None)
     rec = make_recommender(fake)
-    service = ConversationService(SessionStore(5, 600), settings, rec, um)
+    service = ConversationService(SessionStore(5, 600), settings, rec)
     profiles = ProfileService(lib, enabled=token is not None)
     return TestClient(create_app(settings, service, rec.client.health, profiles=profiles, usermodel=um), raise_server_exceptions=False), lib
 
@@ -206,7 +206,7 @@ def test_imported_profiles_stay_separate_and_private_interests_are_redacted_for_
 
 
 def test_join_code_and_event_stream_share_one_session_state(tmp_path, monkeypatch):
-    from app.chat import pair_routes
+    from app.chat import routes as pair_routes
     monkeypatch.setattr(pair_routes, "STREAM_KEEPALIVE_S", 0.05)
     monkeypatch.setattr(pair_routes, "STREAM_MAX_S", 0.5)  # the stream must end by itself (reconnect by the client)
     client, _ = app_with(FakeOllama(PAIR_OUT), tmp_path)

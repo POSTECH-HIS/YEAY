@@ -1,4 +1,4 @@
-"""Evidence -> User Model (docs/USER_MODEL.md §4.2).
+"""Evidence -> User Model (docs/ARCHITECTURE.md §4).
 
   1. selection      bounded, de-duplicated sample of evidence (recent + representative + all explicit signals)
   2. extraction     LLM (label-v2): chunks of ~60 items -> topic labels, each citing item numbers (multi-label:

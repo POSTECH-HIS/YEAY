@@ -1,4 +1,4 @@
-"""Conversation flow: should suggestions be offered prominently right now? (presentation policy, D33)
+"""Conversation flow: should suggestions be offered prominently right now? (presentation policy)
 
 Generation (topics/trigger) decides *when a round runs*; this decides *how loudly its result is shown*. A pair that is
 already talking freely does not need a card popping up (Scenario F); a lull (short replies, backchannels, a terse answer

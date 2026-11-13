@@ -1,8 +1,6 @@
 """Thin async client for a local Ollama server (/api/chat with structured output)."""
 
 import asyncio
-import time
-from collections.abc import Callable
 from typing import Any
 
 import httpx
@@ -26,12 +24,6 @@ class LLMBusy(LLMError):
 
 class LLMInvalidOutput(LLMError):
     error_type = "llm_invalid_output"
-
-
-class LLMCancelled(LLMError):
-    """Not sent: the research run that asked for it was cancelled (Explorer Fresh Inference)."""
-
-    error_type = "cancelled"
 
 
 class OllamaClient:
@@ -65,11 +57,8 @@ class OllamaClient:
 
     async def chat_json_stats(
         self, messages: list[dict[str, str]], schema: dict[str, Any], options: dict[str, Any] | None = None,
-        on_request: Callable[[dict[str, Any]], None] | None = None,
     ) -> tuple[str, dict[str, int | None]]:
-        """Like chat_json, plus Ollama's measured counters: prompt/output token counts and durations (ms).
-        `on_request` receives the exact request body before it is sent (research traces); it holds no credentials
-        (the local Ollama API has none) and no endpoint URL."""
+        """Like chat_json, plus Ollama's measured counters: prompt/output token counts and durations (ms)."""
         body = {
             "model": self.model,
             "messages": messages,
@@ -83,8 +72,6 @@ class OllamaClient:
         except TimeoutError:
             raise LLMBusy() from None
         try:
-            if on_request is not None:
-                on_request(body)
             response = await self._http.post("/api/chat", json=body)
         except httpx.TimeoutException:
             raise LLMTimeout() from None
@@ -111,23 +98,6 @@ class OllamaClient:
             "generation_ms": ns("eval_duration"),
         }
         return content, stats
-
-    async def load(self, timeout_s: float = 180.0, options: dict[str, Any] | None = None) -> int:
-        """Loads the model without generating (empty prompt) and returns the time it took in ms. Used to warm a
-        dedicated instance at startup; the first load after an Ollama start can take a minute (CUDA warm-up)."""
-        start = time.perf_counter()
-        try:
-            response = await self._http.post(
-                "/api/generate", json={"model": self.model, "keep_alive": self.keep_alive, "options": options or {}},
-                timeout=httpx.Timeout(timeout_s, connect=3.0),
-            )
-        except httpx.TimeoutException:
-            raise LLMTimeout() from None
-        except httpx.HTTPError:
-            raise LLMUnavailable() from None
-        if response.status_code != 200:
-            raise LLMUnavailable(f"ollama status {response.status_code}")
-        return round((time.perf_counter() - start) * 1000)
 
     async def health(self) -> str:
         try:

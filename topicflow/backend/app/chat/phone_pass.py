@@ -1,8 +1,8 @@
-"""Phone passes (D36): the 6-digit join code lets a phone into ONE shared session as ONE participant without typing
+"""Phone passes: the 6-digit join code lets a phone into ONE shared session as ONE participant without typing
 the long TOPICFLOW_ACCESS_TOKEN.
 
 Access to the server is already limited to SSH local port forwarding (127.0.0.1 only); the access token guards the
-YouTube data and the research tools. A pass is the narrow alternative for a participant's phone:
+YouTube data, the operator screen and profile binding. A pass is the narrow alternative for a participant's phone:
 
 * issued by `GET /api/shared/join/{code}?as=A|B` (public, failed attempts rate-limited), random 32 bytes;
 * valid only for its session's phone routes (`PHONE_ROUTES`) with `viewer` equal to its own participant, plus the

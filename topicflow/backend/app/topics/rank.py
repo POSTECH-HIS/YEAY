@@ -1,11 +1,10 @@
-"""Candidate filtering, ranking, diversity and explanations (docs/USER_MODEL.md §7).
+"""Candidate filtering, ranking, diversity and explanations (docs/ARCHITECTURE.md §4).
 
 Hard filters (a candidate failing one is removed, the reason is recorded):
   format            not a short Korean noun phrase (<= 4 words / 20 chars, Hangul, no foreign script)
   sensitive         sensitive-topic lexicon (taxonomy.SENSITIVE_TERMS)
   disclosure        reveals private activity: YouTube/viewing words, or a video title / channel name from evidence
   experience        assumes the user's own experience ("내 러닝 기록", "다녀온") without confirmed participation
-  unsupported_link  youtube_only: cites no offered interest (other conditions: the link is dropped, topic kept)
   bare_interest     the topic is just the interest's name
   repeat            same as / very similar to a recent suggestion or the current topic
   duplicate         same as / very similar to a better candidate of this round
@@ -103,7 +102,7 @@ def hard_filter(c: Candidate, links: dict[str, InterestLink], model: UserModel |
             # topic itself is still a conversation topic: drop the link, keep the candidate (and say so).
             c.interest_id = ""
             c.link_stripped = True
-            return None if condition != "youtube_only" else "unsupported_link"
+            return None
         c.link = link
         if key(topic) == key(interest.canonical_name):
             return "bare_interest"  # an interest label is not a topic to bring up
@@ -116,9 +115,7 @@ def hard_filter(c: Candidate, links: dict[str, InterestLink], model: UserModel |
 
 
 def factors(c: Candidate, ctx: ConversationContext | None, history: list[str], n_turns: int, condition: str) -> dict[str, float]:
-    if condition == "youtube_only":
-        relevance = 0.0  # no conversation input by design
-    elif c.context_turns:
+    if c.context_turns:
         relevance = 1.0 if max(c.context_turns) >= n_turns - 1 else 0.7
     else:
         relevance = 0.4
@@ -158,9 +155,6 @@ def rank(candidates: list[Candidate], *, links: list[InterestLink], model: UserM
             continue
         if any(similar(c.topic, h) for h in recent) or (current and similar(c.topic, current, 0.8)):
             c.rejected = "repeat"
-            continue
-        if condition == "youtube_only" and c.link is None:
-            c.rejected = "unsupported_link"  # condition 2 topics must come from an interest
             continue
         c.factors = factors(c, ctx, history, n_turns, condition)
         c.score = score(c.factors)

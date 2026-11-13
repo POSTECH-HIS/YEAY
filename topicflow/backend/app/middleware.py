@@ -11,7 +11,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 class BodySizeLimitMiddleware:
     """Rejects request bodies larger than the limit (by header and by actual bytes read).
-    `overrides` maps exact paths to a different limit (the explorer's script import, the profile upload)."""
+    `overrides` maps exact paths to a different limit (the profile upload)."""
 
     def __init__(self, app: ASGIApp, max_bytes: int, overrides: dict[str, int] | None = None):
         self.app = app

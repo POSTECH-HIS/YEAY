@@ -8,16 +8,14 @@ the protocol, alignment, identity, revision and isolation logic deterministic.
 
 import asyncio
 import json
-import sqlite3
 import time
 
 import numpy as np
 import pytest
 
 from app.voice.diarization import FRAME_SAMPLES, DiarConfig, SessionDiarizer, SpeakerManager, SpeakerTimeline
-from app.voice.protocol import SpeakerRevisionEvent
+from app.voice.protocol import SpeakerRevisionEvent, UtteranceEvent
 from app.voice.service import LiveVoiceService
-from app.voice.store import SCHEMA, VoiceStore
 from tests.conftest import make_settings
 from tests.test_voice import START, FakeEngine, energy_vad, frames, make_client, receive_until, silence, tone
 
@@ -101,7 +99,7 @@ class FakeDiarBackend:
 
 def make_diar_service(tmp_path, diar, engine=None, **overrides) -> LiveVoiceService:
     settings = make_settings(**{
-        "voice_enabled": True, "voice_db_path": tmp_path / "data" / "voice.db", "stt_warmup": False, "stt_partial_interval_ms": 200,
+        "voice_enabled": True, "stt_warmup": False, "stt_partial_interval_ms": 200,
         "vad_min_silence_ms": 320, "vad_speech_pad_ms": 96, "diar_enabled": True, "diar_final_wait_ms": 3000, "diar_register_min_ms": 480,
         "diar_confirm_min_ms": 400, **overrides,
     })
@@ -317,9 +315,7 @@ def test_ws_alternating_and_consecutive_turns_with_partial_final_alignment(tmp_p
     stopped = events[-1]
     assert stopped["metrics"]["diar"]["speakers"] == 2 and stopped["metrics"]["diar"]["label_latency_ms_avg"] is not None
     assert diar.closed == [(ready["session_id"], True)] and not diar.streams
-    rows = VoiceStore(voice_svc.settings.voice_db_path).utterances(ready["session_id"])
-    assert [r["speaker_id"] for r in rows] == ["A", "B", "B", "A"] and all(r["corrected_speaker"] is None for r in rows)
-    assert json.loads(rows[0]["speaker_segments"])[0]["speaker"] == "A"
+    assert fs[0]["speaker_segments"][0]["speaker"] == "A"
 
 
 def test_ws_short_ack_mixed_and_overlap(tmp_path):
@@ -341,7 +337,7 @@ def test_ws_short_ack_mixed_and_overlap(tmp_path):
     assert overlap["speaker_id"] == "B" and overlap["overlap_ms"] > 0
 
 
-def test_ws_revision_event_store_and_bus(tmp_path):
+def test_ws_revision_event_and_bus(tmp_path):
     voice_svc = make_diar_service(tmp_path, FakeDiarBackend(), diar_register_min_ms=2000)
     revisions: list[SpeakerRevisionEvent] = []
 
@@ -358,16 +354,18 @@ def test_ws_revision_event_store_and_bus(tmp_path):
     rev = [e for e in events if e["type"] == "speaker.revised"]
     assert len(rev) == 1 and rev[0]["utterance_id"] == fs[1]["utterance_id"] and rev[0]["speaker_id"] == "B"
     assert [e["type"] for e in events].count("transcript.final") == 3  # the final was not re-sent
-    assert [(r.utterance_id, r.kind, r.speaker) for r in revisions] == [(fs[1]["utterance_id"], "model", "B")]
-    store = VoiceStore(voice_svc.settings.voice_db_path)
-    row = store.utterance(ready["session_id"], fs[1]["utterance_id"])
-    assert row["speaker_id"] == "unknown" and row["speaker_current"] == "B"  # prediction at commit kept
-    assert [(r["kind"], r["from_speaker"], r["to_speaker"]) for r in store.revisions(ready["session_id"])] == [("model", "unknown", "B")]
+    assert [(r.utterance_id, r.kind, r.previous_speaker, r.speaker) for r in revisions] == [(fs[1]["utterance_id"], "model", "unknown", "B")]
 
 
 def test_ws_sessions_are_independent_and_reconnect_restarts_labels(tmp_path):
     diar = FakeDiarBackend()
     voice_svc = make_diar_service(tmp_path, diar)
+    committed: list[UtteranceEvent] = []
+
+    async def on_final(ev: UtteranceEvent) -> None:
+        committed.append(ev)
+
+    voice_svc.bus.subscribe(on_final)
     with make_client(tmp_path, voice_svc) as client:
         with client.websocket_connect("/api/voice/ws") as ws1, client.websocket_connect("/api/voice/ws") as ws2:
             ws1.send_text(json.dumps(START))
@@ -399,8 +397,11 @@ def test_ws_sessions_are_independent_and_reconnect_restarts_labels(tmp_path):
                 break
             time.sleep(0.05)
         assert (r3["session_id"], True) in diar.closed and not diar.streams
-        rows = VoiceStore(voice_svc.settings.voice_db_path).utterances(r3["session_id"])
-        assert [r["speaker_id"] for r in rows][:1] == ["A"]
+        for _ in range(100):
+            if any(e.session_id == r3["session_id"] for e in committed):
+                break
+            time.sleep(0.05)
+        assert [e.speaker for e in committed if e.session_id == r3["session_id"]][:1] == ["A"]
         # reconnect: new session, fresh identities (voice 1 speaks first -> it is A now)
         _, e4 = run_session(client, np.concatenate([silence(300), voice(1, 1500), silence(800)]))
         assert [f["speaker_id"] for f in finals(e4)] == ["A"]
@@ -433,61 +434,3 @@ def test_ws_worker_failure_degrades_to_unknown_and_stt_continues(tmp_path):
     assert any(e["type"] == "session.error" and not e["fatal"] for e in events)
     f = finals(events)[-1]
     assert f["text"] and f["speaker_id"] == "unknown" and f["speaker_reason"] == "diarization_failed"
-
-
-def test_manual_correction_is_stored_separately_and_does_not_touch_identities(tmp_path):
-    voice_svc = make_diar_service(tmp_path, FakeDiarBackend())
-    with make_client(tmp_path, voice_svc) as client:
-        with client.websocket_connect("/api/voice/ws") as ws:
-            ws.send_text(json.dumps(START))
-            ready, _ = receive_until(ws, "session.ready")
-            sid = ready["session_id"]
-            stream(ws, np.concatenate([silence(300), voice(0, 1500), silence(700), voice(1, 1500), silence(800)]))
-            receive_until(ws, "transcript.final")
-            second, _ = receive_until(ws, "transcript.final")
-            url = f"/api/voice/sessions/{sid}/utterances/{second['utterance_id']}/speaker"
-            assert client.post(url, json={"speaker": "B"}, headers={"origin": "http://evil.example"}).status_code == 403
-            assert client.post(url, json={"speaker": "C"}).status_code == 422
-            assert client.post(f"/api/voice/sessions/{sid}/utterances/utt_9999/speaker", json={"speaker": "A"}).status_code == 404
-            res = client.post(url, json={"speaker": "A"})  # researcher says the model was wrong
-            assert res.status_code == 200
-            assert res.json() | {} == res.json() and res.json()["corrected_speaker"] == "A" and res.json()["speaker_id"] == "B"
-            # the live session's acoustic identities are unchanged: the same voice is still B
-            stream(ws, np.concatenate([voice(1, 1500), silence(800)]), start_seq=500)
-            third, _ = receive_until(ws, "transcript.final")
-            assert third["speaker_id"] == "B"
-            ws.send_text(json.dumps({"type": "session.stop"}))
-            receive_until(ws, "session.stopped", limit=3000)
-        assert client.post(url, json={"speaker": None}).json()["corrected_speaker"] is None  # correction removed
-        export = client.get(f"/api/voice/sessions/{sid}/utterances").json()
-    manual = [(r["from_speaker"], r["to_speaker"]) for r in export["revisions"] if r["kind"] == "manual"]
-    assert manual == [(None, "A"), ("A", None)]
-    # model revisions here only upgrade B's status (audio paused while posting -> finals were committed with
-    # partial speaker coverage as provisional, and confirmed once audio resumed); never a different speaker
-    model = [r for r in export["revisions"] if r["kind"] == "model"]
-    assert all(r["from_speaker"] == r["to_speaker"] == "B" and r["to_status"] == "confirmed" for r in model)
-    assert [u["speaker_id"] for u in export["utterances"]] == ["A", "B", "B"]
-
-
-def test_store_migrates_v1_database_in_place(tmp_path):
-    path = tmp_path / "data" / "voice.db"
-    path.parent.mkdir(mode=0o700)
-    db = sqlite3.connect(path)
-    db.executescript(SCHEMA)
-    db.execute("PRAGMA user_version = 1")
-    db.execute("INSERT INTO voice_sessions (id, started_at, protocol) VALUES ('old', 't', 1)")
-    db.execute("INSERT INTO voice_utterances (session_id, utterance_id, text, source, created_at) VALUES ('old', 'utt_0001', '안녕', 'asr', 't')")
-    db.commit()
-    db.close()
-    store = VoiceStore(path)
-    row = store.utterance("old", "utt_0001")
-    assert row["text"] == "안녕" and row["speaker_id"] is None and "corrected_speaker" in row
-    assert store.correct_speaker("old", "utt_0001", "t2", "B")["corrected_speaker"] == "B"
-    assert sqlite3.connect(path).execute("PRAGMA user_version").fetchone()[0] == 2
-
-
-def test_status_reports_diarization(tmp_path):
-    voice_svc = make_diar_service(tmp_path, FakeDiarBackend())
-    with make_client(tmp_path, voice_svc) as client:
-        d = client.get("/api/voice/status").json()["diarization"]
-    assert d["available"] is True and d["default_on"] is True and d["model"] == "fake-sortformer"

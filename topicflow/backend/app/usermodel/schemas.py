@@ -1,4 +1,4 @@
-"""User Model data structures (docs/USER_MODEL.md §3).
+"""User Model data structures (docs/ARCHITECTURE.md §4).
 
 Evidence = one observable YouTube record (what the user subscribed to / liked / saved / watched / searched).
 Interest = an aggregated, categorized topic with links to its evidence ids and an explainable confidence.
@@ -21,7 +21,7 @@ SourceType = Literal[
     "user_provided",  # videos/channels the user listed by hand
 ]
 
-# Reliability of one record as a signal of interest (design values, unvalidated; USER_MODEL.md §3.3).
+# Reliability of one record as a signal of interest (design values, unvalidated).
 SOURCE_RELIABILITY: dict[str, float] = {
     "liked_video": 1.0,  # explicit positive action on one video
     "playlist_item": 0.9,  # deliberately saved

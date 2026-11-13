@@ -1,4 +1,4 @@
-"""Structured conversation context (docs/USER_MODEL.md §5).
+"""Structured conversation context (docs/ARCHITECTURE.md §4).
 
 Updated once per recommendation round from (a) the model's analysis of the recent turns and (b) deterministic
 signals (questions, topic transitions, history). It records only what recommendation needs: topics, entities,

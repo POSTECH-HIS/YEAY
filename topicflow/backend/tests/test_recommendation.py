@@ -11,7 +11,7 @@ from app.chat.schemas import Turn
 from app.chat.service import ConversationService, RecommendationContext, RecommendationOutcome
 from app.chat.session_store import SessionStore, utcnow
 from app.ollama_client import OllamaClient
-from app.topics.recommender import LLMOutput, TopicRecommendationService, build_messages
+from app.topics.recommender import TopicRecommendationService, build_messages
 from tests.conftest import make_client, make_settings
 
 RUNNING = [
@@ -70,7 +70,7 @@ def api_with(fake: FakeOllama, **settings):
 def post_turns(client, sid, turns):
     r = None
     for speaker, text in turns:
-        r = client.post(f"/api/sessions/{sid}/turns", json={"speaker": speaker, "text": text})
+        r = client.post(f"/api/shared/{sid}/turns", json={"speaker": speaker, "text": text})
         assert r.status_code == 200, r.text
     return r.json()
 
@@ -201,27 +201,29 @@ def test_llm_failures_become_error_outcomes(failure, error_type):
 def test_api_multiturn_recommendation_flow():
     fake = FakeOllama(GOOD)
     client = api_with(fake)
-    sid = client.post("/api/sessions").json()["session_id"]
+    sid = client.post("/api/shared").json()["session_id"]
     body = post_turns(client, sid, RUNNING)
     assert body["current_topic"] == "러닝과 여행"
     assert sorted(s["type"] for s in body["suggestions"]) == ["bridging", "deepening", "transition"]
-    assert body["context"]["current_topic"] == "러닝과 여행" and body["condition"] == "context_only"
+    # a shared session has personalization on; no participant data bound -> the same prompt as conversation-only
+    assert body["context"]["current_topic"] == "러닝과 여행" and body["condition"] == "context_youtube"
+    assert body["recommendation"]["personalization"] == "no_profile"
     assert body["recommendation"]["status"] == "ok"
     assert body["recommendation"]["based_on_turn_count"] == 4
     # every turn so far was sent as context
     data = fake.requests[-1]["messages"][1]["content"]
     assert all(text in data for _, text in RUNNING)
-    assert client.get(f"/api/sessions/{sid}").json()["suggestions"] == body["suggestions"]
+    assert client.get(f"/api/shared/{sid}").json()["suggestions"] == body["suggestions"]
 
 
 def test_api_ollama_down_keeps_turn_and_previous_suggestions():
     fake = FakeOllama(GOOD)
     client = api_with(fake)
-    sid = client.post("/api/sessions").json()["session_id"]
+    sid = client.post("/api/shared").json()["session_id"]
     before = post_turns(client, sid, RUNNING)
 
     fake.responses = [httpx.ConnectError("down")]
-    r = client.post(f"/api/sessions/{sid}/turns", json={"speaker": "A", "text": "어디로 여행 가고 싶어요?"})
+    r = client.post(f"/api/shared/{sid}/turns", json={"speaker": "A", "text": "어디로 여행 가고 싶어요?"})
     assert r.status_code == 200
     body = r.json()
     assert len(body["turns"]) == 5
@@ -244,25 +246,26 @@ def test_api_health_reports_llm_status():
 
 def test_api_hides_debug_fields_when_debug_off():
     client = api_with(FakeOllama(GOOD), debug=False)
-    sid = client.post("/api/sessions").json()["session_id"]
+    sid = client.post("/api/shared").json()["session_id"]
     body = post_turns(client, sid, RUNNING)
     assert body["suggestions"] and all(s["reason"] is None and s["score"] is None and s["factors"] is None for s in body["suggestions"])
     assert all(s["explanation"] and s["source"] == "context" for s in body["suggestions"])
-    assert body["traces"] is None and body["feedback"] is None
+    assert body["traces"] is None
     assert body["recommendation"]["latency_ms"] is None
     assert body["recommendation"]["model"] is None
 
 
 def test_api_repeated_context_does_not_repeat_topics_forever():
     fake = FakeOllama(GOOD)  # model keeps returning the same three topics
-    client = api_with(fake, recommend_trigger="every_turn")
-    sid = client.post("/api/sessions").json()["session_id"]
+    client = api_with(fake)
+    sid = client.post("/api/shared").json()["session_id"]
     first = post_turns(client, sid, RUNNING[:2])
     assert len(first["suggestions"]) == 3
-    body = post_turns(client, sid, [("A", "러닝 얘기 더 해요")])
+    body = post_turns(client, sid, [("A", "러닝 얘기 더 해 볼까요?")])  # a question: the policy runs a new round
+    assert len(fake.requests) == 2
     # the same topics are not suggested again: the shown ones stay, the history does not grow
     assert body["suggestions"] == first["suggestions"]
-    session = client.app.state.service.get_session(sid)
+    session = client.app.state.service.store.get(sid)
     assert len(session.suggested_history) == 3 and session.traces[-1]["kept_shown"]
 
 
@@ -284,14 +287,14 @@ def test_stale_result_is_not_applied_after_delete():
 
 def test_logs_contain_metadata_but_no_conversation_or_session_id(caplog):
     client = api_with(FakeOllama(GOOD))
-    sid = client.post("/api/sessions").json()["session_id"]
+    sid = client.post("/api/shared").json()["session_id"]
     with caplog.at_level(logging.DEBUG):
         post_turns(client, sid, RUNNING)
     records = [r.getMessage() for r in caplog.records if r.name == "topicflow.metrics"]
     assert records
     entries = [json.loads(r) for r in records]
     assert entries[0]["turn_count"] == 2 and entries[0]["generated_topic_count"] == 3
-    assert entries[-1]["turn_count"] == 4 and entries[-1]["condition"] == "context_only" and entries[-1]["prompt_version"] == "rec-v3"
+    assert entries[-1]["turn_count"] == 4 and entries[-1]["condition"] == "context_youtube" and entries[-1]["prompt_version"] == "rec-v3"
     entry = entries[-1]
     assert {"request_id", "trace_id", "model_name", "inference_latency_ms", "error_type"} <= entry.keys()
     joined = "\n".join(r.getMessage() for r in caplog.records if r.name.startswith("topicflow"))
@@ -312,10 +315,10 @@ def test_interest_memory_is_kept_across_turns():
     fake = FakeOllama(output(candidates=GOOD_CANDIDATES, expressed=(("러닝", "B"),)),
                       output(candidates=GOOD_CANDIDATES, expressed=(("여행", "B"), ("러닝", "B"))))
     client = api_with(fake)
-    sid = client.post("/api/sessions").json()["session_id"]
+    sid = client.post("/api/shared").json()["session_id"]
     post_turns(client, sid, RUNNING[:3])
     service = client.app.state.service
-    assert service.get_session(sid).interest_memory == ["여행", "러닝"]
+    assert service.store.get(sid).interest_memory == ["여행", "러닝"]
     post_turns(client, sid, RUNNING[3:])
     assert '"러닝"' in fake.requests[-1]["messages"][1]["content"]
 
@@ -340,7 +343,7 @@ def test_context_turns_outside_the_conversation_are_dropped():
 def test_trigger_policy_skips_backchannels_and_runs_on_questions():
     fake = FakeOllama(GOOD)
     client = api_with(fake)
-    sid = client.post("/api/sessions").json()["session_id"]
+    sid = client.post("/api/shared").json()["session_id"]
     post_turns(client, sid, RUNNING[:2])
     assert len(fake.requests) == 1  # first round at turn 2
     body = post_turns(client, sid, [("A", "아 그렇구나")])
@@ -353,23 +356,11 @@ def test_trigger_policy_skips_backchannels_and_runs_on_questions():
 def test_refresh_runs_a_round_regardless_of_policy():
     fake = FakeOllama(GOOD)
     client = api_with(fake)
-    sid = client.post("/api/sessions").json()["session_id"]
+    sid = client.post("/api/shared").json()["session_id"]
     post_turns(client, sid, RUNNING[:2] + [("A", "응")])
     n = len(fake.requests)
-    assert client.post(f"/api/sessions/{sid}/refresh").json()["recommendation"]["trigger"] == "forced"
+    assert client.post(f"/api/shared/{sid}/refresh").json()["recommendation"]["trigger"] == "forced"
     assert len(fake.requests) == n + 1
-
-
-def test_feedback_is_recorded_in_memory_for_debug():
-    client = api_with(FakeOllama(GOOD), debug=True)
-    sid = client.post("/api/sessions").json()["session_id"]
-    body = post_turns(client, sid, RUNNING[:2])
-    sug = body["suggestions"][0]
-    r = client.post(f"/api/sessions/{sid}/feedback", json={"suggestion_id": sug["id"], "action": "used"})
-    assert r.status_code == 200 and r.json()["feedback"][0]["topic"] == sug["topic"]
-    assert client.post(f"/api/sessions/{sid}/feedback", json={"suggestion_id": "0" * 10, "action": "used"}).status_code == 404
-    assert client.post(f"/api/sessions/{sid}/feedback", json={"suggestion_id": sug["id"], "action": "x"}).status_code == 422
-    assert r.json()["traces"][-1]["final"][0]["id"]
 
 
 def test_prompt_repeats_injection_warning_after_data():
@@ -380,8 +371,8 @@ def test_prompt_repeats_injection_warning_after_data():
 def test_shown_topics_are_not_kept_after_a_topic_shift():
     # second round: the model repeats the old topics but the conversation moved on -> do not keep them on screen
     fake = FakeOllama(GOOD, output(current="회사 발표", candidates=GOOD_CANDIDATES))
-    client = api_with(fake, recommend_trigger="every_turn")
-    sid = client.post("/api/sessions").json()["session_id"]
+    client = api_with(fake)
+    sid = client.post("/api/shared").json()["session_id"]
     assert len(post_turns(client, sid, RUNNING[:2])["suggestions"]) == 3
     body = post_turns(client, sid, [("A", "아 근데 내일 회사 발표 준비하셨어요?")])
     assert body["context"]["topic_transition"] == "shift" and body["suggestions"] == []

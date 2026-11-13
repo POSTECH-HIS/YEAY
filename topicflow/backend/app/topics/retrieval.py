@@ -1,4 +1,4 @@
-"""Candidate interest retrieval: which User Model interests connect to the current conversation (USER_MODEL.md §7.1).
+"""Candidate interest retrieval: which User Model interests connect to the current conversation (docs/ARCHITECTURE.md §4).
 
 Connection types and fixed strengths (design values, unvalidated):
   exact            the interest name or a synonym is said in the recent turns           1.00
@@ -128,7 +128,7 @@ def retrieve(model: UserModel | None, turns: list[Turn], ctx: ConversationContex
             link.excluded_reason = "low_confidence"
         elif shift_at and max(link.matched_turns, default=0) < shift_at:
             # matched only before the latest topic change: the link would pull the suggestions back to the topic
-            # the pair has left. On the shift turn itself: "topic_shifted"; on later turns: "previous_topic" (D33).
+            # the pair has left. On the shift turn itself: "topic_shifted"; on later turns: "previous_topic".
             # Only the deterministic marker rule counts, not the model's topic names (they drift: "마라톤" ->
             # "마라톤 경험이나 준비" is the same topic; the first real replay excluded valid links that way).
             link.eligible = False
@@ -163,7 +163,7 @@ def topic_shifted(turns: list[Turn]) -> bool:
         return False
     text = turns[-1].text
     # the marker must open the turn ("아 근데 …"); a mid-turn "…이요. 근데 …" is usually a contrast within the same
-    # topic (real replay, Scenario A: "4박 5일이요. 근데 일정이 빡빡해서" dropped the travel link, D33)
+    # topic (real replay, Scenario A: "4박 5일이요. 근데 일정이 빡빡해서" dropped the travel link)
     if not any(m in text.lstrip()[:SHIFT_MARKER_SPAN] for m in SHIFT_MARKERS):
         return False
     last = content_words(text)
@@ -171,21 +171,3 @@ def topic_shifted(turns: list[Turn]) -> bool:
     for t in turns[-4:-1]:
         before |= content_words(t.text)
     return len(last) >= 2 and not (last & before)
-
-
-def youtube_only_interests(model: UserModel | None, limit: int = MAX_LINKS) -> list[InterestLink]:
-    """Condition 2: no conversation input. Highest-confidence active interests, one per primary category first."""
-    if model is None:
-        return []
-    pool = sorted([i for i in model.interests if i.status == "active" and i.confidence >= MIN_CONFIDENCE_FOR_RECOMMENDATION
-                   and not sensitive_reason(i.canonical_name)],
-                  key=lambda i: i.confidence, reverse=True)
-    picked: list[Interest] = []
-    seen_cat: set[str] = set()
-    for i in pool:
-        if i.categories[0] not in seen_cat:
-            picked.append(i)
-            seen_cat.add(i.categories[0])
-    picked += [i for i in pool if i not in picked]
-    return [InterestLink(interest_id=i.interest_id, name=i.canonical_name, connection_type="none", strength=1.0,
-                         confidence=i.confidence, eligible=True) for i in picked[:limit]]

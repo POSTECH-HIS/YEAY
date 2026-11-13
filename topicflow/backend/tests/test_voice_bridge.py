@@ -3,6 +3,9 @@ UNKNOWN handling, revisions, reconnects. No manual A/B per turn anywhere."""
 
 import asyncio
 
+import pytest
+from pydantic import ValidationError
+
 from app.chat.participants import default_participants
 from app.chat.service import ConversationService
 from app.chat.session_store import SessionStore
@@ -91,9 +94,10 @@ def test_model_revision_updates_the_same_turn():
                                                 previous_speaker="unknown", previous_status="unknown", speaker="B", status="confirmed")))
     t = s.turns[-1]
     assert (t.speaker, t.voice, t.speaker_status, t.revisions) == ("B", "2", "confirmed", 1) and s.version > v
-    # manual (researcher) corrections from the research tool do not touch term turns
-    run(bridge.on_revision(SpeakerRevisionEvent(session_id="voice-session-1", utterance_id="late", kind="manual",
-                                                previous_speaker="B", previous_status="confirmed", speaker="A", status="confirmed")))
+    # there is no manual relabelling: only the diarization model revises a speaker
+    with pytest.raises(ValidationError):
+        SpeakerRevisionEvent(session_id="voice-session-1", utterance_id="late", kind="manual",
+                             previous_speaker="B", previous_status="confirmed", speaker="A", status="confirmed")
     assert s.turns[-1].speaker == "B"
 
 
@@ -160,13 +164,13 @@ def test_utterances_are_added_while_a_slow_recommendation_round_runs():
 
     async def scenario():
         rec = SlowRecommender()
-        service = ConversationService(SessionStore(5, 600), make_settings(max_turns_per_session=50, max_turn_chars=200, recommend_trigger="every_turn"), rec)
+        service = ConversationService(SessionStore(5, 600), make_settings(max_turns_per_session=50, max_turn_chars=200), rec)
         s = service.create_session()
         s.participants = default_participants()
         bridge = VoiceBridge(service)
         bridge.attach(s.id, "voice-session-1", True)
         for k in range(6):
-            await bridge.on_final(utt("A", f"빠른 발화 {k}번입니다"))
+            await bridge.on_final(utt("A", f"빠른 발화 {k}번 어때요?"))  # questions: each one may open a round
             await asyncio.sleep(0.05)  # turns keep arriving while the first round runs
         assert len(s.turns) == 6  # all there immediately, nothing waited for the LLM
         await asyncio.sleep(1.5)

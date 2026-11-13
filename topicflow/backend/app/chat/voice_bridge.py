@@ -12,7 +12,7 @@ never assumed to be A. Enrollment: the operator or phone asks participant X to t
 model attributes that speech to (confirmed or provisional, single speaker) becomes X. A later speaker revision of an
 already added turn updates that turn (same utterance id). A new voice session (reconnect) has new voice numbers, so the
 mapping is cleared and enrollment must be repeated: identities are not carried across voice sessions because the
-speaker embeddings never leave the diarization worker (docs/LIVE_VOICE.md).
+speaker embeddings never leave the diarization worker.
 """
 
 import asyncio
@@ -183,7 +183,7 @@ class VoiceBridge:
 
     async def on_revision(self, ev: SpeakerRevisionEvent) -> None:  # UtteranceBus revision subscriber
         link = self.by_voice.get(ev.session_id)
-        if link is None or ev.kind != "model":
+        if link is None:
             return
         e = link.enrollment
         if ev.utterance_id in e.pending and ev.status in ("confirmed", "provisional"):

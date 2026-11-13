@@ -21,9 +21,8 @@ HANGUL = re.compile(r"[가-힣]")
 @pytest.fixture(scope="module")
 def settings() -> Settings:
     # Real Ollama settings from backend/.env, but without the access token (these tests call the API directly) and
-    # without Live Voice / Cue Engine / Explorer (not under test here; avoids loading STT or touching GPU 1/2).
-    return replace(Settings.from_env(), access_token=None, voice_enabled=False, diar_enabled=False, cue_enabled=False,
-                   explore_enabled=False)
+    # without Live Voice (not under test here; avoids loading STT or touching GPU 1/2).
+    return replace(Settings.from_env(), access_token=None, voice_enabled=False, diar_enabled=False)
 
 
 @pytest.fixture(scope="module")
@@ -35,11 +34,11 @@ def client(settings):
 
 
 def run_dialogue(client, turns, label):
-    sid = client.post("/api/sessions").json()["session_id"]
+    sid = client.post("/api/shared").json()["session_id"]
     rounds = []
     print(f"\n=== {label} ===")
     for speaker, text in turns:
-        r = client.post(f"/api/sessions/{sid}/turns", json={"speaker": speaker, "text": text})
+        r = client.post(f"/api/shared/{sid}/turns", json={"speaker": speaker, "text": text})
         assert r.status_code == 200, r.text
         body = r.json()
         rec = body["recommendation"]
@@ -49,7 +48,7 @@ def run_dialogue(client, turns, label):
             f"{speaker}: {text}\n   -> [{rec['status']}{'/' + rec['error_type'] if rec['error_type'] else ''}] "
             f"current={body['current_topic']!r} | {topics or '-'} | {rec['latency_ms']}ms"
         )
-    client.delete(f"/api/sessions/{sid}")
+    client.delete(f"/api/shared/{sid}")
     return rounds
 
 
@@ -153,14 +152,14 @@ def test_5_ollama_down_keeps_server_and_state(settings):
     down = replace(settings, ollama_base_url="http://127.0.0.1:9")  # nothing listens on port 9
     with TestClient(create_app(down)) as c:
         assert c.get("/api/health").json()["llm"] == "unreachable"
-        sid = c.post("/api/sessions").json()["session_id"]
+        sid = c.post("/api/shared").json()["session_id"]
         for speaker, text in [("A", "요즘 뭐 하세요?"), ("B", "러닝해요.")]:
-            r = c.post(f"/api/sessions/{sid}/turns", json={"speaker": speaker, "text": text})
+            r = c.post(f"/api/shared/{sid}/turns", json={"speaker": speaker, "text": text})
             assert r.status_code == 200
         body = r.json()
         assert body["recommendation"]["error_type"] == "llm_unavailable"
         assert len(body["turns"]) == 2
-        assert len(c.get(f"/api/sessions/{sid}").json()["turns"]) == 2
+        assert len(c.get(f"/api/shared/{sid}").json()["turns"]) == 2
 
 
 # ---------------------------------------------------------------- profile (synthetic history, real model)
@@ -224,78 +223,42 @@ def test_user_model_build_on_synthetic_history(settings):
     assert all(i.engagement_type != "confirmed_participation" for i in model.interests)
 
 
-# ---------------------------------------------------------------- three conditions (real model, synthetic User Model)
+# ---------------------------------------------------------------- personalization on / off (real model, synthetic User Model)
 
 
-def test_compare_conditions_with_user_model(settings):
+def test_personalization_with_user_model(settings):
     from app.chat.service import ConversationService
+    from app.chat.session_store import SessionStore
     from app.ollama_client import OllamaClient
     from app.topics.recommender import TopicRecommendationService
-    from app.chat.session_store import SessionStore
-    from tests.test_topics import FakeSource, user_model
+    from tests.test_topics import bind_a, user_model
 
     def run(texts, label):
         ollama = OllamaClient(settings.ollama_base_url, settings.ollama_model, 120, 2)
-        service = ConversationService(SessionStore(5, 600), settings, TopicRecommendationService(ollama, 12, 1), FakeSource(user_model()))
+        service = ConversationService(SessionStore(5, 600), settings, TopicRecommendationService(ollama, 12, 1))
+        out = {}
         with TestClient(create_app(settings, service, ollama.health)) as c:
-            sid = c.post("/api/sessions").json()["session_id"]
+            sid = c.post("/api/shared").json()["session_id"]
+            bind_a(service.store.get(sid), user_model())  # participant A's (synthetic) interests
             for i, t in enumerate(texts):
-                c.post(f"/api/sessions/{sid}/turns", json={"speaker": "AB"[i % 2], "text": t})
-            body = c.post(f"/api/sessions/{sid}/compare").json()
-        print(f"\n=== Compare: {label} ===")
-        for cond, item in body["conditions"].items():
-            rec = item["recommendation"]
-            tops = ", ".join(f"{s['topic']}({s['type']}/{s['source']})" for s in item["suggestions"])
+                body = c.post(f"/api/shared/{sid}/turns", json={"speaker": "AB"[i % 2], "text": t}).json()
+            out["context_youtube"] = c.post(f"/api/shared/{sid}/refresh").json()
+            out["context_only"] = c.post(f"/api/shared/{sid}/personalization", json={"on": False}).json()
+        print(f"\n=== Personalization: {label} ===")
+        for cond, body in out.items():
+            rec = body["recommendation"]
+            tops = ", ".join(f"{x['topic']}({x['type']}/{x['source']})" for x in body["suggestions"])
             print(f"[{cond}] {rec['personalization']} | {tops} | {rec['latency_ms']}ms")
-        return body["conditions"]
+        return out
 
     related = run(["다음 달에 일본 여행 가려고 해요.", "어디로 갈 생각이에요?", "도쿄나 오사카를 생각 중이에요."], "일본 여행")
     assert related["context_youtube"]["recommendation"]["personalization"] == "used"
     assert related["context_only"]["recommendation"]["personalization"] == "not_applicable"
-    assert all(s["source"] == "context" for s in related["context_only"]["suggestions"])
-    assert all(s["source"] == "youtube" for s in related["youtube_only"]["suggestions"])
-    for item in related.values():
-        assert_well_formed(item["suggestions"])
+    assert all(x["source"] == "context" for x in related["context_only"]["suggestions"])
+    for body in related.values():
+        assert_well_formed(body["suggestions"])
 
     unrelated = run(["오늘 날씨 정말 좋네요.", "그러게요, 산책하기 딱 좋아요.", "점심은 드셨어요?", "네, 근처 김밥집에서 먹었어요."], "무관한 대화")
     u = unrelated["context_youtube"]
     assert u["recommendation"]["personalization"] == "no_relevant_interest"
-    assert all(s["source"] == "context" for s in u["suggestions"])
-
-
-# ---------------------------------------------------------------- search decision (real model, mocked YouTube API)
-
-
-def test_search_decision_and_grounding_with_real_model(settings):
-    from dataclasses import replace as dc_replace
-
-    from app.chat.service import ConversationService
-    from app.ollama_client import OllamaClient
-    from app.topics.recommender import TopicRecommendationService
-    from app.chat.session_store import SessionStore
-    from tests.test_search import API_KEY, YT_OK, FakeYouTube, make_search
-
-    def run(turns, label):
-        s = dc_replace(settings, youtube_search_enabled=True, youtube_api_key=API_KEY)
-        ollama = OllamaClient(s.ollama_base_url, s.ollama_model, 120, 2)
-        yt = FakeYouTube(YT_OK)
-        service = ConversationService(SessionStore(5, 600), s, TopicRecommendationService(ollama, 12, 1), None, make_search(yt))
-        with TestClient(create_app(s, service, ollama.health)) as c:
-            sid = c.post("/api/sessions").json()["session_id"]
-            for speaker, text in turns:
-                body = c.post(f"/api/sessions/{sid}/turns", json={"speaker": speaker, "text": text}).json()
-            print(f"\n=== Search: {label} ===")
-            print("planned:", body["search"])
-            if body["search"] and body["search"]["status"] == "planned":
-                body = c.post(f"/api/sessions/{sid}/search").json()
-                print("executed:", body["search"]["status"], [v["title"] for v in body["search"]["videos"]])
-            print("topics:", [(x["topic"], x["basis"], x["video_id"]) for x in body["suggestions"]])
-        return body, yt
-
-    body, yt = run([("A", "요즘 AI 드라마가 인기라던데."), ("B", "실제로 어떻게 만드는 건지 궁금하네요.")], "AI 드라마")
-    assert body["search"] is not None and body["search"]["status"] == "ok" and len(yt.requests) == 1
-    assert all(s["video_id"] in {None, "AAAAAAAAAA1", "AAAAAAAAAA2", "AAAAAAAAAA3"} for s in body["suggestions"])
-
-    body, yt = run([("A", "안녕하세요, 오늘 날씨 좋네요."), ("B", "그러게요, 기분이 좋아요.")], "잡담")
-    print("no search expected; requests:", len(yt.requests))
-    assert yt.requests == []
+    assert all(x["source"] == "context" for x in u["suggestions"])

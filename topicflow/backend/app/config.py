@@ -92,11 +92,9 @@ class Settings:
     vad_max_utterance_ms: int = 15000
     voice_max_sessions: int = 4
     voice_max_session_s: int = 2 * 3600
-    voice_store_transcripts: bool = True  # final transcripts + metrics to SQLite; raw audio is never stored
-    voice_db_path: Path = BACKEND_DIR / "data" / "live_voice.db"
 
     # ---- Automatic speaker detection (Streaming Sortformer in a separate worker process / venv) ----
-    diar_enabled: bool = True  # default for new sessions (the Live Voice Lab can turn it off per session)
+    diar_enabled: bool = True  # automatic speaker detection for new voice sessions
     diar_python: Path = BACKEND_DIR / ".venv-diar" / "bin" / "python"
     diar_model: str = "nvidia/diar_streaming_sortformer_4spk-v2.1"
     diar_device_index: int = 0
@@ -108,31 +106,6 @@ class Settings:
     diar_confirm_min_ms: int = 800
     diar_dominance: float = 0.75
 
-    # ---- Conversational Cue Engine (local LLM; a separate Ollama endpoint can be pinned to a free GPU) ----
-    cue_enabled: bool = True
-    cue_ollama_base_url: str | None = None  # None = OLLAMA_BASE_URL
-    cue_model: str | None = None  # None = OLLAMA_MODEL
-    cue_timeout_s: float = 15.0  # per LLM call (also the longest wait for the LLM when another call runs)
-    cue_keep_alive: str = "15m"  # Ollama model residency after each cue request; "-1" suits a dedicated instance
-    cue_warmup: bool = True  # load the model at startup, only when a dedicated CUE_OLLAMA_BASE_URL is configured
-    cue_context_utterances: int = 10  # utterances in the prompt window (older ones live on as state summary)
-    cue_min_utterances: int = 3  # meaningful utterances before the first evaluation
-    cue_cooldown_s: float = 20.0
-    cue_display_s: float = 20.0
-    cue_duplicate_window_s: float = 600.0
-    # ---- Social Cue Representation Explorer (researcher tool; uses the cue LLM endpoint, isolated from the engine) ----
-    explore_enabled: bool = True
-    explore_script_dir: Path = BACKEND_DIR / "data"  # conversation scripts (*.txt); git-ignored
-    explore_timeout_s: float = 60.0
-    # Research inspector: keep the exact model requests and raw outputs in memory-only traces (bounded LRU, never on disk)
-    explore_trace_prompts: bool = True
-    explore_trace_limit: int = 600
-
-    cue_categories: tuple[str, ...] = ("concept_connection", "analogy", "interest_alignment", "question_direction", "topic_transition")
-
-    # Recommendation rounds: "policy" (topics/trigger.py) or "every_turn" (one LLM call per turn, the old behaviour)
-    recommend_trigger: str = "policy"
-
     # Personal profile: enabled only when an access token is configured
     access_token: str | None = None
     profile_dir: Path = BACKEND_DIR / "data"
@@ -143,17 +116,6 @@ class Settings:
     youtube_oauth_client_file: Path | None = None
     youtube_oauth_redirect_uri: str = "http://localhost:8000/api/oauth/youtube/callback"
     youtube_oauth_max_items: int = 1000  # per source (subscriptions, liked videos, playlist items)
-
-    # YouTube search: needs both the flag and a key (kept server-side only)
-    youtube_search_enabled: bool = False
-    youtube_api_key: str | None = None
-    youtube_min_interval_s: int = 30
-    youtube_max_per_day: int = 50
-    youtube_cache_ttl_s: int = 3600
-
-    @property
-    def search_enabled(self) -> bool:
-        return self.youtube_search_enabled and bool(self.youtube_api_key)
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -197,8 +159,6 @@ class Settings:
             vad_max_utterance_ms=_int("MAX_UTTERANCE_DURATION_MS", d.vad_max_utterance_ms),
             voice_max_sessions=_int("VOICE_MAX_SESSIONS", d.voice_max_sessions),
             voice_max_session_s=_int("VOICE_MAX_SESSION_S", d.voice_max_session_s),
-            voice_store_transcripts=_bool("VOICE_STORE_TRANSCRIPTS", d.voice_store_transcripts),
-            voice_db_path=_path("VOICE_DB_PATH", d.voice_db_path),
             diar_enabled=_bool("DIAR_ENABLED", d.diar_enabled),
             diar_python=_path("DIAR_PYTHON", d.diar_python),
             diar_model=os.environ.get("DIAR_MODEL", d.diar_model),
@@ -210,34 +170,10 @@ class Settings:
             diar_register_min_ms=_int("DIAR_REGISTER_MIN_MS", d.diar_register_min_ms),
             diar_confirm_min_ms=_int("DIAR_CONFIRM_MIN_MS", d.diar_confirm_min_ms),
             diar_dominance=_float("DIAR_DOMINANCE", d.diar_dominance),
-            cue_enabled=_bool("CUE_ENABLED", d.cue_enabled),
-            cue_ollama_base_url=os.environ.get("CUE_OLLAMA_BASE_URL") or None,
-            cue_model=os.environ.get("CUE_MODEL") or None,
-            cue_timeout_s=_float("CUE_TIMEOUT_S", d.cue_timeout_s),
-            cue_keep_alive=os.environ.get("CUE_KEEP_ALIVE", d.cue_keep_alive),
-            explore_enabled=_bool("EXPLORE_ENABLED", d.explore_enabled),
-            explore_script_dir=_path("EXPLORE_SCRIPT_DIR", d.explore_script_dir),
-            explore_timeout_s=_float("EXPLORE_TIMEOUT_S", d.explore_timeout_s),
-            explore_trace_prompts=_bool("EXPLORE_TRACE_PROMPTS", d.explore_trace_prompts),
-            explore_trace_limit=max(10, _int("EXPLORE_TRACE_LIMIT", d.explore_trace_limit)),
-            cue_warmup=_bool("CUE_WARMUP", d.cue_warmup),
-            cue_context_utterances=_int("CUE_CONTEXT_UTTERANCES", d.cue_context_utterances),
-            cue_min_utterances=_int("CUE_MIN_UTTERANCES", d.cue_min_utterances),
-            cue_cooldown_s=_float("CUE_COOLDOWN_S", d.cue_cooldown_s),
-            cue_display_s=_float("CUE_DISPLAY_S", d.cue_display_s),
-            cue_duplicate_window_s=_float("CUE_DUPLICATE_WINDOW_S", d.cue_duplicate_window_s),
-            cue_categories=tuple(c.strip() for c in os.environ["CUE_CATEGORIES"].split(",") if c.strip())
-            if os.environ.get("CUE_CATEGORIES") else d.cue_categories,
-            recommend_trigger="every_turn" if os.environ.get("RECOMMEND_TRIGGER", "").strip() == "every_turn" else "policy",
             access_token=os.environ.get("TOPICFLOW_ACCESS_TOKEN", "").strip() or None,
             profile_dir=_path("PROFILE_DIR", d.profile_dir),
             profile_max_upload_bytes=_int("PROFILE_MAX_UPLOAD_BYTES", d.profile_max_upload_bytes),
             youtube_oauth_client_file=_oauth_client_file(),
             youtube_oauth_redirect_uri=os.environ.get("YOUTUBE_OAUTH_REDIRECT_URI", "").strip() or d.youtube_oauth_redirect_uri,
             youtube_oauth_max_items=_int("YOUTUBE_OAUTH_MAX_ITEMS", d.youtube_oauth_max_items),
-            youtube_search_enabled=_bool("YOUTUBE_SEARCH_ENABLED", d.youtube_search_enabled),
-            youtube_api_key=os.environ.get("YOUTUBE_API_KEY", "").strip() or None,
-            youtube_min_interval_s=_int("YOUTUBE_SEARCH_MIN_INTERVAL_S", d.youtube_min_interval_s),
-            youtube_max_per_day=_int("YOUTUBE_SEARCH_MAX_PER_DAY", d.youtube_max_per_day),
-            youtube_cache_ttl_s=_int("YOUTUBE_SEARCH_CACHE_TTL_S", d.youtube_cache_ttl_s),
         )

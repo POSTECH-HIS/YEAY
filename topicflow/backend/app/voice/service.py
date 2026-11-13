@@ -1,5 +1,5 @@
 """Process-wide Live Voice state: the STT engine/scheduler (one model instance), the diarization worker (one
-process, one model instance), the store, the utterance bus and the set of open sessions."""
+process, one model instance), the utterance bus and the set of open sessions."""
 
 import asyncio
 import importlib.util
@@ -10,13 +10,11 @@ from typing import Any
 import numpy as np
 
 from ..config import BACKEND_DIR, Settings
-from ..cue.schemas import CueConfig
 from .bus import UtteranceBus
 from .diarization import DiarBackend, DiarConfig, DiarWorker, SessionDiarizer
 from .protocol import PROTOCOL_VERSION, SessionStart
 from .scheduler import SttScheduler
 from .session import LiveVoiceSession, Send, new_session_id
-from .store import VoiceStore
 from .stt import SttEngine
 from .vad import VadConfig
 
@@ -80,11 +78,9 @@ class LiveVoiceService:
         self.unavailable_reason = unavailable_reason
         self.bus = bus or UtteranceBus()
         self.scheduler = SttScheduler(engine, warmup=settings.stt_warmup)
-        self.store: VoiceStore | None = None
         self.sessions: dict[str, LiveVoiceSession] = {}
         self._cleanups: set[asyncio.Task] = set()
         self.diar = diar
-        self.cue = None  # CueEngine (set by create_app); each voice session gets a cue session
         self.diar_unavailable_reason = diar_unavailable_reason if diar is None else None
 
     @property
@@ -94,8 +90,6 @@ class LiveVoiceService:
     async def start(self) -> None:
         if not self.available:
             return
-        if self.settings.voice_store_transcripts:
-            self.store = VoiceStore(self.settings.voice_db_path)
         await self.scheduler.start()  # model loads in the background; the server is usable meanwhile
         if isinstance(self.diar, DiarWorker):
             await self.diar.start()  # separate process; loads in the background as well
@@ -117,8 +111,6 @@ class LiveVoiceService:
         if isinstance(self.diar, DiarWorker):
             await self.diar.stop()
         await self.bus.drain()
-        if self.store is not None:
-            self.store.close()
 
     def default_vad(self) -> VadConfig:
         s = self.settings
@@ -168,7 +160,6 @@ class LiveVoiceService:
             vad_model=self.vad_factory(),  # fresh VAD state per session
             scheduler=self.scheduler,
             bus=self.bus,
-            store=self.store,
             send=send,
             stt_info=self.stt_info(),
             partial_interval_ms=self.settings.stt_partial_interval_ms,
@@ -178,15 +169,10 @@ class LiveVoiceService:
             diar_final_wait_ms=self.settings.diar_final_wait_ms,
         )
         self.sessions[session.id] = session
-        if self.cue is not None:
-            config = CueConfig().model_copy(update=start.cue.model_dump(exclude_none=True)) if start.cue else None
-            session.cue = self.cue.open(session.id, "voice", lambda type_, fields: session.send(type_, **fields), config)
         return session
 
     def close_session(self, session: LiveVoiceSession) -> None:
         self.sessions.pop(session.id, None)
-        if self.cue is not None:
-            self.cue.close(session.id)
 
     def status(self) -> dict[str, Any]:
         sch = self.scheduler
@@ -201,7 +187,6 @@ class LiveVoiceService:
             "partial_interval_ms": self.settings.stt_partial_interval_ms,
             "active_sessions": len(self.sessions),
             "max_sessions": self.settings.voice_max_sessions,
-            "store_transcripts": self.settings.voice_store_transcripts,
             "diarization": {
                 "available": self.diar is not None and self.diar.state == "ready",
                 "default_on": self.settings.diar_enabled,
