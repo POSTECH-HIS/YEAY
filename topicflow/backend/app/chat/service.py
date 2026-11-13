@@ -215,8 +215,8 @@ class ConversationService:
 
     # ---- pipeline ----
 
-    def _user_model(self) -> UserModel | None:
-        return self.usermodel.model() if self.usermodel is not None else None
+    def _source(self, session: Session) -> UserModelSource | None:
+        return session.model_source or self.usermodel  # type: ignore[return-value]
 
     def _context(
         self,
@@ -226,7 +226,8 @@ class ConversationService:
         search_results: list[Video] | None = None,
         trigger_reason: str | None = None,
     ) -> RecommendationContext:
-        model = self._user_model() if condition != "context_only" else None
+        source = self._source(session)
+        model = source.model() if source is not None and condition != "context_only" else None
         links, considered, evidence = [], [], []
         personalization = "not_applicable"
         if condition == "context_youtube":
@@ -238,9 +239,9 @@ class ConversationService:
             usable = model is not None and any(i.status == "active" and i.confidence >= retrieval.MIN_CONFIDENCE_FOR_RECOMMENDATION for i in model.interests)
             personalization = ("no_profile" if model is None else "insufficient_data" if not usable
                                else "used" if links else "no_relevant_interest")
-            if links and model is not None and self.usermodel is not None:
+            if links and model is not None and source is not None:
                 ids = [eid for i in model.interests if i.interest_id in {link.interest_id for link in links} for eid in i.evidence_ids]
-                evidence = self.usermodel.evidence_by_ids(ids)
+                evidence = source.evidence_by_ids(ids)
         return RecommendationContext(
             trace_id=session.trace_id,
             turns=list(session.turns),

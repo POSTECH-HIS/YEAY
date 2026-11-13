@@ -152,6 +152,8 @@ BRIDGES: dict[tuple[str, str], str] = {
     ("주말", "등산"): "주말 활동",
     ("주말", "러닝"): "주말 활동",
     ("주말", "카페"): "주말에 가는 곳",
+    # exam period -> quick meals (proposal example: "what do you cook when you're busy studying?", D33)
+    ("시험 기간", "요리"): "시험 기간 간단한 끼니",
 }
 
 # conversation words that indicate a domain (substring on norm_key of the recent turns)
@@ -164,4 +166,5 @@ DOMAIN_CUES: dict[str, list[str]] = {
     "영화": ["영화", "드라마", "넷플릭스", "시리즈"],
     "공부": ["공부", "수업", "시험", "강의", "배우"],
     "주말": ["주말", "쉬는날", "휴일"],
+    "시험 기간": ["시험기간", "중간고사", "기말고사", "벼락치기", "시험공부"],
 }

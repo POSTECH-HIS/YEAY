@@ -7,6 +7,7 @@ from fastapi import FastAPI, Path, Request, Response, status
 from fastapi.responses import JSONResponse
 
 from ..config import Settings
+from ..topics import flow
 from ..usermodel.service import UserModelService
 from .schemas import (
     CompareItem,
@@ -59,6 +60,7 @@ def to_session_out(session: Session, debug: bool, profile_name: str | None = Non
         condition=session.condition,
         profile_name=profile_name if session.condition != "context_only" else None,
         context=_public_context(session.context),
+        flow=flow.assess(session.turns).as_dict(),
         traces=list(session.traces) if debug else None,
         feedback=list(session.feedback) if debug else None,
     )

@@ -114,7 +114,7 @@ def retrieve(model: UserModel | None, turns: list[Turn], ctx: ConversationContex
     if model is None or not turns:
         return [], []
     keys = _turn_keys(turns)
-    shifted = topic_shifted(turns)
+    shift_at = last_shift(turns)
     considered: list[InterestLink] = []
     for interest in model.interests:
         if interest.status != "active" or sensitive_reason(interest.canonical_name):
@@ -124,11 +124,13 @@ def retrieve(model: UserModel | None, turns: list[Turn], ctx: ConversationContex
             continue
         if not link.eligible:
             link.excluded_reason = "low_confidence"
-        elif shifted and len(turns) not in link.matched_turns:
-            # the newest turn moved to a new topic: links found only in the older turns would pull the
-            # suggestions back to the previous topic
+        elif shift_at and max(link.matched_turns, default=0) < shift_at:
+            # matched only before the latest topic change: the link would pull the suggestions back to the topic
+            # the pair has left. On the shift turn itself: "topic_shifted"; on later turns: "previous_topic" (D33).
+            # Only the deterministic marker rule counts, not the model's topic names (they drift: "마라톤" ->
+            # "마라톤 경험이나 준비" is the same topic; the first real replay excluded valid links that way).
             link.eligible = False
-            link.excluded_reason = "topic_shifted"
+            link.excluded_reason = "topic_shifted" if shift_at == len(turns) else "previous_topic"
         considered.append(link)
     considered.sort(key=lambda link: link.score, reverse=True)
     eligible = [link for link in considered if link.eligible]
@@ -137,11 +139,20 @@ def retrieve(model: UserModel | None, turns: list[Turn], ctx: ConversationContex
     return eligible[:MAX_LINKS], considered
 
 
+SHIFT_MARKER_SPAN = 8  # characters from the start of the turn
 SHIFT_MARKERS = ("근데", "그런데", "그나저나", "아 맞다", "참 그리고", "그건 그렇고", "다른 얘긴데", "다른 이야기")
 
 
+def last_shift(turns: list[Turn]) -> int:
+    """1-based number of the latest turn (within the relevance window) that opened a new topic, or 0."""
+    for k in range(len(turns), max(2, len(turns) - RELEVANCE_TURNS), -1):
+        if topic_shifted(turns[:k]):
+            return k
+    return 0
+
+
 def topic_shifted(turns: list[Turn]) -> bool:
-    """Conservative: the newest turn opens with/contains a topic-change marker ("아 근데 …") AND shares no content
+    """Conservative: the newest turn opens with a topic-change marker ("아 근데 …") AND shares no content
     word with the three turns before it. Word overlap alone is not enough in Korean: continuations often reuse no
     exact word ("마라톤" -> "하프 뛰었어요"); the first evaluation run lost real links that way."""
     from .trigger import content_words, is_backchannel  # local: trigger imports context only
@@ -149,7 +160,9 @@ def topic_shifted(turns: list[Turn]) -> bool:
     if len(turns) < 3 or is_backchannel(turns[-1].text):
         return False
     text = turns[-1].text
-    if not any(m in text for m in SHIFT_MARKERS):
+    # the marker must open the turn ("아 근데 …"); a mid-turn "…이요. 근데 …" is usually a contrast within the same
+    # topic (real replay, Scenario A: "4박 5일이요. 근데 일정이 빡빡해서" dropped the travel link, D33)
+    if not any(m in text.lstrip()[:SHIFT_MARKER_SPAN] for m in SHIFT_MARKERS):
         return False
     last = content_words(text)
     before: set[str] = set()

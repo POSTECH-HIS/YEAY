@@ -131,6 +131,7 @@ class SessionOut(BaseModel):
     condition: Condition = "context_only"
     profile_name: str | None = None  # whose User Model is used (name of the active profile slot)
     context: dict | None = None  # structured conversation context (current/recent topics, transition, ...)
+    flow: dict | None = None  # presentation policy (topics/flow): warming_up | needs_help | flowing | steady + reason
     traces: list[dict] | None = None  # debug only: last recommendation rounds (retrieval, candidates, ranking)
     feedback: list[dict] | None = None  # debug only: suggestion feedback (research)
 

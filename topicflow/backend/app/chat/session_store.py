@@ -47,6 +47,9 @@ class Session:
     last_link_signature: tuple[str, ...] | None = None
     traces: list[dict] = field(default_factory=list)  # last rounds, memory only, bounded
     feedback: list[dict] = field(default_factory=list)  # suggestion feedback, memory only, bounded
+    # Scenario replay: a per-session User Model source (synthetic sample or a chosen profile) instead of the app's
+    # active profile. None = the app's User Model service (normal chat and Live Voice).
+    model_source: object | None = None
 
     def clear_conversation(self) -> None:
         self.turns.clear()
