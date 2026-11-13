@@ -7,7 +7,7 @@ through changed code.
 
 `record` drives the real shared-session HTTP routes in-process (TestClient) — the same API the phone and the operator
 screen use: create a session, bind the DEMO personas (A, B), add the demo conversation turn by turn, switch
-personalization off and on, refresh, read evidence as A / B / operator — plus the live-voice path
+personalization off and on, refresh, read evidence as phone / operator — plus the live-voice path
 (`append_turn` + `background_round`, what chat/voice_bridge.py calls). Every model request goes through a recording
 httpx transport: the response is stored under the exact request body.
 
@@ -114,7 +114,7 @@ def sequence(transport: Recorder, endpoint: str, out: dict) -> None:
     recommender = TopicRecommendationService(client, s.context_window_turns, s.ollama_max_retries)
     service = ConversationService(SessionStore(s.max_sessions, s.session_ttl_s), s, recommender)
     with TestClient(create_app(s, service, None)) as tc:
-        sid = tc.post("/api/shared").json()["session_id"]
+        sid = tc.post("/api/shared").json()["session_id"]  # the explicit "새 세션"
         for who, key in (("A", "demo_a"), ("B", "demo_b")):
             r = tc.put(f"/api/shared/{sid}/participants/{who}", json={"kind": "demo", "ref": key})
             out[f"bind/{who}"] = {"status": r.status_code, "participants": r.json().get("participants")}
@@ -127,7 +127,7 @@ def sequence(transport: Recorder, endpoint: str, out: dict) -> None:
         out["personalization/on"] = {"status": r.status_code, "body": r.json()}
         r = tc.post(f"/api/shared/{sid}/refresh")
         out["refresh"] = {"status": r.status_code, "body": r.json()}
-        for viewer in ("A", "B", "operator"):
+        for viewer in ("phone", "operator"):
             body = tc.get(f"/api/shared/{sid}?viewer={viewer}").json()
             out[f"view/{viewer}"] = body
             out[f"evidence/{viewer}"] = [tc.get(f"/api/shared/{sid}/evidence/{x['id']}?viewer={viewer}").json()

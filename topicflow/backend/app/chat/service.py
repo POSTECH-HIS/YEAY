@@ -15,7 +15,7 @@ from .participants import PairSource, default_participants, prefixed
 from ..topics.context import ConversationContext
 from ..usermodel.schemas import Evidence, UserModel
 from .schemas import Condition, RecommendationInfo, Speaker, Suggestion, Turn, TurnSource
-from .session_store import Session, SessionStore, utcnow
+from .session_store import Session, SessionEnded, SessionStore, utcnow
 
 
 class InvalidTurn(Exception):
@@ -51,6 +51,7 @@ class RecommendationContext:
     previous_context: ConversationContext | None = None
     trigger: str | None = None
     pair_connections: list[dict] = field(default_factory=list)  # A<->B interest connections (prompt, provenance)
+    model_versions: dict = field(default_factory=dict)  # which data (slot / persona + revision) each participant gave
 
 
 @dataclass
@@ -68,6 +69,7 @@ class RecommendationOutcome:
     condition: Condition = "context_only"
     personalization: str | None = None
     used_interests: list[str] = field(default_factory=list)
+    model_versions: dict | None = None
     trigger: str | None = None
     analysis: object | None = None
     context: ConversationContext | None = None
@@ -85,26 +87,33 @@ class ConversationService:
         self.recommender = recommender
 
     def create_session(self) -> Session:
-        """A shared A/B session: no participant data bound yet, personalization on."""
+        """A shared A/B session: no participant data bound yet, personalization on. Not made active (see new_session)."""
+        return self.store.create()
+
+    def new_session(self) -> Session:
+        """The explicit "새 세션": the active session (if any) is ended and kept; the new one becomes active."""
+        previous = self.store.active_id()
+        if previous is not None:
+            try:
+                self.store.end(previous, "new_session")
+            except Exception:  # a stale pointer (erased session) must not block a new session
+                self.store.set_active(None)
         session = self.store.create()
-        session.participants = default_participants()
-        session.condition = "context_youtube"
+        self.store.set_active(session.id)
         return session
 
-    def delete_session(self, session_id: str) -> None:
-        self.store.delete(session_id)
-
-    def reset_session(self, session_id: str) -> Session:
+    def open(self, session_id: str) -> Session:
+        """The session for a change; an ended session is history (read-only)."""
         session = self.store.get(session_id)
-        session.clear_conversation()
-        session.updated_at = utcnow()
+        if session.status != "active":
+            raise SessionEnded()
         return session
 
     def append_turn(self, session_id: str, speaker: Speaker | str, text: str, source: TurnSource = "text",
                     meta: dict | None = None) -> Session:
         """Adds a turn without running a recommendation round (live voice: rounds run in the background,
         one at a time per session, so transcription never waits for the LLM)."""
-        session = self.store.get(session_id)
+        session = self.open(session_id)
         clean = normalize_text(text)
         if not clean:
             raise InvalidTurn("empty_text")
@@ -135,7 +144,7 @@ class ConversationService:
 
     async def add_turn(self, session_id: str, speaker: Speaker | str, text: str, source: TurnSource = "text",
                        meta: dict | None = None) -> Session:
-        session = self.store.get(session_id)
+        session = self.open(session_id)
         clean = normalize_text(text)
         if not clean:
             raise InvalidTurn("empty_text")
@@ -168,7 +177,7 @@ class ConversationService:
 
     async def set_condition(self, session_id: str, condition: Condition) -> Session:
         """Personalization off (context_only) / on (context_youtube); re-runs the round for the current conversation."""
-        session = self.store.get(session_id)
+        session = self.open(session_id)
         session.condition = condition
         session.touch()
         if session.turns:
@@ -177,7 +186,7 @@ class ConversationService:
 
     async def refresh(self, session_id: str) -> Session:
         """Manual refresh: runs a round now regardless of the trigger policy."""
-        session = self.store.get(session_id)
+        session = self.open(session_id)
         await self._refresh_recommendations(session, forced=True)
         return session
 
@@ -230,6 +239,7 @@ class ConversationService:
             previous_context=session.context,  # type: ignore[arg-type]
             trigger=trigger_reason,
             pair_connections=source.connections(),
+            model_versions=source.versions(),
         )
 
     async def _refresh_recommendations(self, session: Session, forced: bool = False, keep_if_newer_turns: bool = False) -> None:
@@ -255,6 +265,7 @@ class ConversationService:
             return
         session.last_round_turns = turn_count
         session.last_link_signature = signature
+        outcome.model_versions = ctx.model_versions
         self._apply(session, outcome, turn_count)
 
     @staticmethod
@@ -324,6 +335,7 @@ def outcome_info(outcome: RecommendationOutcome, turn_count: int) -> Recommendat
         latency_ms=outcome.latency_ms,
         context_turn_count=outcome.context_turn_count,
         personalization=outcome.personalization,
+        model_versions=outcome.model_versions,
         used_interests=outcome.used_interests,
         condition=outcome.condition,
         trigger=outcome.trigger,

@@ -32,7 +32,7 @@ ERRORS = {
     "no_items": "분석할 기록이 없어요.",
     "no_labels": "기록에서 관심사를 찾지 못했어요.",
 }
-CARRIED = ("user_confirmed", "status", "visibility")
+CARRIED = ("user_confirmed", "validation", "validated_at", "status", "visibility")
 
 
 class Busy(Exception):
@@ -282,7 +282,12 @@ class UserModelService:
             interest.status = patch.status
         if patch.visibility is not None:
             interest.visibility = patch.visibility
-        if patch.user_confirmed is not None or patch.participation_confirmed is not None:
+        if patch.validation is not None:
+            # 맞아요 = the person confirms it (confidence floor applies); 아니에요 / 잘 모르겠어요 / cleared = not confirmed
+            interest.validation = None if patch.validation == "clear" else patch.validation  # type: ignore[assignment]
+            interest.validated_at = None if patch.validation == "clear" else _now()
+            interest.user_confirmed = patch.validation == "confirmed" or interest.engagement_type == "confirmed_participation"
+        if patch.user_confirmed is not None or patch.participation_confirmed is not None or patch.validation is not None:
             if patch.user_confirmed is not None:
                 interest.user_confirmed = patch.user_confirmed
             if patch.participation_confirmed is True:
@@ -311,7 +316,7 @@ class UserModelService:
         interest = Interest(
             interest_id=interest_id_for("manual:" + name), canonical_name=name, categories=list(dict.fromkeys(body.categories)),
             related_topics=[t for t in dict.fromkeys(_clean(t, 30) for t in body.related_topics) if t and not sensitive_reason(t)][:12],
-            confidence=conf.CONFIRMED_FLOOR, user_confirmed=True, origin="manual",
+            confidence=conf.CONFIRMED_FLOOR, user_confirmed=True, validation="confirmed", validated_at=now, origin="manual",
             engagement_type="confirmed_participation" if body.participation_confirmed else "unknown",
             inferred_at=now, updated_at=now,
         )

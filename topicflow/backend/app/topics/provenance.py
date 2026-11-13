@@ -40,6 +40,7 @@ def build(c: Candidate, turns: list, model: UserModel | None, pair_connections: 
             "evidence_count": it.evidence_count if it else 0,
             "evidence_sources": dict(it.evidence_sources) if it else {},
             "engagement": it.engagement_type if it else None,
+            "validation": it.validation if it else None,  # the person's answer at the time ("confirmed" / "unsure" / None)
             "connection": {"type": link.connection_type, "matched_terms": link.matched_terms[:5],
                            "matched_turns": link.matched_turns[-5:], "mentioned_by": link.mentioned_by, "bridge": link.bridge},
             "partner_link": partner,

@@ -34,6 +34,9 @@ SOURCE_RELIABILITY: dict[str, float] = {
 Visibility = Literal["private", "shareable"]  # shareable = the owner allows a partner's session to use it
 InterestStatus = Literal["active", "disabled"]
 Origin = Literal["inferred", "manual"]
+# The person's answer about an inferred interest ("맞아요" / "아니에요" / "잘 모르겠어요"). None = not answered yet.
+# rejected: never used for recommendations; unsure: neither agreement nor rejection (the interest stays as inferred).
+Validation = Literal["confirmed", "rejected", "unsure"]
 
 
 class Evidence(BaseModel):
@@ -87,6 +90,8 @@ class Interest(BaseModel):
     last_seen: datetime | None = None
     recency_days: int | None = None  # age of the newest evidence relative to the data's newest record
     user_confirmed: bool = False
+    validation: Validation | None = None
+    validated_at: datetime | None = None
     status: InterestStatus = "active"
     visibility: Visibility = "private"
     origin: Origin = "inferred"
@@ -118,6 +123,7 @@ class BuildInfo(BaseModel):
 
 class UserModel(BaseModel):
     version: Literal[2] = 2
+    revision: int = 0  # +1 on every rebuild or edit; recommendations record the revision they used
     created_at: datetime
     updated_at: datetime
     sources: list[SourceStatus]
@@ -138,6 +144,7 @@ class InterestPatch(BaseModel):
     related_topics: list[str] | None = Field(default=None, max_length=12)
     user_confirmed: bool | None = None
     participation_confirmed: bool | None = None  # "I actually do this" -> engagement confirmed_participation
+    validation: Literal["confirmed", "rejected", "unsure", "clear"] | None = None  # "clear" = answer again later
     status: InterestStatus | None = None
     visibility: Visibility | None = None
 

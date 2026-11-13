@@ -52,6 +52,8 @@ class UserModelStore:
     def save(self, model: UserModel, evidence: list[Evidence]) -> None:
         """Replaces the whole model (build / rebuild). The edit log is kept."""
         with self._lock, self._connect() as con:
+            row = con.execute("SELECT value FROM meta WHERE key='revision'").fetchone()
+            revision = (int(row[0]) if row else 0) + 1
             con.execute("DELETE FROM meta")
             con.execute("DELETE FROM evidence")
             con.execute("DELETE FROM interest")
@@ -59,6 +61,7 @@ class UserModelStore:
                 "created_at": model.created_at.isoformat(), "updated_at": model.updated_at.isoformat(),
                 "sources": json.dumps([s.model_dump(mode="json") for s in model.sources]),
                 "build": model.build.model_dump_json(), "rejected": json.dumps(model.rejected, ensure_ascii=False),
+                "revision": str(revision),
             }
             con.executemany("INSERT INTO meta VALUES (?, ?)", list(meta.items()))
             con.executemany("INSERT INTO evidence VALUES (?, ?)", [(e.evidence_id, e.model_dump_json()) for e in evidence])
@@ -77,6 +80,7 @@ class UserModelStore:
             created_at=datetime.fromisoformat(meta["created_at"]), updated_at=datetime.fromisoformat(meta["updated_at"]),
             sources=[SourceStatus.model_validate(s) for s in json.loads(meta["sources"])],
             build=BuildInfo.model_validate_json(meta["build"]), interests=interests, rejected=json.loads(meta["rejected"]),
+            revision=int(meta.get("revision", "0")),
         )
 
     def evidence(self, ids: list[str] | None = None) -> list[Evidence]:
@@ -99,6 +103,8 @@ class UserModelStore:
             con.execute("DELETE FROM interest")
             con.executemany("INSERT INTO interest VALUES (?, ?, ?)", [(i.interest_id, n, i.model_dump_json()) for n, i in enumerate(interests)])
             con.execute("INSERT OR REPLACE INTO meta VALUES ('updated_at', ?)", (now,))
+            row = con.execute("SELECT value FROM meta WHERE key='revision'").fetchone()
+            con.execute("INSERT OR REPLACE INTO meta VALUES ('revision', ?)", (str((int(row[0]) if row else 0) + 1),))
             con.execute("INSERT OR REPLACE INTO meta VALUES ('rejected', ?)", (json.dumps(rejected, ensure_ascii=False),))
             con.execute("INSERT INTO edit_log (at, interest_id, action, fields) VALUES (?, ?, ?, ?)",
                         (now, interest_id, action, json.dumps(fields, ensure_ascii=False, default=str)))

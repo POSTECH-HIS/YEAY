@@ -14,7 +14,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from .chat.phone_pass import PhonePasses
+from .chat.db import SessionDB
+from .chat.devices import DeviceRegistry
+from .chat.participants import restore_bindings
 from .chat.routes import add_shared_routes
 from .chat.schemas import HealthOut, Limits
 from .chat.service import ConversationService
@@ -81,9 +83,14 @@ def create_app(
         profiles.before_delete = usermodel.cancel_slot
     if service is None:
         recommender = TopicRecommendationService(ollama, settings.context_window_turns, settings.ollama_max_retries)
-        store = SessionStore(settings.max_sessions, settings.session_ttl_s)
+        db = SessionDB(settings.session_db_path) if settings.session_db_path else None
+        store = SessionStore(settings.max_sessions, settings.session_ttl_s, db=db)
         service = ConversationService(store, settings, recommender)
         llm_health = llm_health or ollama.health
+
+    # stored sessions get their participants' data sources back (profile slots, DEMO personas)
+    service.store.restore_participants = lambda spec: restore_bindings(spec, usermodel)
+    devices = DeviceRegistry(service.store.db)
 
     if voice is None:
         diar, diar_reason = build_diarizer(settings)
@@ -121,14 +128,14 @@ def create_app(
         max_bytes=settings.max_request_bytes,
         overrides={IMPORT_PATH: settings.profile_max_upload_bytes},
     )
-    # phone passes: the 6-digit join code admits a phone to one shared session (chat/phone_pass.py)
-    app.state.phone_passes = PhonePasses(service.store.has)
-    app.add_middleware(AccessTokenMiddleware, token=settings.access_token, phone_passes=app.state.phone_passes)
+    # paired phones (chat/devices.py) use their device token like the access token
+    app.state.devices = devices
+    app.add_middleware(AccessTokenMiddleware, token=settings.access_token, devices=devices)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=list(settings.cors_origins),
         allow_credentials=False,
-        allow_methods=["GET", "POST", "PATCH", "DELETE"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
         allow_headers=["Content-Type", "Authorization"],
     )
 
@@ -169,7 +176,7 @@ def create_app(
             ),
         )
 
-    add_shared_routes(app, service, usermodel, settings, bridge, voice)
+    add_shared_routes(app, service, usermodel, settings, bridge, voice, devices)
     add_profile_routes(app, profiles)
     add_usermodel_routes(app, usermodel)
     if oauth is None:

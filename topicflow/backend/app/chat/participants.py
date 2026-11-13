@@ -103,7 +103,9 @@ class PairSource:
         for s, p in participants.items():
             m = p.source.model() if p.source is not None else None
             if m is not None:
-                self.models[s] = m
+                # the validated model: interests the person rejected ("아니에요") are never retrieved, connected or offered
+                self.models[s] = m if not any(i.validation == "rejected" for i in m.interests) else m.model_copy(
+                    update={"interests": [i for i in m.interests if i.validation != "rejected"]})
         self._merged = merge(self.models) if self.models else None
 
     def model(self, slot: str | None = None) -> UserModel | None:
@@ -124,6 +126,14 @@ class PairSource:
 
     def connections(self) -> list[dict]:
         return pair_connections(self.models.get("A"), self.models.get("B"))
+
+    def versions(self) -> dict[str, dict]:
+        """Which data each participant contributed to a round (stored with every recommendation)."""
+        out = {}
+        for s, p in self.participants.items():
+            m = self.models.get(s)
+            out[s] = {"kind": p.kind, "ref": p.ref, "label": p.label, "revision": m.revision if m is not None else None}
+        return out
 
     def owner_kind(self, speaker: str | None) -> str | None:
         p = self.participants.get(speaker or "")
@@ -156,7 +166,7 @@ def pair_connections(a: UserModel | None, b: UserModel | None) -> list[dict]:
     if a is None or b is None:
         return []
     out: list[dict] = []
-    act = lambda m: [i for i in m.interests if i.status == "active"]  # noqa: E731
+    act = lambda m: [i for i in m.interests if i.status == "active" and i.validation != "rejected"]  # noqa: E731
     for ia in act(a):
         for ib in act(b):
             kind, label = None, None
@@ -173,4 +183,31 @@ def pair_connections(a: UserModel | None, b: UserModel | None) -> list[dict]:
                             "b_name": ib.canonical_name, "kind": kind, "bridge": label,
                             "strength": round(min(ia.confidence, ib.confidence) * {"same": 1.0, "bridge": 0.6, "category": 0.3}[kind], 3)})
     out.sort(key=lambda c: -c["strength"])
+    return out
+
+
+# ---------- stored bindings (chat/db.py keeps kind / ref / label only; data sources are reattached on load) ----------
+
+
+def binding_spec(participants: dict[str, Participant]) -> dict[str, dict]:
+    return {s: {"kind": p.kind, "ref": p.ref, "label": p.label} for s, p in participants.items()}
+
+
+def restore_bindings(spec: dict[str, dict], usermodel) -> dict[str, Participant]:
+    """Participants of a stored session. A deleted profile slot leaves the binding visible but without data."""
+    from ..usermodel.demo import demo_personas
+
+    out = default_participants()
+    for s, b in spec.items():
+        kind, ref, label = b.get("kind", "none"), b.get("ref"), b.get("label")
+        if s not in out or kind == "none" or not ref:
+            continue
+        if kind == "demo":
+            demo = demo_personas().get(ref)
+            out[s] = Participant(speaker=s, kind="demo", ref=ref, label=label, source=demo)
+        elif usermodel is not None and usermodel.enabled and any(x["id"] == ref for x in usermodel.library.slots()):
+            current, _ = slot_kind(usermodel, ref)
+            out[s] = Participant(speaker=s, kind=current, ref=ref, label=label, source=SlotSource(usermodel, ref, label or ref))
+        else:
+            out[s] = Participant(speaker=s, kind=kind, ref=ref, label=label, source=None)
     return out

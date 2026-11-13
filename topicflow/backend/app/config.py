@@ -63,10 +63,12 @@ class Settings:
     ollama_max_retries: int = 1
     ollama_max_concurrency: int = 2
 
-    max_sessions: int = 100
+    max_sessions: int = 100  # sessions kept in memory (all of them stay in the database)
     max_turns_per_session: int = 200
     max_turn_chars: int = 500
-    session_ttl_s: int = 3600
+    session_ttl_s: int = 3600  # idle sessions leave the memory cache after this (reloaded from the database on use)
+    # Durable sessions, transcripts, recommendations, paired devices (chat/db.py). None = in-memory (tests only).
+    session_db_path: Path | None = None
     context_window_turns: int = 12
     max_request_bytes: int = 16 * 1024
 
@@ -172,6 +174,7 @@ class Settings:
             diar_dominance=_float("DIAR_DOMINANCE", d.diar_dominance),
             access_token=os.environ.get("TOPICFLOW_ACCESS_TOKEN", "").strip() or None,
             profile_dir=_path("PROFILE_DIR", d.profile_dir),
+            session_db_path=_path("SESSION_DB_PATH", BACKEND_DIR / "data" / "topicflow.db"),
             profile_max_upload_bytes=_int("PROFILE_MAX_UPLOAD_BYTES", d.profile_max_upload_bytes),
             youtube_oauth_client_file=_oauth_client_file(),
             youtube_oauth_redirect_uri=os.environ.get("YOUTUBE_OAUTH_REDIRECT_URI", "").strip() or d.youtube_oauth_redirect_uri,

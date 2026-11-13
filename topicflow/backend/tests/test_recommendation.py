@@ -276,7 +276,7 @@ def test_stale_result_is_not_applied_after_delete():
 
     class DeletingRecommender:
         async def recommend(self, c):
-            store.delete(session.id)  # session removed while the LLM is running
+            store.end(session.id)  # session ended while the LLM is running
             return RecommendationOutcome(status="ok", current_topic="x")
 
     asyncio.run(service.add_turn(session.id, "A", "hi"))  # one turn: held before any model call

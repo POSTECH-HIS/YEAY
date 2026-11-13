@@ -33,7 +33,9 @@ class Turn(BaseModel):
     timestamp: datetime
     source: TurnSource = "text"
     # Automatic speaker attribution (asr turns from a voice session attached to a shared session; chat/voice_bridge.py)
-    utterance_id: str | None = None  # stable id of the voice utterance: speaker revisions update this turn
+    utterance_id: str | None = None  # stable segment id "<voice session>:<utterance>": speaker revisions update this turn
+    start_ms: int | None = None  # audio time within the voice session (voice turns)
+    end_ms: int | None = None
     voice: str | None = None  # diarization voice in this voice session: "1" | "2" (first / second voice heard)
     speaker_status: str | None = None  # confirmed | provisional | unknown (diarization)
     speaker_confidence: float | None = None
@@ -72,6 +74,8 @@ class RecommendationInfo(BaseModel):
     latency_ms: int | None = None
     context_turn_count: int | None = None
     personalization: str | None = None  # used | no_profile | no_relevant_interest | insufficient_data | not_applicable
+    # per participant: data source kind, profile slot / persona, User Model revision used by this round
+    model_versions: dict[str, dict] | None = None
     used_interests: list[str] | None = None  # interests passed to the model (debug only)
     condition: Condition = "context_only"
     trigger: str | None = None  # why this round ran (or "held: <reason>")
@@ -92,7 +96,11 @@ class SessionOut(BaseModel):
     flow: dict | None = None  # presentation policy (topics/flow): warming_up | needs_help | flowing | steady + reason
     participants: dict | None = None  # shared session: A/B data-source bindings (chat/participants.py)
     pair: list[dict] | None = None  # shared session: deterministic A<->B interest connections
-    join_code: str | None = None
+    status: str = "active"  # stored lifecycle: active | ended | archived
+    live_status: str | None = None  # created | ready | recording | paused | ended | archived (derived from facts)
+    ended_at: datetime | None = None
+    active: bool = False  # the session every device shows
+    explain_focus: str | None = None  # suggestion the dashboard is asked to explain
     version: int = 0  # change counter (event stream)
     voice: dict | None = None  # shared session: attached voice session + speaker enrollment (chat/voice_bridge.py)
     traces: list[dict] | None = None  # debug only: last recommendation rounds (retrieval, candidates, ranking)

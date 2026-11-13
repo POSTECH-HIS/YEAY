@@ -1,4 +1,4 @@
-from app.chat.session_store import SessionNotFound, SessionStore
+from app.chat.session_store import SessionStore
 from tests.conftest import make_client, make_settings
 
 import pytest
@@ -72,7 +72,7 @@ def test_invalid_payload_rejected_without_echo(client, payload):
 def test_unknown_session_returns_404(client):
     missing = "x" * 22
     assert client.get(f"/api/shared/{missing}").status_code == 404
-    assert client.delete(f"/api/shared/{missing}").status_code == 404
+    assert client.delete(f"/api/shared/{missing}?confirm=erase").status_code == 404
     r = client.post(f"/api/shared/{missing}/turns", json={"speaker": "A", "text": "hi"})
     assert r.status_code == 404
     assert r.json() == {"detail": "session_not_found"}
@@ -82,19 +82,26 @@ def test_malformed_session_id_rejected(client):
     assert client.get("/api/shared/bad id!").status_code == 422
 
 
-def test_delete_session(client):
-    sid = new_session(client)
-    assert client.delete(f"/api/shared/{sid}").status_code == 204
-    assert client.get(f"/api/shared/{sid}").status_code == 404
-
-
-def test_reset_session_clears_turns(client):
+def test_erase_needs_confirmation_and_removes_everything(client):
     sid = new_session(client)
     client.post(f"/api/shared/{sid}/turns", json={"speaker": "A", "text": "안녕하세요"})
-    r = client.post(f"/api/shared/{sid}/reset")
-    assert r.status_code == 200
-    assert r.json()["turns"] == []
-    assert r.json()["session_id"] == sid
+    assert client.delete(f"/api/shared/{sid}").status_code == 422  # no ?confirm=erase
+    assert client.delete(f"/api/shared/{sid}?confirm=erase").status_code == 204
+    assert client.get(f"/api/shared/{sid}").status_code == 404
+    assert client.get("/api/shared/active").json() == {"session_id": None}
+    assert sid not in [x["id"] for x in client.get("/api/shared").json()["sessions"]]
+
+
+def test_ended_session_is_read_only_history(client):
+    sid = new_session(client)
+    client.post(f"/api/shared/{sid}/turns", json={"speaker": "A", "text": "안녕하세요"})
+    ended = client.post(f"/api/shared/{sid}/end").json()
+    assert ended["status"] == "ended" and ended["live_status"] == "ended" and ended["ended_at"]
+    r = client.post(f"/api/shared/{sid}/turns", json={"speaker": "B", "text": "네"})
+    assert r.status_code == 409 and r.json()["detail"] == "session_ended"
+    assert client.post(f"/api/shared/{sid}/resume").status_code == 409
+    assert [t["text"] for t in client.get(f"/api/shared/{sid}/history").json()["turns"]] == ["안녕하세요"]
+    assert client.get("/api/shared/active").json() == {"session_id": None}
 
 
 def test_turn_limit():
@@ -105,13 +112,6 @@ def test_turn_limit():
     r = client.post(f"/api/shared/{sid}/turns", json={"speaker": "A", "text": "hi"})
     assert r.status_code == 409
     assert len(client.get(f"/api/shared/{sid}").json()["turns"]) == 2
-
-
-def test_session_limit():
-    client = make_client(make_settings(max_sessions=2))
-    new_session(client)
-    new_session(client)
-    assert client.post("/api/shared").status_code == 429
 
 
 def test_request_size_limit():
@@ -134,18 +134,17 @@ def test_cors_only_allows_configured_origins(client):
     assert "access-control-allow-origin" not in bad.headers
 
 
-def test_sessions_expire_after_ttl():
+def test_idle_sessions_leave_the_cache_but_not_the_database():
     now = [0.0]
     store = SessionStore(max_sessions=3, ttl_s=10, clock=lambda: now[0])
     s = store.create()
-    now[0] = 5
-    store.get(s.id)  # touching extends life
-    now[0] = 14
-    assert store.get(s.id) is s
+    s.current_topic = "러닝"
+    s.touch()
     now[0] = 30
-    with pytest.raises(SessionNotFound):
-        store.get(s.id)
-    assert len(store) == 0
+    store.create()  # cache maintenance runs on use
+    assert s.id not in store._sessions
+    again = store.get(s.id)  # loaded back from the database
+    assert again is not s and again.current_topic == "러닝" and again.version == s.version
 
 
 def test_session_ids_are_random_and_distinct_from_trace_ids():
@@ -189,17 +188,21 @@ def test_removed_research_endpoints_are_gone(client, method, path):
 def test_api_surface_is_the_term_app():
     docs = {"/api/docs", "/api/docs/oauth2-redirect", "/api/openapi.json"}  # FastAPI's own (debug mode only)
     paths = sorted({r.path for r in make_client().app.routes if r.path.startswith("/api") and r.path not in docs})
-    assert paths == [
+    assert paths == sorted([
         "/api/health",
         "/api/oauth/youtube/callback", "/api/oauth/youtube/config", "/api/oauth/youtube/start", "/api/oauth/youtube/status",
         "/api/oauth/youtube/{slot_id}", "/api/oauth/youtube/{slot_id}/sync",
         "/api/profile", "/api/profiles", "/api/profiles/{profile_id}", "/api/profiles/{profile_id}/activate",
-        "/api/shared", "/api/shared/join/{code}", "/api/shared/options", "/api/shared/{session_id}",
+        "/api/devices", "/api/devices/pair", "/api/devices/pairing", "/api/devices/{device_id}",
+        "/api/shared", "/api/shared/active", "/api/shared/options", "/api/shared/{session_id}",
+        "/api/shared/{session_id}/archive", "/api/shared/{session_id}/end",
         "/api/shared/{session_id}/enroll", "/api/shared/{session_id}/events", "/api/shared/{session_id}/evidence/{suggestion_id}",
+        "/api/shared/{session_id}/explain", "/api/shared/{session_id}/explanation/{suggestion_id}",
+        "/api/shared/{session_id}/history",
         "/api/shared/{session_id}/participants/{speaker}", "/api/shared/{session_id}/personalization",
-        "/api/shared/{session_id}/refresh", "/api/shared/{session_id}/reset", "/api/shared/{session_id}/turns",
+        "/api/shared/{session_id}/refresh", "/api/shared/{session_id}/resume", "/api/shared/{session_id}/turns",
         "/api/shared/{session_id}/voice",
         "/api/usermodel", "/api/usermodel/edits", "/api/usermodel/import", "/api/usermodel/interests",
         "/api/usermodel/interests/{interest_id}", "/api/usermodel/interests/{interest_id}/evidence", "/api/usermodel/rebuild",
         "/api/voice/status", "/api/voice/ws",
-    ]
+    ])

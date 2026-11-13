@@ -171,12 +171,14 @@ def test_conversation_change_reaches_the_prompt(tmp_path):
     assert "사진에 빠졌어요" in prompt_of(fake)
 
 
-def test_imported_profiles_stay_separate_and_private_interests_are_redacted_for_the_partner(tmp_path):
+def test_imported_profiles_stay_separate_and_private_interests_are_not_named_on_the_shared_phone(tmp_path):
     fake = FakeOllama(PAIR_OUT)
     client, lib = app_with(fake, tmp_path, TOKEN)
     a = lib.create("A 실제")["id"]
     b = lib.create("B 실제")["id"]
     ma, mb = samples()["demo_a"].model(), samples()["demo_b"].model()
+    ma = ma.model_copy(update={"interests": [i.model_copy(update={"visibility": "shareable"}) if i.canonical_name == "러닝" else i
+                                             for i in ma.interests]})  # A allows 러닝 to be shown
     UserModelStore(lib.store(a).dir).save(ma, list(samples()["demo_a"]._evidence.values()))
     UserModelStore(lib.store(b).dir).save(mb, list(samples()["demo_b"]._evidence.values()))
     opts = client.get("/api/shared/options", headers=AUTH).json()
@@ -189,41 +191,44 @@ def test_imported_profiles_stay_separate_and_private_interests_are_redacted_for_
     photo = next(x for x in op["suggestions"] if x["topic"] == "오사카 사진 명소")
     assert photo["provenance"]["verified"]["interest"]["name"] == "사진"
     assert photo["provenance"]["verified"]["interest"]["data_source"] == "imported"
-    seen_by_a = client.get(f"/api/shared/{sid}?viewer=A", headers=AUTH).json()
-    hidden = next(x for x in seen_by_a["suggestions"] if x["topic"] == "오사카 사진 명소")
+    phone = client.get(f"/api/shared/{sid}?viewer=phone", headers=AUTH).json()
+    hidden = next(x for x in phone["suggestions"] if x["topic"] == "오사카 사진 명소")  # B's private interest
     assert hidden["provenance"]["verified"]["interest"]["redacted"] is True and hidden["provenance"]["verified"]["interest"]["name"] is None
     assert "사진" not in hidden["explanation"]
-    assert all(c["b_name"] is None for c in seen_by_a["pair"])
-    assert seen_by_a["participants"]["B"]["interests"] == [] and seen_by_a["participants"]["B"]["interest_count"] == 3
-    assert {i["name"] for i in seen_by_a["participants"]["A"]["interests"]} == {"러닝", "여행", "헬스·피트니스"}
+    assert phone["participants"]["B"]["interests"] == [] and phone["participants"]["B"]["interest_count"] == 3
+    assert {i["name"] for i in phone["participants"]["A"]["interests"]} == {"러닝"}  # only the shareable one
     assert len(op["participants"]["B"]["interests"]) == 3
-    own = next(x for x in seen_by_a["suggestions"] if x["topic"] == "여행지 아침 러닝")
-    assert own["provenance"]["verified"]["interest"]["name"] == "러닝"  # own interest stays visible
-    ev = client.get(f"/api/shared/{sid}/evidence/{hidden['id']}?viewer=A", headers=AUTH).json()
+    shown = next(x for x in phone["suggestions"] if x["topic"] == "여행지 아침 러닝")
+    assert shown["provenance"]["verified"]["interest"]["name"] == "러닝"  # shareable stays visible
+    ev = client.get(f"/api/shared/{sid}/evidence/{hidden['id']}?viewer=phone", headers=AUTH).json()
     assert ev.get("redacted") is True and ev["records"] == []
-    ev = client.get(f"/api/shared/{sid}/evidence/{hidden['id']}?viewer=B", headers=AUTH).json()
+    ev = client.get(f"/api/shared/{sid}/evidence/{hidden['id']}?viewer=operator", headers=AUTH).json()
     assert ev["participant"] == "B" and ev["records"]
+    assert client.get(f"/api/shared/{sid}?viewer=A", headers=AUTH).status_code == 422  # no per-person viewer anymore
 
 
-def test_join_code_and_event_stream_share_one_session_state(tmp_path, monkeypatch):
+def test_active_session_and_event_stream_share_one_session_state(tmp_path, monkeypatch):
     from app.chat import routes as pair_routes
     monkeypatch.setattr(pair_routes, "STREAM_KEEPALIVE_S", 0.05)
     monkeypatch.setattr(pair_routes, "STREAM_MAX_S", 0.5)  # the stream must end by itself (reconnect by the client)
     client, _ = app_with(FakeOllama(PAIR_OUT), tmp_path)
-    created = client.post("/api/shared").json()
-    sid, code = created["session_id"], created["join_code"]
-    assert len(code) == 6 and client.get(f"/api/shared/join/{code}").json() == {"session_id": sid}
-    assert client.get("/api/shared/join/000000" if code != "000000" else "/api/shared/join/111111").status_code == 404
-    talk(client, sid, CONVERSATION[:2], viewer="A")
+    assert client.get("/api/shared/active").json() == {"session_id": None}  # never created implicitly
+    sid = client.post("/api/shared").json()["session_id"]
+    assert client.get("/api/shared/active").json() == {"session_id": sid}  # every device opens the same session
+    talk(client, sid, CONVERSATION[:2], viewer="phone")
     with client.stream("GET", f"/api/shared/{sid}/events?viewer=operator") as r:
         assert r.headers["content-type"].startswith("text/event-stream")
         lines = list(r.iter_lines())
     data = [line for line in lines if line.startswith("data:")]
     state = json.loads(data[0][5:])
     assert [t["text"] for t in state["turns"]] == [t for _, t in CONVERSATION[:2]] and state["version"] >= 2
+    assert state["active"] is True and state["live_status"] == "paused"
+    with client.stream("GET", f"/api/shared/{sid}/events?viewer=operator&since={state['version']}") as r:
+        resumed = [line for line in r.iter_lines() if line.startswith("data:")]
+    assert resumed == []  # a reconnect with the last version gets nothing it already has
 
 
-def test_session_version_wakes_waiters_and_reset_clears():
+def test_session_version_wakes_waiters():
     store = SessionStore(2, 60)
     s = store.create()
 
@@ -234,9 +239,6 @@ def test_session_version_wakes_waiters_and_reset_clears():
         return await waiter, await s.wait_change(s.version, 0.01)
 
     assert asyncio.run(scenario()) == (True, False)
-    v = s.version
-    s.clear_conversation()
-    assert s.version == v + 1
 
 
 def test_pair_connections_from_stored_data_only():

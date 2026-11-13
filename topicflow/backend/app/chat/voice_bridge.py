@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 
 from ..voice.protocol import SpeakerRevisionEvent, UtteranceEvent
 from .service import ConversationService, InvalidTurn, TurnLimitReached
-from .session_store import SessionNotFound
+from .session_store import SessionEnded, SessionNotFound
 
 log = logging.getLogger("topicflow.voice")
 ENROLL_TIMEOUT_S = 30.0
@@ -50,6 +50,12 @@ class Link:
     voice_sid: str
     enrollment: Enrollment = field(default_factory=Enrollment)
     diarization: bool = True
+
+
+def segment_id(voice_session_id: str, utterance_id: str) -> str:
+    """Utterance ids restart in every voice session (utt_0001, ...); a shared session can see several voice sessions
+    (reconnects), so the stored segment id carries the voice session too."""
+    return f"{voice_session_id}:{utterance_id}"
 
 
 class VoiceBridge:
@@ -113,6 +119,11 @@ class VoiceBridge:
             self._touch(shared_id)
         return self.state(shared_id)
 
+    def recording(self, shared_id: str, live_voice_ids) -> bool:
+        """A microphone is streaming into this session right now (the voice session is still open)."""
+        link = self.by_shared.get(shared_id)
+        return link is not None and link.voice_sid in live_voice_ids
+
     def _touch(self, shared_id: str) -> None:
         try:
             self.service.store.get(shared_id).touch()
@@ -169,8 +180,10 @@ class VoiceBridge:
                 return
             speaker, meta = self.attribute(link, ev.speaker, ev.speaker_status, ev.speaker_confidence, ev.speaker_reason)
             try:
-                self.service.append_turn(link.shared_id, speaker, ev.text, "asr", {**meta, "utterance_id": ev.utterance_id})
-            except SessionNotFound:
+                self.service.append_turn(link.shared_id, speaker, ev.text, "asr",
+                                         {**meta, "utterance_id": segment_id(ev.session_id, ev.utterance_id),
+                                          "start_ms": ev.audio_start_ms, "end_ms": ev.audio_end_ms})
+            except (SessionNotFound, SessionEnded):
                 self.detach_shared(link.shared_id)
                 return
             except (InvalidTurn, TurnLimitReached) as exc:
@@ -193,6 +206,6 @@ class VoiceBridge:
         speaker, meta = self.attribute(link, ev.speaker, ev.status, None, "unknown" if ev.speaker == "unknown" else None)
         meta.pop("speaker_confidence")
         try:
-            self.service.revise_turn(link.shared_id, ev.utterance_id, speaker, meta)
-        except SessionNotFound:
+            self.service.revise_turn(link.shared_id, segment_id(ev.session_id, ev.utterance_id), speaker, meta)
+        except (SessionNotFound, SessionEnded):
             self.detach_shared(link.shared_id)

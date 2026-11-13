@@ -2,7 +2,7 @@
 
 import hmac
 
-from .chat.phone_pass import JOIN_PATH, PhonePasses, phone_allowed
+from .chat.devices import DeviceRegistry
 
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
@@ -44,16 +44,16 @@ class BodySizeLimitMiddleware:
 
 
 class AccessTokenMiddleware:
-    """When a token is configured, every /api route except /api/health requires `Authorization: Bearer <token>`."""
+    """When a token is configured, every /api route requires `Authorization: Bearer <token>`: the access token or a
+    paired device's token (chat/devices.py). Public: health, the OAuth callback (protected by its single-use state)
+    and pairing with a code (rate-limited)."""
 
-    # The OAuth callback is a browser redirect from Google (no Authorization header); it is protected by its
-    # single-use, slot-bound state value instead (youtube/oauth.py).
-    PUBLIC = frozenset({"/api/health", "/api/oauth/youtube/callback"})
+    PUBLIC = frozenset({"/api/health", "/api/oauth/youtube/callback", "/api/devices/pair"})
 
-    def __init__(self, app: ASGIApp, token: str | None, phone_passes: PhonePasses | None = None):
+    def __init__(self, app: ASGIApp, token: str | None, devices: DeviceRegistry | None = None):
         self.app = app
         self.token = token.encode() if token else None
-        self.phone_passes = phone_passes  # 6-digit join code -> session-scoped pass (chat/phone_pass.py)
+        self.devices = devices
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if (
@@ -62,23 +62,15 @@ class AccessTokenMiddleware:
             or scope["method"] == "OPTIONS"
             or not scope["path"].startswith("/api/")
             or scope["path"] in self.PUBLIC
-            or JOIN_PATH.match(scope["path"])  # the phone joins with the code; failed codes are rate-limited
         ):
             await self.app(scope, receive, send)
             return
         header = dict(scope["headers"]).get(b"authorization", b"")
         scheme, _, supplied = header.partition(b" ")
         supplied = supplied.strip()
-        if scheme.lower() == b"bearer" and hmac.compare_digest(supplied, self.token):
+        if scheme.lower() == b"bearer" and (hmac.compare_digest(supplied, self.token)
+                                             or (self.devices is not None and self.devices.verify(supplied.decode("latin-1")))):
             await self.app(scope, receive, send)
-            return
-        p = self.phone_passes.get(supplied.decode("latin-1")) if self.phone_passes and scheme.lower() == b"bearer" else None
-        if p is not None:
-            if phone_allowed(p, scope["method"], scope["path"], scope.get("query_string", b"").decode("latin-1")):
-                await self.app(scope, receive, send)
-                return
-            response = JSONResponse({"detail": "forbidden"}, status_code=403)
-            await response(scope, receive, send)
             return
         response = JSONResponse({"detail": "unauthorized"}, status_code=401, headers={"WWW-Authenticate": "Bearer"})
         await response(scope, receive, send)
