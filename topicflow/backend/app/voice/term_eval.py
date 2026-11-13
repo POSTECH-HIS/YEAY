@@ -80,7 +80,8 @@ class Player:
         await self.play(np.zeros(int(seconds * SR), dtype="<i2"))
 
 
-async def run_file(base: str, ws_url: str, origin: str, token: str | None, path: Path, order: str, speed: float) -> dict:
+async def run_file(base: str, ws_url: str, origin: str, token: str | None, path: Path, order: str, speed: float,
+                   binds: list[str] | None = None) -> dict:
     import websockets
 
     meta = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
@@ -90,6 +91,11 @@ async def run_file(base: str, ws_url: str, origin: str, token: str | None, path:
     http = httpx.AsyncClient(base_url=base, headers=H, timeout=180)
     shared = (await http.post("/api/shared")).json()
     sid = shared["session_id"]
+    for b in binds or []:  # "A=demo:demo_a" | "B=profile:<slot id>"
+        who, _, spec = b.partition("=")
+        kind, _, ref = spec.partition(":")
+        r = await http.put(f"/api/shared/{sid}/participants/{who}", json={"kind": kind, "ref": ref or None})
+        assert r.status_code == 200, r.text
     finals: dict[str, dict] = {}
     report: dict = {"file": path.name, "enroll_order": order}
     async with websockets.connect(ws_url, origin=origin, max_size=2**22) as ws:
@@ -191,6 +197,12 @@ async def run_file(base: str, ws_url: str, origin: str, token: str | None, path:
         "cer": round(sum(e for e, _ in errs) / max(1, sum(n for _, n in errs)), 3) if errs else None, "cer_turns": len(errs),
         "stt_final_latency_ms": {"median": round(float(np.median(lat))) if lat else None, "p95": round(float(np.percentile(lat, 95))) if lat else None},
         "recommendation_latency_ms": {"n": len(recs), "median": round(float(np.median(recs))) if recs else None, "max": max(recs) if recs else None},
+        "participants": {k: v["kind"] for k, v in (state.get("participants") or {}).items()},
+        "suggestions_shown": [{"topic": x["topic"], "owner": ((x.get("provenance") or {}).get("verified") or {}).get("interest", {}) and
+                               x["provenance"]["verified"]["interest"]["participant"],
+                               "interest": ((x.get("provenance") or {}).get("verified") or {}).get("interest", {}) and
+                               x["provenance"]["verified"]["interest"]["name"]} for x in state.get("suggestions", [])],
+        "rounds_applied": sum(1 for tr in (state.get("traces") or []) if tr.get("status") == "ok"),
         "wrong_examples": [{"ref": r["ref"], "got": r["speaker"], "status": r["status"], "kind": r["kind"]} for r in named if r["speaker"] != r["ref"]][:5],
     })
     await http.delete(f"/api/sessions/{sid}")
@@ -205,13 +217,14 @@ def main() -> None:
     p.add_argument("--origin", default=None, help="Origin header (default: --base; the server requires same origin)")
     p.add_argument("--enroll", default="BA", choices=["AB", "BA"])
     p.add_argument("--speed", type=float, default=1.0)
+    p.add_argument("--bind", action="append", default=[], help='participant data, e.g. --bind A=demo:demo_a --bind B=profile:<slot id>')
     p.add_argument("--out", type=Path)
     a = p.parse_args()
     token = Settings.from_env().access_token
     ws = a.base.replace("http", "ws", 1) + "/api/voice/ws"
     out = []
     for f in a.files:
-        r = asyncio.run(run_file(a.base, ws, a.origin or a.base, token, f, a.enroll, a.speed))
+        r = asyncio.run(run_file(a.base, ws, a.origin or a.base, token, f, a.enroll, a.speed, a.bind))
         print(json.dumps(r, ensure_ascii=False))
         out.append(r)
     if a.out:

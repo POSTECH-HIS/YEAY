@@ -5,6 +5,12 @@ Last updated: 2026-11-13. Status labels: **implemented** (code exists), **auto-t
 
 ## Current State
 
+- `feat/term-refactor`, 2026-11-13 (later): **real YouTube accounts + automatic speakers** (D35, TERM_AUDIT Audit 2,
+  EVALUATION §15). OAuth (`app/youtube/`, mocked-Google tests), LIVE/CACHED/IMPORTED kinds, Takeout from
+  `topicflow/data/` imported (11 interests), voice bridge with enrollment and `U`, manual A/B controls removed,
+  `term_eval` tool. Fixed: diarization worker venv path, GPU layout, turns waiting for/losing LLM rounds. Verified:
+  backend + frontend suites, three real-server runs (74/74 named turns correct, 8/8 overlaps U, STT ~0.5 s, rounds
+  ~30 s), real Takeout interest in a real-model card. **Not verified:** real Google sign-in, natural speech on the phone.
 - `feat/term-refactor` (current branch, off `feat/yeay-scenarios` at `1e88021`): 2026-11-13 **term-project refactor**
   (D34, audit and plan in `docs/TERM_AUDIT.md`): participants A/B bound to imported / DEMO / no data (LIVE and CACHED
   reported unavailable: no OAuth), both people's interests in one round with owner-prefixed ids, deterministic A↔B

@@ -180,7 +180,7 @@ class ConversationService:
         try:
             while self.store.contains(session):
                 seen = len(session.turns)
-                await self._refresh_recommendations(session)
+                await self._refresh_recommendations(session, keep_if_newer_turns=True)
                 if len(session.turns) == seen:
                     break
         finally:
@@ -346,7 +346,7 @@ class ConversationService:
             pair_mode=isinstance(source, PairSource),
         )
 
-    async def _refresh_recommendations(self, session: Session, forced: bool = False) -> None:
+    async def _refresh_recommendations(self, session: Session, forced: bool = False, keep_if_newer_turns: bool = False) -> None:
         if self.recommender is None:
             return
         turn_count = len(session.turns)
@@ -366,8 +366,12 @@ class ConversationService:
         ctx = RecommendationContext(**{**ctx.__dict__, "trigger": decision.reason})
         outcome = await self.recommender.recommend(ctx)
 
-        # The session may have been deleted/reset, or received newer turns, while the LLM ran.
-        if not self.store.contains(session) or len(session.turns) != turn_count or session.condition != condition:
+        # The session may have been deleted/reset, or received newer turns, while the LLM ran. Live voice
+        # (keep_if_newer_turns): turns keep arriving during a ~20-30 s round, so dropping the result would mean no
+        # suggestion is ever shown; it is applied (it says which turn it is based on) and the runner starts the next round.
+        newer = len(session.turns) != turn_count
+        if (not self.store.contains(session) or session.condition != condition or len(session.turns) < turn_count
+                or (newer and not keep_if_newer_turns)):
             return
         session.last_round_turns = turn_count
         session.last_link_signature = signature

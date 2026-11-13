@@ -652,3 +652,34 @@ same failure as runs 1–3 in §13 (previous best 69/72).
 state, `needs_help` → cards shown, `flowing` → "이야깃거리 1개 보기" collapsed) were rendered server-side with the real
 components (vite SSR bundle). Browser and phone: **not verified**.
 
+## 15. Term app voice path: automatic speaker attribution, enrollment, live recommendations (2026-11-13)
+
+Tool: `python -m app.voice.term_eval` against the running server (STT faster-whisper large-v3-turbo fp16 on GPU 1,
+Streaming Sortformer v2.1 + TitaNet on GPU 2, system Ollama qwen2.5:7b-instruct rec-v3 on GPU 0 shared with other jobs).
+Material: `ko_conv_1..4` (constructed from Zeroth-Korean read speech, two real speakers per file, 3 min, fast
+transitions, overlaps, a 10 s pause; **not natural conversation**). One stream per file = one phone microphone.
+Enrollment from each speaker's first turns of the same file (~8–10 s; optimistic: same recording).
+Scoring: each session turn vs. the reference segment it overlaps most; participant labels scored **without** any
+label permutation (enrollment decides who is who); CER on single-speaker turns whose segment has reference text.
+
+| Run | Files | Enroll order | Turns | Named single-speaker turns correct | U (single speaker) | Overlap turns marked U | CER | STT final latency (median / p95) |
+|---|---|---|---|---|---|---|---|---|
+| 1 (before fix) | 1–2 | B, A | 7, 8 | 14/14 | 0 | 1/1 | 0.055, 0.060 | 448–587 / 705–709 ms |
+| 2 | 1–4 | B, A | 20, 19, 20, 23 | **74/74** | 0 | **8/8** | 0.112, 0.183, 0.198, 0.058 | 516–613 / 756–995 ms |
+| 3 (A = real Takeout profile, B = DEMO) | 1, 4 | A, B | 20, 23 | 39/39 | 0 | 4/4 | 0.129, 0.058 | 480–516 / 709–753 ms |
+
+* Enrollment succeeded in every run in both orders (B first: voice 1 → B, voice 2 → A), i.e. voice order is not
+  identity.
+* Run 1 found that turns waited for each LLM round (~27 s), so only 7–8 of ~20 utterances reached the session; fixed
+  (turns appended at once, rounds in a background runner). Run 2 found that every round result was discarded because
+  newer turns had arrived meanwhile (0 rounds applied, no card ever shown in live speech); fixed (background rounds apply
+  their result and start the next round). Run 3: 5 rounds applied per file, recommendation latency median 29–30 s
+  (max 36 s) on the shared GPU 0 — the slowest part of the loop.
+* CER varies with how many short/overlapping turns are scored (run 1 scored only 5–6 long turns). No revisions occurred.
+* Run 3's cards were conversation-only: the read-speech content (health, news) does not touch the Takeout profile's
+  interests (J-POP, K-pop, hip-hop, variety shows …). Typed check on the same server, same profile: "요즘은 일본 노래를
+  자주 들어요" → card "J-POP 아티스트" from A's J-POP interest (IMPORTED, exact match, 114 watch-history records; evidence
+  endpoint returned 8 of them) and "일본 음식" from A's 맛집 via the 일본→맛집 bridge; round 15.5 s.
+* Not measured: natural two-person conversation on a real phone microphone (distance, noise, similar voices), and the
+  real Google sign-in (needs the participants' accounts; OAuth is tested against a mocked Google only).
+

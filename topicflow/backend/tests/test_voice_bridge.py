@@ -156,7 +156,7 @@ def test_utterances_are_added_while_a_slow_recommendation_round_runs():
             self.max_running = max(self.max_running, self.running)
             await asyncio.sleep(0.2)
             self.running -= 1
-            return RecommendationOutcome(status="skipped")
+            return RecommendationOutcome(status="ok", current_topic=f"주제 {self.calls}")
 
     async def scenario():
         rec = SlowRecommender()
@@ -167,9 +167,12 @@ def test_utterances_are_added_while_a_slow_recommendation_round_runs():
         bridge.attach(s.id, "voice-session-1", True)
         for k in range(6):
             await bridge.on_final(utt("A", f"빠른 발화 {k}번입니다"))
+            await asyncio.sleep(0.05)  # turns keep arriving while the first round runs
         assert len(s.turns) == 6  # all there immediately, nothing waited for the LLM
         await asyncio.sleep(1.5)
         return rec, s
 
     rec, s = run(scenario())
     assert rec.max_running == 1 and 1 <= rec.calls < 6 and s.last_round_turns == 6
+    # results of rounds that finished while newer turns arrived are applied, not dropped
+    assert s.recommendation is not None and s.recommendation.status == "ok" and s.current_topic == f"주제 {rec.calls}"

@@ -460,3 +460,17 @@ decision was made; code is the source of truth if this log and the code disagree
   repeat round would otherwise keep them). Prompt grows by both people's links; real-model round ≈ 20 s on the busy
   system Ollama (see PROGRESS). LIVE needs a Google Cloud OAuth client and is a separate decision.
 
+### D35 · 2026-11-13 · Real YouTube accounts (OAuth) and automatic speakers with one-time enrollment
+- **Context:** the term app must use each participant's real YouTube data and must not ask anyone to press A/B per
+  utterance. Audit 2 (`docs/TERM_AUDIT.md`): no OAuth, profiles disabled, the diarization worker not starting, manual
+  speaker controls in `#phone` / `#live`.
+- **Decision:** Google OAuth Authorization Code + PKCE with `youtube.readonly` only, server-side client secret and
+  tokens (per-slot 0600 file), callback protected by a single-use state; subscriptions, liked videos, own playlists via
+  Data API v3 into the existing Evidence model (`collected_via`). Slot kind LIVE / CACHED / IMPORTED from its records.
+  Keep Streaming Sortformer (native streaming, measured) rather than pyannote (offline windows; not measured here).
+  Diarization voices are mapped to participants only by a one-time enrollment; otherwise `U`. Turns may be `U`;
+  prompt rec-v3. Voice turns are appended immediately; one background recommendation runner per session applies results
+  even when newer turns arrived. `#live` removed.
+- **Consequences:** enrollment must be repeated after a voice reconnect. Recommendation latency (~30 s on the shared
+  GPU) now only delays cards, never transcription. Testing-mode OAuth tokens last 7 days.
+

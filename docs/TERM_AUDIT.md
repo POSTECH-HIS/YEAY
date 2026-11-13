@@ -138,3 +138,36 @@ conversation alone.
 | Phone and laptop share state | join code + event stream (`test_join_code_…`); real server: second client saw the same final version | auto-tested + real stack |
 | Mobile UI works | layout built for phones (safe areas, ≥48 px targets) | **not yet verified on a device** |
 | Research code not damaged | research views/routes untouched; full backend + frontend suites pass | auto-tested |
+
+---
+
+## Audit 2 (2026-11-13): YouTube OAuth and automatic speaker attribution
+
+### Findings before the change
+
+| # | Question | Finding |
+|---|---|---|
+| 1 | YouTube integration | No OAuth: data only from imported files. `YOUTUBE_API_KEY` is used only for the optional public search (off). The client JSON the user downloaded (`topicflow/data/client_secret_*.json`, Desktop "installed" type, project `postech-404-yeay`) was **not git-ignored** (`?? topicflow/data/`); fixed first (`.gitignore`: `data/`, `client_secret*.json`; file mode 600). It was never committed. |
+| 2 | Real data in use | No: `TOPICFLOW_ACCESS_TOKEN` was empty, so profiles were disabled and every recommendation was conversation-only or DEMO. The uploaded Takeout (`topicflow/data/Takeout`) had never been imported. |
+| 3 | Manual A/B turn switching | Term app: `#phone` "A/B 말하는 중" toggle + typed input (speaker chosen per turn), `#live` "나는 A/B" + `ChatForwarder` fallback speaker, client-side forwarding of finals. Backend: turns could only be A/B (`TurnCreate`), so an unidentified voice had to be guessed or dropped. Research `#voice` (Live Voice Lab) has manual *corrections* — kept, it is a research tool. |
+| 4 | Reusable for diarization | Already built and measured (D-series, EVALUATION §2): Streaming Sortformer v2.1 in its own worker/venv (80 ms frames, 0.48 s chunk + 0.56 s right context, never revises its frames), TitaNet similarity for split voices, `SpeakerManager` (A/B by arrival order, `unknown` with reasons, `speaker.revised` events with stable utterance ids), the voice bus, `diar_eval`. **It was not running**: the server resolved `./.venv-diar/bin/python` through its symlink to the base interpreter (no NeMo → `worker_exited(1)`), and STT/diarization were set to GPU 0, which is now full (other jobs) → every STT call failed (`stt_failed`) during the user's phone test. |
+| 5 | Engine choice | Kept Sortformer streaming. pyannote.audio 3.x pipelines are offline (5–10 s sliding windows, gated HF model) and would need a near-real-time wrapper (e.g. diart) to approximate what Sortformer does natively; not installed or measured here, so no performance claim is made about it. |
+
+### What changed
+
+* **OAuth 2.0 (Authorization Code + PKCE, `youtube.readonly`)** — `app/youtube/`: start → Google consent → `/api/oauth/youtube/callback` (exempt from the app token, protected by a single-use, slot-bound, 10-minute state) → token exchange → token file per profile slot (0600, never returned or logged) → collection → User Model rebuild of *that* slot. Refresh with the refresh token; disconnect revokes at Google and deletes the token (data stays → CACHED). One slot = one person, so A and B connect separately.
+* **Collection** (`youtube/collect.py`): `channels.list(mine)` (label only), `subscriptions.list(mine)`, `videos.list(myRating=like)` (+ tags, topicDetails), `playlists.list(mine)` + `playlistItems.list`; parsed by the same code as uploaded API files. Each record keeps source type, original video/channel id, title, extracted signals (tags, topic categories), `collected_via` (oauth / takeout / api_file / user_list), `collected_at`, and after the build the inferred interests (`extracted_topics`). Watch/search history are reported as not available through the API.
+* **Data kinds**: a profile slot is LIVE (OAuth records, still connected), CACHED (OAuth records, disconnected) or IMPORTED (files only), computed from its records.
+* **Automatic speaker attribution** (`chat/voice_bridge.py`): the phone streams audio; the server adds committed utterances of an attached voice session as turns. Diarization voices "1"/"2" are mapped to participants only through a one-time **voice enrollment** (each person talks ~2 s once); without it, turns are `U` (`not_enrolled`). Overlap, unregistered or third voices are `U` with the diarizer's reason. `speaker.revised` updates the same turn (utterance id, revision count). A new voice session clears the mapping (embeddings never leave the worker). Turns now have speaker `A | B | U`; the prompt (rec-v3) tells the model not to guess who `U` is.
+* **UI**: `#phone` has one "대화 시작" button, enrollment (once), an auto-labelled recent transcript; no speaker buttons or typed input. `#live` (manual "나는 A/B") was removed and redirects to `#phone`. `#operator` shows the speaker-attributed transcript (A/B with confidence, "화자 1·2 미등록", U reasons), enrollment controls and per-participant YouTube connection.
+* **Fixes**: venv symlink path bug (`config._path`), GPU layout in the local `.env` (STT GPU 1, diarization GPU 2), access token set in the local `.env`.
+* **Evaluation tool**: `python -m app.voice.term_eval` (real server: enrollment, attribution without label permutation, U reasons, overlap, CER, latencies). The Korean test conversations now carry reference text (same audio, md5 unchanged).
+
+### Google Cloud setup still needed (user)
+Enable YouTube Data API v3; OAuth consent screen External/Testing with scope `youtube.readonly`; add both participants' Google accounts as test users; Desktop client accepts the loopback redirect `http://localhost:8000/api/oauth/youtube/callback` (fallback: a Web client with exactly that URI). Testing-mode refresh tokens expire after 7 days. Details in the Korean README §6.
+
+### Risks
+* Real two-person speech on a phone microphone (distance, noise, similar voices, overlap) is harder than the constructed test audio; the numbers below are from constructed Korean conversations (Zeroth read speech), not natural conversation.
+* Enrollment must be repeated after a voice reconnect (screen lock).
+* Accounts without a YouTube channel or with private likes/subscriptions return little data; this shows as "empty" sync, not as an error.
+* LLM latency on the shared system Ollama (GPU 0, other jobs) dominates the recommendation delay.
