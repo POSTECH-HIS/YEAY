@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .chat.pair_routes import add_shared_routes
+from .chat.phone_pass import PhonePasses
 from .chat.voice_bridge import VoiceBridge
 from .youtube.oauth import ClientConfig, OAuthError, OAuthService
 from .youtube.routes import add_youtube_routes
@@ -209,7 +210,9 @@ def create_app(
         overrides={"/api/explore/parse": 160 * 1024, "/api/profile/import": settings.profile_max_upload_bytes,
                    IMPORT_PATH: settings.profile_max_upload_bytes},
     )
-    app.add_middleware(AccessTokenMiddleware, token=settings.access_token)
+    # phone passes: the 6-digit join code admits a phone to one shared session (D36, chat/phone_pass.py)
+    app.state.phone_passes = PhonePasses(service.store.has)
+    app.add_middleware(AccessTokenMiddleware, token=settings.access_token, phone_passes=app.state.phone_passes)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=list(settings.cors_origins),

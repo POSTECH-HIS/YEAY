@@ -23,7 +23,7 @@ from .participants import AVAILABILITY_NOTES, Participant, PairSource, SlotSourc
 from .routes import SESSION_ID, to_session_out
 from .schemas import ErrorOut, SessionOut, TurnCreate
 from .service import ConversationService
-from .session_store import Session
+from .session_store import Session, SessionNotFound
 
 Viewer = Literal["A", "B", "operator"]
 STREAM_KEEPALIVE_S = 15.0
@@ -170,8 +170,22 @@ def add_shared_routes(app: FastAPI, service: ConversationService, usermodel: Use
         return sout(session, "operator")
 
     @app.get("/api/shared/join/{code}", responses=errors)
-    async def join(code: str = Path(pattern=r"^[0-9]{6}$")) -> dict:
-        return {"session_id": store.by_code(code).id}
+    async def join(code: str = Path(pattern=r"^[0-9]{6}$"),
+                   as_: Literal["A", "B"] | None = Query(None, alias="as")) -> dict:
+        """Public when the server has an access token (the phone cannot type it): a valid code + participant returns a
+        pass scoped to this session and participant (chat/phone_pass.py, D36). Failed codes are rate-limited."""
+        passes = app.state.phone_passes
+        if not passes.join_allowed():
+            return JSONResponse({"detail": "too_many_attempts"}, status_code=429)  # type: ignore[return-value]
+        try:
+            session = store.by_code(code)
+        except SessionNotFound:
+            passes.join_failed()
+            raise
+        out: dict = {"session_id": session.id}
+        if settings.access_token and as_ is not None:
+            out["phone_token"] = passes.issue(session.id, as_)
+        return out
 
     @app.get("/api/shared/{session_id}", response_model=SessionOut, responses=errors)
     async def get(session_id: str = SESSION_ID, viewer: Viewer = Query("operator")) -> SessionOut:

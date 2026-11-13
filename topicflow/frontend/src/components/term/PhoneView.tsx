@@ -4,7 +4,7 @@
 // automatically (diarization + one-time voice enrollment, backend chat/voice_bridge.py). Nobody picks a speaker per turn.
 
 import { useEffect, useState } from 'react'
-import { api, errorMessage, type Health, type Speaker, type SuggestionEvidence } from '../../api/client'
+import { api, errorMessage, onUnauthorized, phonePass, type Health, type Speaker, type SuggestionEvidence } from '../../api/client'
 import { useLiveVoice } from '../../hooks/useLiveVoice'
 import { useSharedSession, type Connection } from '../../hooks/useSharedSession'
 import { FLOW_LABEL, presentation } from '../../yeay/view'
@@ -15,15 +15,18 @@ const RECORD_LABEL: Record<string, string> = {
   watch_history: '시청 기록', search_history: '검색 기록', subscription: '구독', liked_video: '좋아요', playlist_item: '재생목록', user_provided: '직접 입력',
 }
 
-function Join({ onJoined }: { onJoined: (id: string, me: Speaker) => void }) {
+function Join({ onJoined, notice }: { onJoined: (id: string, me: Speaker) => void; notice: string | null }) {
   const [code, setCode] = useState('')
   const [me, setMe] = useState<Speaker>('A')
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(notice)
   const [busy, setBusy] = useState(false)
   const join = async () => {
     setBusy(true)
     try {
-      onJoined((await api.sharedJoin(code)).session_id, me)
+      // the code is the phone's only credential: the server answers with a pass for this session and participant
+      const out = await api.sharedJoin(code, me)
+      phonePass.set(out.phone_token ?? null)
+      onJoined(out.session_id, me)
     } catch (err) {
       setError(errorMessage(err).replace('세션이 만료되었어요. 새 대화를 시작해 주세요.', '코드에 맞는 세션이 없어요.'))
     } finally {
@@ -109,12 +112,22 @@ export function PhoneView({ sessionId, speaker, health, onRoute }: {
   }, [v.mic])
   // link this phone's voice session to the shared session once it is ready (and again after a reconnect)
   const { attachVoice } = sh
+  // pass refused (server restarted, session ended, or a link for another session): back to the code screen
+  const [joinNotice, setJoinNotice] = useState<string | null>(null)
+  useEffect(() => {
+    if (!sessionId) return // the code screen itself (e.g. the voice status check before joining) is not a lost pass
+    return onUnauthorized(() => {
+      phonePass.set(null)
+      setJoinNotice('연결이 끊겼어요. 진행 화면의 6자리 참여 코드를 다시 입력해 주세요.')
+      onRoute('#phone')
+    })
+  }, [sessionId, onRoute])
   const attachedVoice = s?.voice?.attached ? s.voice.voice_session : null
   useEffect(() => {
     if (sessionId && v.sessionId && attachedVoice !== v.sessionId.slice(0, 6)) void attachVoice(v.sessionId)
   }, [sessionId, v.sessionId, attachedVoice, attachVoice])
 
-  if (!sessionId) return <Join onJoined={(id, who) => onRoute(termHash({ view: 'phone', sessionId: id, speaker: who }))} />
+  if (!sessionId) return <Join notice={joinNotice} onJoined={(id, who) => { setJoinNotice(null); onRoute(termHash({ view: 'phone', sessionId: id, speaker: who })) }} />
 
   const listening = v.mic === 'on'
   const partial = [...v.utterances].reverse().find((u) => !u.final)

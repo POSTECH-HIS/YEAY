@@ -138,6 +138,11 @@ class SessionStore:
     def keep_alive(self, session: Session) -> None:
         session.last_active = self._clock()
 
+    def has(self, session_id: str) -> bool:
+        """Whether the session still exists (does not count as activity)."""
+        self.purge_expired()
+        return session_id in self._sessions
+
     def contains(self, session: Session) -> bool:
         return self._sessions.get(session.id) is session
 

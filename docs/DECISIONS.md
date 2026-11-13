@@ -474,3 +474,16 @@ decision was made; code is the source of truth if this log and the code disagree
 - **Consequences:** enrollment must be repeated after a voice reconnect. Recommendation latency (~30 s on the shared
   GPU) now only delays cards, never transcription. Testing-mode OAuth tokens last 7 days.
 
+### D36 · 2026-11-13 · Phones join with the 6-digit code (session-scoped pass), not the access token
+- **Context:** typing the 24-character `TOPICFLOW_ACCESS_TOKEN` on a phone is impractical; the user asked for the
+  per-session number instead, since access is local anyway (127.0.0.1 + SSH/adb port forwarding).
+- **Decision:** `GET /api/shared/join/{code}?as=A|B` is public; a valid code returns a random pass (32 bytes) bound to
+  that session and participant (`app/chat/phone_pass.py`). The middleware accepts a pass only for that session's phone
+  routes (view, events, evidence, voice attach, enroll) with `viewer` = its participant, plus `/api/voice/status` and
+  the Live Voice WebSocket; anything else is 403. Passes are memory-only, bounded (64), die with the session, never
+  logged. Failed codes: 20 per minute (all clients), then 429. The access token still guards the operator screen,
+  YouTube data, profile binding and research tools. Frontend: the phone stores the pass separately and prefers it on
+  `#phone` only; a refused pass returns the phone to the code screen; `#phone` never shows the token form.
+- **Consequences:** the join code is now a (narrow) credential: anyone who can reach the forwarded port and sees the
+  code can view that participant's phone screen and stream audio into the session. `viewer` on the phone is now
+  enforced, not only a display rule (refines D34 (5)). Server restart = phones re-enter a new code.

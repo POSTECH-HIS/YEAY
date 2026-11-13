@@ -48,7 +48,8 @@ function TermApp({ route, go }: { route: TermRoute; go: (h: string) => void }) {
     api.health().then(setHealth, () => setHealth(null))
   }, [])
   useEffect(() => onUnauthorized(() => setRejected(true)), [])
-  if (needsTokenGate(health?.auth_required, accessToken.get(), rejected)) {
+  // the phone never sees this form: it joins with the 6-digit code instead (D36, PhoneView)
+  if (route.view !== 'phone' && needsTokenGate(health?.auth_required, accessToken.get(), rejected)) {
     return (
       <div className="app app--term">
         {/* full reload: every hook (shared session stream, Live Voice) starts again with the new token */}

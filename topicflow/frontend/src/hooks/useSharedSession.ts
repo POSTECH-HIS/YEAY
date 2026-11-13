@@ -34,7 +34,7 @@ export function useSharedSession(sessionId: string | null, viewer: Viewer) {
           const res = await fetch(`/api/shared/${encodeURIComponent(sessionId)}/events?viewer=${viewer}`, {
             headers: authHeaders(), signal: ctrl.signal, cache: 'no-store',
           })
-          if (res.status === 401) {
+          if (res.status === 401 || res.status === 403) {
             reportUnauthorized()
             setConnection('idle')
             setError('접근 토큰이 필요하거나 올바르지 않아요.')

@@ -2,7 +2,7 @@
 
 import { authHeaders, reportUnauthorized } from './auth'
 
-export { accessToken, needsTokenGate, onUnauthorized } from './auth'
+export { accessToken, needsTokenGate, onUnauthorized, phonePass } from './auth'
 
 export type Speaker = 'A' | 'B'
 export type TurnSource = 'text' | 'asr'
@@ -558,13 +558,13 @@ async function request<T>(method: string, path: string, body?: unknown, rawBody?
     throw new ApiError(0, 'network_error')
   }
   if (!res.ok) {
-    if (res.status === 401) reportUnauthorized()
     let detail = 'http_error'
     try {
       detail = (await res.json()).detail ?? detail
     } catch {
       /* non-JSON error body */
     }
+    if (res.status === 401 || (res.status === 403 && detail === 'forbidden')) reportUnauthorized()
     throw new ApiError(res.status, String(detail))
   }
   return (res.status === 204 ? undefined : await res.json()) as T
@@ -591,7 +591,8 @@ export const api = {
   // Shared session (phone + operator screen)
   sharedOptions: () => request<SharedOptions>('GET', '/shared/options'),
   sharedCreate: () => request<SharedSession>('POST', '/shared'),
-  sharedJoin: (code: string) => request<{ session_id: string }>('GET', `/shared/join/${encodeURIComponent(code)}`),
+  sharedJoin: (code: string, as: Speaker) =>
+    request<{ session_id: string; phone_token?: string }>('GET', `/shared/join/${encodeURIComponent(code)}?as=${as}`),
   sharedGet: (id: string, viewer: Viewer) => request<SharedSession>('GET', `/shared/${encodeURIComponent(id)}?viewer=${viewer}`),
   sharedBind: (id: string, speaker: Speaker, kind: 'none' | 'imported' | 'demo', ref: string | null, viewer: Viewer = 'operator') =>
     request<SharedSession>('PUT', `/shared/${encodeURIComponent(id)}/participants/${speaker}?viewer=${viewer}`, { kind, ref }),
@@ -649,6 +650,8 @@ const ERROR_MESSAGES: Record<string, string> = {
   request_too_large: '요청이 너무 커요.',
   invalid_request: '입력값이 올바르지 않아요.',
   unauthorized: '접근 토큰이 필요하거나 올바르지 않아요.',
+  forbidden: '이 화면에서는 할 수 없는 작업이에요.',
+  too_many_attempts: '잘못된 코드가 너무 많이 입력됐어요. 1분 뒤 다시 시도해 주세요.',
   profile_disabled: '서버에서 프로필 기능이 꺼져 있어요. (TOPICFLOW_ACCESS_TOKEN 설정 필요)',
   usermodel_conflict: '사용자 모델을 만드는 중이거나 이미 같은 관심사가 있어요.',
   no_evidence: '먼저 YouTube 데이터를 가져와 주세요.',

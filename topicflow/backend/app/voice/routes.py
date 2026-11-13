@@ -138,7 +138,9 @@ def add_voice_routes(app: FastAPI, voice: LiveVoiceService, settings: Settings) 
             return
         except WebSocketDisconnect:
             return
-        if settings.access_token and not hmac.compare_digest((start.token or "").encode(), settings.access_token.encode()):
+        passes = getattr(ws.app.state, "phone_passes", None)  # a phone's join-code pass also opens the microphone (D36)
+        if settings.access_token and not (hmac.compare_digest((start.token or "").encode(), settings.access_token.encode())
+                                          or (passes is not None and passes.get(start.token or "") is not None)):
             log.warning("voice websocket rejected: missing or wrong access token")
             await _reject(ws, "unauthorized", "접근 토큰이 필요해요.", 1008)
             return

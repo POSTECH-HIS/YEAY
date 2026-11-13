@@ -32,3 +32,12 @@ test('unauthorized notifier: every listener hears a 401 until it unsubscribes', 
   assert.equal(a, 1)
   assert.equal(b, 2)
 })
+
+test('phone pass: the phone screen prefers its pass over a stale access token; other screens never send it', async () => {
+  const { pickToken } = await import('../src/api/auth.ts')
+  assert.equal(pickToken(true, 'pass', 'stale-token'), 'pass')
+  assert.equal(pickToken(true, null, 'token'), 'token')
+  assert.equal(pickToken(true, null, null), null)
+  assert.equal(pickToken(false, 'pass', 'token'), 'token')
+  assert.equal(pickToken(false, 'pass', null), null)
+})

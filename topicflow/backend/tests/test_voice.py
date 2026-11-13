@@ -525,3 +525,18 @@ def test_second_stop_waits_for_the_stop_already_running(tmp_path):
     assert done
     assert [e["type"] for e in sent].count("transcript.final") == 1
     assert sent[-1]["type"] == "session.stopped" and sent[-1]["reason"] == "max_session_duration"
+
+
+def test_phone_pass_opens_the_voice_socket(tmp_path):
+    # D36: a phone that joined with the 6-digit code uses its pass in session.start instead of the access token
+    voice = make_service(tmp_path, access_token="tok-123456")
+    with make_client(tmp_path, voice) as client:
+        sid = client.post("/api/shared", headers={"Authorization": "Bearer tok-123456"}).json()["session_id"]
+        code = client.get(f"/api/shared/{sid}?viewer=operator", headers={"Authorization": "Bearer tok-123456"}).json()["join_code"]
+        phone = client.get(f"/api/shared/join/{code}?as=B").json()["phone_token"]
+        with client.websocket_connect("/api/voice/ws") as ws:
+            ws.send_text(json.dumps({**START, "token": phone}))
+            assert receive_until(ws, "session.ready")[0]["type"] == "session.ready"
+        with client.websocket_connect("/api/voice/ws") as ws:
+            ws.send_text(json.dumps({**START, "token": phone[:-2] + "xx"}))
+            assert ws.receive_json()["code"] == "unauthorized"
