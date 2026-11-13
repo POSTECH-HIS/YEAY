@@ -22,7 +22,8 @@ flowchart LR
     STT["faster-whisper large-v3-turbo (GPU 1)"]
     DIAR["diarization worker process<br/>Streaming Sortformer + TitaNet (GPU 2)"]
     BRIDGE["voice_bridge<br/>enrollment → A / B / U"]
-    SESSION["shared session (memory)<br/>turns · suggestions · version"]
+    SESSION["active session<br/>turns · suggestions · version"]
+    DB[("SQLite topicflow.db<br/>sessions · transcript · recommendations<br/>+ evidence · devices")]
     REC["recommendation round<br/>retrieval → 1 LLM call → rank → provenance"]
     UM["interest profiles<br/>OAuth / Takeout / DEMO"]
   end
@@ -31,6 +32,7 @@ flowchart LR
   MIC --> WS --> VAD --> STT --> BRIDGE
   WS --> DIAR --> BRIDGE
   BRIDGE --> SESSION --> REC <--> LLM
+  SESSION <--> DB
   UM --> REC
   GOOGLE --> UM
   SESSION -- "text/event-stream" --> PUI
@@ -52,9 +54,9 @@ flowchart LR
 | `main.py` | App assembly: services → lifespan → middleware → routes; serves the built web app on the same origin | `create_app()` |
 | `config.py` | All settings from `backend/.env` (`.env.example` lists every key) | `Settings.from_env()` |
 | `middleware.py` | Body size limits; access token (`Authorization: Bearer`) with the phone-pass exception | `AccessTokenMiddleware` |
-| `chat/` | **Session management**: shared A/B session, join code, phone passes, participant data binding, event stream, voice→session bridge | `routes.py` (`/api/shared*`), `service.py` (`ConversationService`), `session_store.py`, `phone_pass.py`, `participants.py`, `voice_bridge.py` |
+| `chat/` | **Session management + persistence**: durable A/B sessions (active session, lifecycle, history), participant data binding, event stream, voice→session bridge, device pairing | `routes.py` (`/api/shared*`, `/api/devices*`), `service.py` (`ConversationService`), `session_store.py` (cache over the DB), `db.py` (SQLite), `devices.py`, `participants.py`, `voice_bridge.py` |
 | `topics/` | **Recommendation + evidence**: conversation context, interest retrieval per participant, trigger policy, LLM prompt (rec-v3), ranking, deterministic explanations, provenance | `recommender.py`, `retrieval.py`, `rank.py`, `trigger.py`, `context.py`, `provenance.py`, `flow.py` |
-| `usermodel/` | **Interest profile**: evidence → interests (LLM extraction + deterministic conf-v1 confidence), editing, DEMO personas | `service.py`, `pipeline.py`, `confidence.py`, `taxonomy.py`, `demo.py` |
+| `usermodel/` | **Interest profile**: evidence → interests (LLM extraction + deterministic conf-v1 confidence), the person's validation (맞아요 / 아니에요 / 잘 모르겠어요), revisions, editing, DEMO personas | `service.py`, `pipeline.py`, `confidence.py`, `taxonomy.py`, `demo.py` |
 | `profile/` | Profile slots on disk (private dirs, 0700/0600) | `store.py`, `routes.py` (`/api/profiles*`) |
 | `youtube/` | **YouTube ingestion**: OAuth 2.0 Authorization Code + PKCE, token store, collection of subscriptions / liked videos / own playlists | `oauth.py`, `collect.py`, `routes.py` (`/api/oauth/youtube/*`) |
 | `voice/` | **Audio streaming / STT / diarization**: protocol, WebSocket session, VAD, STT scheduler, diarization client, utterance bus; check tools | `routes.py` (`/api/voice/*`), `session.py`, `stt.py`, `scheduler.py`, `vad.py`, `diarization.py`, `bus.py`; tools `term_eval.py`, `diar_eval.py`, `diagnose.py` |
@@ -69,24 +71,27 @@ process for all sessions; the backend venv never imports NeMo.
 | Area | Routes |
 |---|---|
 | Health | `GET /api/health` (public) |
-| Shared session | `POST /api/shared` · `GET/DELETE /api/shared/{id}` · `GET /api/shared/join/{code}?as=A|B` (public, rate-limited) · `GET /api/shared/options` · `PUT /api/shared/{id}/participants/{A|B}` · `POST …/voice` · `POST/DELETE …/enroll` · `POST …/personalization` · `POST …/turns` (DEMO script) · `POST …/refresh` · `POST …/reset` · `GET …/evidence/{suggestion_id}` · `GET …/events` |
+| Sessions | `GET /api/shared` (history) · `GET /api/shared/active` · `POST /api/shared` (the explicit "새 세션") · `GET /api/shared/{id}` · `POST …/resume` · `POST …/end` · `POST …/archive` · `DELETE /api/shared/{id}?confirm=erase` · `GET …/history` (transcript, recommendations, events) · `GET /api/shared/options` · `PUT …/participants/{A|B}` · `POST …/voice` · `POST/DELETE …/enroll` · `POST …/personalization` · `POST …/turns` (DEMO script) · `POST …/refresh` · `POST …/explain` · `GET …/evidence/{suggestion_id}` · `GET …/explanation/{suggestion_id}` (Interest Map) · `GET …/events?since=` |
+| Devices | `POST /api/devices/pairing` (code) · `POST /api/devices/pair` (public, rate-limited) · `GET /api/devices` · `DELETE /api/devices/{id}` |
 | Voice | `GET /api/voice/status` · `WS /api/voice/ws` |
 | Interest profiles | `GET/POST /api/profiles`, `PATCH/DELETE /api/profiles/{id}`, `POST /api/profiles/{id}/activate`, `GET /api/profile` · `GET/DELETE /api/usermodel`, `POST /api/usermodel/import`, `POST /api/usermodel/rebuild`, interests CRUD + evidence, `GET /api/usermodel/edits` |
 | YouTube OAuth | `GET /api/oauth/youtube/config`, `GET …/status`, `POST …/start`, `GET …/callback` (public; single-use state), `POST …/{slot}/sync`, `DELETE …/{slot}` |
 
 ## 3. Frontend (`topicflow/frontend/src/`)
 
-React 19 + Vite + TypeScript, no state library. Three screens selected by the URL hash:
+React 19 + Vite + TypeScript, no state library. Two apps selected by the URL hash; no route carries "the current
+session" (that is the server's active session, so a reload cannot lose it):
 
-| Screen | Who | Files |
-|---|---|---|
-| `#phone` | participant (mobile-first) | `components/term/PhoneView.tsx`, `hooks/useLiveVoice.ts` (mic + voice socket), `voice/transcript.ts` (bounded transcript), `term/presentation.ts` (when to highlight cards) |
-| `#operator` (default) | operator / demo on the laptop | `components/term/OperatorView.tsx`, `Visuals.tsx` (Interest Universe, Topic Radar, Dual Reveal), `YouTubeConnect.tsx`, `term/demoScript.ts` |
-| `#profile` | operator: interest profiles | `components/UserModelView.tsx`, `hooks/useUserModel.ts`, `usermodel/view.ts` |
+| App | Who | Screens | Files |
+|---|---|---|---|
+| `#phone…` | both participants, one phone between them (mobile-first, bottom tab bar, safe areas) | pairing (once) → **대화** (active session: start/pause, voice enrollment, guide line, current topic, ≤ 3 stable cards, "왜?" sheet) · **기록** · **프로필** (validation, YouTube connection) | `components/term/PhoneApp.tsx`, `ProfileValidation.tsx`, `SessionHistory.tsx`, `hooks/useLiveVoice.ts`, `voice/transcript.ts`, `term/presentation.ts` |
+| `#operator…` (default) | operator / presenter on the MacBook | **진행** (overview + live) · **추천 설명** (Interest Map) · **기록** · **프로필** · **기기** (pairing) | `components/term/Dashboard.tsx`, `InterestMap.tsx`, `Visuals.tsx` (topic flow), `SessionHistory.tsx`, `UserModelView.tsx`, `YouTubeConnect.tsx`, `term/demoScript.ts` |
 
-Shared by all screens: `api/client.ts` (typed API mirroring `chat/schemas.py`), `api/auth.ts` (access token, phone pass,
-401 notification), `hooks/useSharedSession.ts` (the one event stream per device = the single source of session state on
-the client), `term/model.ts` (pure view derivations, unit-tested). Unknown hashes fall back to `#operator`.
+Shared: `api/client.ts` (typed API mirroring `chat/schemas.py`), `api/auth.ts` (access token or device token, 401
+notification), `hooks/useActiveSession.ts` (which session to show; never creates one), `hooks/useSharedSession.ts`
+(the event stream: reconnect with `since=<version>`, 45 s watchdog over the 15 s keepalive, reconnect on
+visibility/online; newer version wins), `term/model.ts` (pure view derivations: routes, cards, stable card order,
+guide line, labels; unit-tested).
 
 ## 4. Data flow of one round
 
@@ -106,29 +111,48 @@ the client), `term/model.ts` (pure view derivations, unit-tested). Unknown hashe
    interest, owner, data source, partner link). `GET …/evidence/{id}` returns the YouTube records behind an interest
    for viewers allowed to see them.
 
-## 5. Session state, real vs DEMO data, privacy
+## 5. Sessions, persistence, real vs DEMO data, privacy
 
-* **Single source of truth**: `chat/session_store.Session` in server memory. Clients only render what the event stream
-  delivers (`version` counter); nothing is persisted. Sessions expire after `SESSION_TTL_S` idle; `DELETE` ends them.
+* **Source of truth**: the server. `chat/session_store.SessionStore` is a memory cache over `chat/db.py`
+  (`backend/data/topicflow.db`, SQLite WAL, dir 0700 / file 0600). Every visible change (`Session.touch`) is written
+  before the event streams are woken, so what a client sees is already durable. Clients keep nothing but their token.
+* **Lifecycle**: stored `active → ended → archived` (or erased on a confirmed request). Shown as `live_status`:
+  `created` (no data bound, no turns) → `ready` (participant data bound) → `recording` (a phone microphone is streaming
+  into it right now) ↔ `paused` (turns exist, no live microphone) → `ended` / `archived`. `recording` is derived from
+  the live voice session, so it is never shown after a reload, a lock screen or a restart that cut the stream.
+* **Active session**: one for all devices (`app_state`). Created only by `POST /api/shared` ("새 세션"), which ends and
+  keeps the previous one; `resume` makes an open session active again. Ended sessions are read-only history (409).
+* **What survives** a reload, a reconnect, a lock screen, closing the browser, a backend restart: the session, its
+  transcript (segments upserted by `"<voice session>:<utterance>"` with start/end ms and revision), suggestions,
+  recommendation history with evidence and the User Model revisions used, the event `version` (monotonic), paired
+  devices, participants' bindings. **What restarts**: the microphone stream (press "대화 이어가기") and the voice
+  enrollment (speaker embeddings are memory-only by design, so A/B voices are registered again per voice session).
 * **Participant data** (`chat/participants.py`): each of A/B is bound to `none`, a profile slot (`live` = connected via
   OAuth, `cached` = previously connected, `imported` = Takeout/API file) or a `demo` persona
   (`usermodel/demo_personas.json`, synthetic, always labelled DEMO). A participant without data contributes
   nothing; there is no fallback to someone else's profile.
-* **Viewer**: the phone sees its own participant's view; the partner's private (non-shareable) imported interests are
-  redacted. For a phone pass this is enforced by the middleware, not only displayed.
-* **Privacy**: no raw audio or transcript is written to disk; transcripts and suggestions live in session memory only;
-  speaker embeddings stay in the worker's memory per voice session; logs carry codes and counts, never conversation
-  text, interest names or tokens. YouTube tokens and data are stored per profile slot in private files.
+* **Validated User Model**: per interest the person answers 맞아요 (`confirmed`, confidence floor), 아니에요
+  (`rejected`) or 잘 모르겠어요 (`unsure`, stays as inferred); answers are stored with the profile, carried across
+  rebuilds and can be changed (`clear`). Rejected interests are removed from each person's model before retrieval,
+  A↔B connections and the prompt. Every rebuild or edit bumps the model `revision`; each round stores the revisions
+  it used, and each suggestion's provenance stores the answer at that time, so past suggestions stay explainable.
+* **Viewer**: `phone` (the shared phone: a person's private, non-shareable real interests are not named; DEMO always
+  shown) or `operator` (the dashboard: everything).
+* **Privacy**: no raw audio is stored; committed transcripts and recommendations are stored only in the private
+  session database and can be erased per session; speaker embeddings stay in the worker's memory per voice session;
+  logs carry codes and counts, never conversation text, interest names or tokens. YouTube tokens and data are stored
+  per profile slot in private files.
 
 ## 6. Security model
 
 * Every service binds to `127.0.0.1`; access only through SSH local forwarding (laptop) or `adb reverse` / an SSH app
-  (phone). There is no user authentication beyond the shared access token.
-* `TOPICFLOW_ACCESS_TOKEN` guards all `/api` routes except `/api/health`, the OAuth callback (single-use state) and the
-  join route. The voice WebSocket takes the token inside `session.start`, never in the URL.
-* **Phone pass** (`chat/phone_pass.py`): a valid 6-digit join code + participant returns a random 32-byte pass that only
-  works for that session's phone routes with `viewer` = that participant, plus the voice socket and voice status;
-  anything else is 403. Memory-only, at most 64, dies with the session. 20 wrong codes per minute → 429.
+  (phone). There is no user authentication beyond the access token and paired device tokens.
+* `TOPICFLOW_ACCESS_TOKEN` (the laptop) or a paired device token (a phone) guards all `/api` routes except
+  `/api/health`, the OAuth callback (single-use state) and `POST /api/devices/pair`. The voice WebSocket takes the token
+  inside `session.start`, never in the URL.
+* **Device pairing** (`chat/devices.py`): the dashboard makes a single-use 6-digit code (valid 10 min, memory only);
+  the phone exchanges it once for a random 32-byte device token (kept in the phone's browser; only its SHA-256 is
+  stored). Revocable on the dashboard (takes effect at once). 20 wrong codes per minute → 429.
 * Resource limits: request body 16 KB (profile import 5 MB), audio frame 1 s, inbound audio queue 5 s, 4 voice
   sessions × 2 h, 16 event streams, bounded LLM concurrency and timeouts, bounded traces.
 
@@ -137,7 +161,7 @@ the client), `term/model.ts` (pure view derivations, unit-tested). Unknown hashe
 | | Before (`archive/research-full-2026-11-13`) | After |
 |---|---|---|
 | Purpose | Long-term HCI research prototype (cue engine, representation research) + term app on top | Term app only |
-| Frontend screens | 11 (text chat lab with manual A/B input, Live Voice Lab, Cue Simulator, Cue / Evolution Explorers, design & density labs, scenario replay, profile, operator, phone) | 3 (`#operator`, `#phone`, `#profile`) |
+| Frontend screens | 11 (text chat lab with manual A/B input, Live Voice Lab, Cue Simulator, Cue / Evolution Explorers, design & density labs, scenario replay, profile, operator, phone) | 2 apps: phone (대화 · 기록 · 프로필) and dashboard (진행 · 추천 설명 · 기록 · 프로필 · 기기) |
 | Backend packages | chat, topics, usermodel, profile, youtube, voice, **cue**, **explore**, **replay** | chat, topics, usermodel, profile, youtube, voice |
 | API | `/api/sessions/*` (text chat, compare, search, feedback, mode), `/api/shared/*`, `/api/cue/*`, `/api/explore/*`, `/api/replay/*`, voice transcript export + manual speaker correction | `/api/shared/*` (+ session end), profiles, OAuth, voice status + socket |
 | Recommendation conditions | context_only / youtube_only / context_youtube + compare + YouTube search grounding + single-profile mode + every-turn mode | personalization off / on for the A/B pair |
@@ -162,4 +186,8 @@ the client), `term/model.ts` (pure view derivations, unit-tested). Unknown hashe
 | Phones join with the 6-digit code (session-scoped pass), not the long token | typing the token on a phone is impractical; access is local-only anyway |
 | Google OAuth (youtube.readonly, PKCE, server-side secret), testing mode | watch history is not available through the API; Takeout import covers it |
 | 2026-11-13: research features removed from this line; preserved on `research/topicflow-full` + tag `archive/research-full-2026-11-13` | the term project needs only the term app; shared code must not keep unused features alive |
+| 2026-11-13 (supersedes "sessions and transcripts memory-only"): sessions, committed transcripts and recommendations are stored in a private SQLite database; one server-side active session; new sessions only on explicit request | reloads, reconnects and restarts lost sessions and made the system look unreliable; history and explanations of past suggestions need stored evidence (user request). Audio and speaker embeddings are still never stored |
+| 2026-11-13 (supersedes per-session phone passes): a phone is paired once and keeps a revocable device token with the same API access as the access token; the shared phone has no "나는 A/B" | one phone serves both people and needs profiles, history and the microphone, not one session; access is local-only anyway |
+| 2026-11-13: tri-state validation per interest; rejected interests are excluded before retrieval; recommendations record model revisions | the person corrects the AI's inference; "잘 모르겠어요" must not be read as yes or no; past suggestions must stay explainable after edits |
+| 2026-11-13: the Interest Map is shown on the dashboard on demand ("왜?"), built only from stored provenance | the phone stays focused on the conversation; no LLM-invented relations are drawn |
 | 2026-11-13: documentation reduced to README, ARCHITECTURE, SETUP, DEMO, TESTING | user decision; earlier research docs are on the archive branch |

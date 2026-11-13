@@ -56,11 +56,14 @@ bring its features back into this line unless the user asks.
 - No user authentication exists: services bind to `127.0.0.1`; access is via SSH local port forwarding only.
   No `0.0.0.0`, no public tunnels, no exposing Vite/FastAPI/Ollama/WebSocket without explicit approval.
   Origin checks are not authentication. Keep WebSocket/audio resource limits.
-- Phones authenticate with the 6-digit join code (session- and participant-scoped pass, `chat/phone_pass.py`); keep
-  the pass scope, the join rate limit and the access token for everything else.
+- Phones are paired once with a short-lived 6-digit code (`chat/devices.py`): only a hash of the device token is
+  stored, tokens are revocable, wrong codes are rate-limited; the laptop uses the access token.
 - Conversation data is sensitive: STT, diarization and LLM inference stay local (no external AI APIs for audio or
-  transcripts); no raw audio or transcripts stored on disk; never log transcript text; speaker embeddings stay in memory,
+  transcripts); no raw audio stored; committed transcripts and recommendations live only in the private session
+  database (`backend/data/topicflow.db`, 0600; erasable per session); never log transcript text; speaker embeddings stay in memory,
   per session, never persisted or used across sessions; microphone starts only by explicit user action.
+- Sessions are durable and created only by the explicit "새 세션"; never create a session implicitly (page load,
+  reconnect, retry). Test servers use their own `SESSION_DB_PATH` so evaluation runs do not enter the real history.
 - Never commit recordings, transcripts, DB files or personal exports (`backend/data/`, `scripts/youtube_sample/`
   — real YouTube Takeout data of two different people).
 - Dependencies: pin versions, prefer maintained packages, run `pip-audit` / `npm audit` (an audit is not a

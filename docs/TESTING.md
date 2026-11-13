@@ -35,12 +35,36 @@ cd ../frontend && npm test && npx tsc -b && npm run lint && npm run build && npm
 
 | Suite | Count | Covers |
 |---|---|---|
-| Backend unit (`pytest`) | 200 | shared session API, join codes + phone passes, access token, limits, CORS, removed endpoints are gone + exact API surface, recommendation pipeline (prompt, retrieval per participant, ranking, provenance, trigger policy, personalization on/off), voice protocol/session/VAD/STT scheduler, diarization attribution + revisions, voice→session bridge (enrollment, U, revisions, slow rounds), User Model, profiles, OAuth (mocked Google), Takeout extractor |
-| Backend integration (`-m integration`) | 17 | 9 real Ollama (Korean multi-turn, topic shift, short context, repetition, prompt injection, LLM down, User Model build, personalization on/off) + 8 GPU (STT fixtures, diarization) |
-| Frontend (`npm test`) | 41 | term view model (routes, cards, universe, radar, demo steps, SSE parsing, reconnect), phone presentation policy, bounded transcript, auth (token gate, phone pass selection), user-model view, mic capture, PCM, voice client |
+| Backend unit (`pytest`) | 202 | sessions (active session, explicit new session, resume/end/archive/erase, history, restart restore from the database, monotonic version, read-only ended sessions), device pairing + revocation, access token, limits, CORS, removed endpoints are gone + exact API surface, interest validation (stored, survives restart, rejected never in the prompt, model revision recorded), recommendation pipeline (prompt, retrieval per participant, ranking, provenance, trigger policy, personalization on/off), voice protocol/session/VAD/STT scheduler, diarization attribution + revisions, voice→session bridge (enrollment, U, revisions, slow rounds), User Model, profiles, OAuth (mocked Google), Takeout extractor |
+| Backend integration (`-m integration`) | 18 | 9 real Ollama (Korean multi-turn, topic shift, short context, repetition, prompt injection, LLM down, User Model build, personalization on/off) + 9 GPU (STT fixtures, diarization, a voice session closed before any audio) |
+| Frontend (`npm test`) | 42 | routes (no session in the URL), cards, stable card order, phone guide line, topic radar, demo steps, SSE parsing, reconnect, phone presentation policy, bounded transcript, auth (token gate), user-model view, mic capture, PCM, voice client |
 | Golden replay | 13 model exchanges, 23 sections | recommendation path end to end with real model outputs |
 
-## 3. Results of the 2026-11-13 cleanup (branch `feature/term-cleanup`)
+## 3. Results of the 2026-11-13 persistence / UX refactor (branch `feature/term-cleanup`, commits `83eb4d7`, `16aa1d2`)
+
+| Check | Result | Label |
+|---|---|---|
+| Backend unit | 202 passed | automated |
+| Backend integration | 18 passed: Ollama 9/9 (cards read: travel + interest → "일본의 야경"; unrelated lunch talk stays conversation-only), GPU 9/9 | real stack + manual reading |
+| New GPU test: voice session closed before any audio | fails on the old worker (`step_failed` → `diarization_failed`), passes with the fix | real stack |
+| Golden replay (recording from `f22f2ad`) | 0 misses: all 13 prompts byte-identical; outputs equal apart from added fields and the removed per-person viewers `A`/`B` (now 422 on purpose) | real model outputs, deterministic replay |
+| Frontend | 42 tests; `tsc -b` clean; lint 1 pre-existing warning; build JS 313.7 kB (gzip 97.1 kB) | automated |
+| Real audio end to end (`term_eval --keep`, ko_conv_1, test server `:8001` with its own database) | 20 turns, named 19/19, overlap 1/1 U, CER 0.112, STT final 580 / 806 ms, 10 rounds applied, recommendation median 15.1 s (max 20.0 s) — same as before the refactor | real stack |
+| Recovery after a **real backend restart** (process stopped and started on the same database) | same active session; transcript, cards (incl. one from B's interest), current topic identical; version 11 → 11 (never back); live status `paused` (not "recording"); reconnect with the last version gets nothing stale; paired device token still accepted, also by the voice socket; history: evaluation sessions 20 turns, unique segment ids with start/end ms, recommendations with model versions, events created → participant → recording → ended | real stack, scripted |
+| Database files | dir 0700; `topicflow.db`, `-wal`, `-shm` 0600 | real stack |
+| Test server logs | no transcript text (no Korean in logs); only warnings were the empty-session diarization error, now fixed | real stack |
+
+What is kept and what restarts:
+
+| Situation | Kept (server) | Restarts |
+|---|---|---|
+| Phone or MacBook reload, tab switch, closing the browser | session, transcript, cards, history, device pairing | event stream (reconnects with `since`); microphone if it was on |
+| Phone screen locked / network drop | same | microphone stream (shown as "일시정지"; "대화 이어가기"), voice enrollment |
+| WebSocket / event stream reconnect | same; nothing re-sent, nothing missed (`since=<version>`) | — |
+| Backend restart | same (database); version continues | microphone, voice enrollment (embeddings are memory-only by design) |
+| "새 세션" | previous session ended and kept as history | the conversation (new session) |
+
+## 4. Results of the 2026-11-13 cleanup (branch `feature/term-cleanup`)
 
 Environment: RTX 3090 server; STT faster-whisper large-v3-turbo fp16 on GPU 1; Streaming Sortformer v2.1 + TitaNet
 on GPU 2; system Ollama `qwen2.5:7b-instruct` (prompt `rec-v3`) on GPU 0, shared with other jobs.
@@ -74,7 +98,7 @@ pre-cleanup code, files 1–4, published in the archived evaluation notes):
 * Cards shown in these runs were conversation-only (the read-speech content — news, real estate — does not touch the
   DEMO personas' interests), as in earlier runs.
 
-## 4. Earlier measurements still valid (unchanged code paths)
+## 5. Earlier measurements still valid (unchanged code paths)
 
 | What | Result | Date |
 |---|---|---|
@@ -84,7 +108,7 @@ pre-cleanup code, files 1–4, published in the archived evaluation notes):
 | Term app voice path, files 1–4 | named single-speaker turns 74/74, overlap turns marked U 8/8, enrollment worked in both orders | 2026-11-13 (pre-cleanup) |
 | Typed check with a real Takeout profile | "요즘은 일본 노래를 자주 들어요" → "J-POP 아티스트" from A's J-POP interest (exact match, evidence endpoint returned 8 records) | 2026-11-13 (pre-cleanup) |
 
-## 5. Functional checklist (term project)
+## 6. Functional checklist (term project)
 
 | Function | Status |
 |---|---|
@@ -97,16 +121,20 @@ pre-cleanup code, files 1–4, published in the archived evaluation notes):
 | Conversation context / current topic | real stack (integration, `term_eval`) |
 | Personalized recommendations | real stack (integration personalization on/off; golden replay with DEMO personas) |
 | Phone ↔ laptop state sync (event stream) | automated (`test_shared` streams) |
-| Phone join with the 6-digit code; pass scope | automated; real stack before the cleanup (2026-11-13); phone browser **not verified** |
-| Session end (`DELETE /api/shared/{id}`, phone returns to the code screen) | automated (API); phone UI **not verified** |
+| Device pairing (code → device token, revocation, survives restart) | automated + real stack (incl. voice socket); phone browser **not verified** |
+| Session persistence / restore after reload and backend restart | automated + real stack (real restart) |
+| User Model validation stored, rejected excluded, revisions recorded | automated (incl. restart); real Google data **not verified** |
+| Interest Map explanation from stored data | automated (API data); visual check in a browser **not verified** |
+| No manual speaker selection anywhere | automated (API: no per-person viewer; typed turns only from the DEMO script); UI by code review |
 | Mobile layout | **not verified** (no headless browser on this server; check by hand on the phone) |
 
-## 6. Known issues
+## 7. Known issues
 
 * `pip-audit`: `certifi` and `filelock` pins have known advisories (fixes available); bump `requirements.lock` and
   re-run the suites.
-* A voice session closed before any audio makes the diarization worker log `step_failed` once (`IndexError ... size 0`);
-  the worker stays ready (0 restarts). Seen 2026-11-13; not investigated.
+* Voice enrollment has to be repeated whenever the microphone stream restarts (speaker embeddings are never stored).
+* The phone and dashboard UIs were checked by tests and code review only on this server (no headless browser); the
+  small-screen layout, bottom sheet and safe areas need a look on a real phone.
 * The diarization venv (NeMo 3.0.0 pinned) has dependency advisories that cannot be patched there (fsspec, hydra-core,
   lightning); the worker receives local audio only and is not network-exposed.
 * Recommendation rounds take 15–30 s on the shared system Ollama; `scripts/run_llm.sh` (private instance on GPU 2) is
@@ -114,6 +142,8 @@ pre-cleanup code, files 1–4, published in the archived evaluation notes):
 * Speaker attribution on natural speech from one phone microphone (distance, noise, similar voices) is not measured;
   fast turn-taking and overlap become U by design.
 * OAuth apps in testing mode: refresh tokens expire after 7 days.
+* `term_eval` creates a session ("새 세션"), which ends the server's active session: run it against a test server with
+  its own `SESSION_DB_PATH`.
 * Old `backend/.env` files may still contain removed keys (`CUE_*`, `EXPLORE_*`, `YOUTUBE_SEARCH_*`,
   `VOICE_STORE_TRANSCRIPTS`, `RECOMMEND_TRIGGER`); they are ignored. A transcript database written by the old code
   (`backend/data/live_voice.db`) is no longer used; it is not deleted automatically.
