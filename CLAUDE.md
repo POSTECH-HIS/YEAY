@@ -1,12 +1,15 @@
 # TopicFlow — instructions for Claude Code
 
-Long-term HCI research prototype: real-time, context-aware conversational assistance for face-to-face
-conversation (Korean first). Code lives in `topicflow/`; this file is at the git root (`~/projects/termproj`).
+CSED404 term project "YEAY": YouTube-derived interests of two people + their live face-to-face conversation (one phone
+microphone, Korean first) → personalized topic suggestions, with a laptop operator/demo screen. Code lives in
+`topicflow/`; this file is at the git root (`~/projects/termproj`). The earlier research prototype (cue engine,
+explorers, labs) is preserved on branch `research/topicflow-full` (tag `archive/research-full-2026-11-13`); do not
+bring its features back into this line unless the user asks.
 
 ## Start of every session
 
-1. Read `docs/PROJECT_CONTEXT.md`, `docs/PROGRESS.md`, `docs/DECISIONS.md` (this file is already loaded);
-   `docs/LIVE_VOICE.md` (design) and `docs/EVALUATION.md` (measurements) when the task touches them.
+1. Read `README.md`, `docs/ARCHITECTURE.md` (structure + design decisions, §8) and `docs/TESTING.md` (how to verify,
+   results, known issues); `docs/SETUP.md` / `docs/DEMO.md` when the task touches setup or the demo.
 2. Run `git status`, `git branch -vv`, `git log --oneline -10`; note uncommitted work and which branch you are on.
 3. Work out the current implementation state and known issues **from code, tests and git history**. The docs can
    be stale: if they disagree with the code, the code wins — then fix the docs.
@@ -14,25 +17,27 @@ conversation (Korean first). Code lives in `topicflow/`; this file is at the git
    they asked. Do not restart work from scratch, do not re-ask documented decisions, and do not resume
    unrelated unfinished work on your own.
 5. If the user's new instruction contradicts a recorded decision, follow the user and record the change in
-   `docs/DECISIONS.md`.
+   `docs/ARCHITECTURE.md` §8 (design decisions).
 
 ## Working rules
 
 - Inspect before modifying; reuse existing modules; minimal, backward-compatible changes; no unrelated refactors.
-- Keep audio, STT, diarization and cue generation as separate modules (see `topicflow/backend/app/voice/`).
-- Keep research metrics, debug views and GPU usage observable; never drop instrumentation to simplify code.
+- Keep audio/STT, diarization, session management and recommendation as separate modules (`voice/`, `diar/`,
+  `chat/`, `topics/`); keep latency metrics, recommendation traces and GPU usage observable.
 - Changes to model serving, audio or event handling must be checked on the real stack (test server on another
-  port, `scripts/bench_live.py`, `app.cue.evaluate`), not only with mocks: mocks have missed real failures.
-  Compare before/after with the same data; call differences within run-to-run spread "noise".
+  port, `app.voice.term_eval`, `scripts/bench_live.py`), not only with mocks: mocks have missed real failures.
+  Changes to the recommendation path: `scripts/term_golden.py replay` must stay byte-identical (or explain the
+  difference). Compare before/after with the same data; call differences within run-to-run spread "noise".
 - New features get tests. Never fabricate measurements: report only what was run, and label results as
   *implemented / automatically tested / manually verified / not yet verified*.
 - Preserve reproducibility: model names + versions, config values, datasets/fixtures, latency numbers go into
-  `docs/PROGRESS.md` (results) or `docs/DECISIONS.md` (choices).
-- The user-facing README (`topicflow/README.md`) is in Korean; keep it that way. These docs are in English.
+  `docs/TESTING.md` (results) or `docs/ARCHITECTURE.md` §8 (choices).
+- Documentation is exactly five files: `README.md`, `docs/SETUP.md`, `docs/DEMO.md` (Korean, user-facing) and
+  `docs/ARCHITECTURE.md`, `docs/TESTING.md` (English). Do not add other docs; keep them in sync with the code.
 
 ## Git workflow
 
-- One branch per feature off `main` (`feat/<name>`); `main` changes only through pull requests.
+- `main` = stable; short-lived `feature/<name>` branches off `main`, merged through pull requests (no `develop`).
 - Commit after each coherent, tested milestone; small, separated commits with prefixes
   `feat|fix|refactor|test|docs|perf|security|chore` (optional scope: `feat(voice): ...`).
 - Before every commit: `git status`, stage explicit paths only, review `git diff --cached`, run relevant tests and
@@ -51,11 +56,10 @@ conversation (Korean first). Code lives in `topicflow/`; this file is at the git
 - No user authentication exists: services bind to `127.0.0.1`; access is via SSH local port forwarding only.
   No `0.0.0.0`, no public tunnels, no exposing Vite/FastAPI/Ollama/WebSocket without explicit approval.
   Origin checks are not authentication. Keep WebSocket/audio resource limits.
-- Explorer generation traces hold exact prompts (conversation text): keep them memory-only and bounded
-  (`EXPLORE_TRACE_LIMIT`), never log or persist them, never put endpoint URLs or credentials in them; exports only on
-  explicit request in the browser.
+- Phones authenticate with the 6-digit join code (session- and participant-scoped pass, `chat/phone_pass.py`); keep
+  the pass scope, the join rate limit and the access token for everything else.
 - Conversation data is sensitive: STT, diarization and LLM inference stay local (no external AI APIs for audio or
-  transcripts); no raw audio stored by default; never log transcript text; speaker embeddings stay in memory,
+  transcripts); no raw audio or transcripts stored on disk; never log transcript text; speaker embeddings stay in memory,
   per session, never persisted or used across sessions; microphone starts only by explicit user action.
 - Never commit recordings, transcripts, DB files or personal exports (`backend/data/`, `scripts/youtube_sample/`
   — real YouTube Takeout data of two different people).
@@ -69,21 +73,22 @@ conversation (Korean first). Code lives in `topicflow/`; this file is at the git
 - Backend venv `topicflow/backend/.venv`; diarization worker venv `topicflow/backend/.venv-diar` (NeMo/PyTorch
   must never be installed into `.venv`).
 - GPUs (3 visible): 0 nearly full (other jobs, also the system Ollama service — leave it alone), 1 = STT
-  (`STT_DEVICE_INDEX=1`), 2 = diarization (`DIAR_DEVICE_INDEX=2`) + the Cue Engine's private Ollama
-  (`topicflow/scripts/run_cue_llm.sh`, 127.0.0.1:11435, `CUE_OLLAMA_BASE_URL`). Check `nvidia-smi` first.
-- Explorer-only real-stack checks can run the test server with `VOICE_ENABLED=false` when GPU 2 is tight (cue model
-  + other jobs); Live Voice changes still need the full stack.
+  (`STT_DEVICE_INDEX=1`), 2 = diarization (`DIAR_DEVICE_INDEX=2`) + optionally a private Ollama for the recommender
+  (`topicflow/scripts/run_llm.sh`, 127.0.0.1:11435, `OLLAMA_BASE_URL`). Check `nvidia-smi` first. A second full
+  stack (test server) does not fit next to a running one on GPU 1/2; recommendation-only checks can use
+  `VOICE_ENABLED=false`.
 - A backend on `:8000` is usually the user's own running instance — do not kill or restart it; run test servers
   on another port (e.g. `TOPICFLOW_PORT=8001`).
 - The shell is zsh: unquoted `$VAR` is not word-split (use `${=VAR}`); avoid `pkill -f` patterns that match the
   running command itself. `grep` is aliased to ugrep, which rejects some complex regexes (and `|| echo ok` then
   hides the failure): use `command grep` or Python for secret scans.
-- Tests: `cd topicflow/backend && .venv/bin/python -m pytest` (unit), `-m integration` (Ollama / GPU STT / GPU
-  diarization / cue LLM), `python -m app.cue.evaluate` (real-model cue scenarios: read the cues, valid JSON is not
-  enough), `cd topicflow/frontend && npm test && npx tsc -b && npm run lint && npm run build`.
+- Tests (details in `docs/TESTING.md`): `cd topicflow/backend && .venv/bin/python -m pytest` (unit), `-m integration`
+  (Ollama / GPU STT / GPU diarization: read the printed cards, valid JSON is not enough), `../scripts/term_golden.py`,
+  `python -m app.voice.term_eval` (real audio end to end), `cd topicflow/frontend && npm test && npx tsc -b &&
+  npm run lint && npm run build`.
 
 ## End of every task
 
-Review changed files → run tests → security/secret check of the diff → update `docs/PROGRESS.md` (and
-`docs/DECISIONS.md` / `docs/PROJECT_CONTEXT.md` if architecture or choices changed) → commit → push if safe →
+Review changed files → run tests → security/secret check of the diff → update `docs/TESTING.md` (and
+`docs/ARCHITECTURE.md` if structure or choices changed) → commit → push if safe →
 report: what and why, tests and results, security checks, commit hash, push status, limitations, next task.
