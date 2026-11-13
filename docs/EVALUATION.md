@@ -592,3 +592,63 @@ Server log: no conversation text, interest names or token. `bench_live.py --toke
 19), final latency median 578 ms / p95 918 ms, 0 dropped frames; a socket without the token got `unauthorized`. The new
 panels rendered server-side with that real session in 1–10 ms (YouTube badge, explanation, feedback, debug links and
 ranking present; no script tags). Browser: not verified.
+
+## 14. YEAY Scenario Replay with the real model (2026-11-13)
+
+Setup: `python -m app.replay.evaluate --endpoint http://127.0.0.1:11436` (branch `feat/yeay-scenarios`); a temporary
+Ollama 0.34.2 on GPU 1 (`CUE_GPU=1 CUE_PORT=11436 scripts/run_cue_llm.sh`, ~4.5 GB free, so the model ran partly on
+CPU); `qwen2.5:7b-instruct`, rec-v2, retries 1, debug on; synthetic sample personas (`app/replay/data/samples.json`,
+reference date 2026-11-01); seven scripts A–G (`data/scenarios.json`); lanes context_only and context_youtube (+ a
+partner lane in G). Every round is a real model call through `ConversationService` (same trigger, filters, ranking as
+the chat). Full per-turn tables with all cards: `docs/YEAY_DESIGN.md` §4 (generated from run 2).
+
+| Run | Code | Checks | Round latency | What reading the output showed |
+|---|---|---|---|---|
+| A only | first version | 2/4 | median 9.0 s | mid-turn "…이요. 근데 일정이…" counted as a topic shift and dropped the travel links for one round; the closing "아 그렇구나." was `flowing`, not a lull |
+| 1 | marker must open the turn; a lone backchannel = `needs_help`; `personalization` check = any round | 25/25 | median 8.7 s (6.4–12.9, n=97), wall 847 s | **`previous_topic` v1 (model topic spans) was wrong**: E T7 dropped 러닝 after the model renamed "마라톤" to "마라톤 경험이나 준비"; F T5 dropped 인디 음악 the same way — not caught by any check, found by reading |
+| 2 | `previous_topic` from the deterministic marker shift only | 25/25 | median 8.9 s (4.8–13.1, n=97), wall 876 s | D: travel/photo links `topic_shifted` at T6, `previous_topic` T7–T9, every card after T6 from context; E and F keep their links; B shows the slide-9 effect (run 1 "시험 기간 간단 끼니", run 2 "간단한 요리" / "자취 요리 방법", sourced to 요리 via the 시험 기간 bridge) |
+
+Run 2 per lane (rounds = real model calls; held = turns without a call; cards = distinct topics shown; ᵞ = distinct
+YouTube-sourced topics; latency = median model time per round, ms):
+
+| Scenario | Lane | Rounds | Held | Cards | ᵞ | Latency | Checks |
+|---|---|---|---|---|---|---|---|
+| A | 대화 맥락만 | 6 | 2 | 9 | 0 | 9716.0 | all ✓ |
+| A | 대화 + 내 YouTube | 6 | 2 | 12 | 5 | 10730.5 | all ✓ |
+| B | 대화 맥락만 | 5 | 3 | 7 | 0 | 8107 | all ✓ |
+| B | 대화 + 내 YouTube | 5 | 3 | 5 | 2 | 8921 | all ✓ |
+| C | 대화 맥락만 | 6 | 1 | 7 | 0 | 7761.0 | all ✓ |
+| C | 대화 + 내 YouTube | 6 | 1 | 12 | 0 | 7565.0 | all ✓ |
+| D | 대화 맥락만 | 8 | 1 | 12 | 0 | 7571.5 | all ✓ |
+| D | 대화 + 내 YouTube | 8 | 1 | 8 | 2 | 8677.0 | all ✓ |
+| E | 대화 맥락만 | 6 | 1 | 4 | 0 | 7617.0 | all ✓ |
+| E | 대화 + 내 YouTube | 6 | 1 | 5 | 4 | 8476.5 | all ✓ |
+| F | 대화 맥락만 | 7 | 1 | 9 | 0 | 9325 | all ✓ |
+| F | 대화 + 내 YouTube | 7 | 1 | 9 | 2 | 10633 | all ✓ |
+| G | 대화 맥락만 | 7 | 1 | 9 | 0 | 8787 | all ✓ |
+| G | 대화 + 내 YouTube | 7 | 1 | 9 | 1 | 10180 | all ✓ |
+| G | 대화 + 상대 YouTube (기기 B) | 7 | 1 | 9 | 4 | 10181 | all ✓ |
+
+Observations (run 2 unless stated):
+- Context-only vs context + YouTube differ where a link exists (A, B, D before the shift, E, F, G) and are equivalent
+  where none exists (C: 0 YouTube cards, `no_relevant_interest` in every round).
+- Flow: the closing backchannel turns in A and B are `needs_help`; F is `flowing` from T4 to T8 (cards would stay
+  collapsed on `#live`); D–G are mostly `flowing` from T4 because the scripts are lively — the policy keeps cards quiet
+  in those stretches, which may be too conservative for real, slower conversations (untested with people).
+- Failures found by reading: bare or generic personal cards ("필름카메라" run 1 A, "학습 방법" / "공부 방법" G); weak
+  attribution (G lane A: "일본어 학습법" shown as a YouTube card tied to A's 여행 interest); E's personalized lane showed
+  only YouTube cards and kept "러닝 코스" for three turns; a disclosure false positive ("후쿠오카 맛집" dropped because a
+  sample title contains it); the 7B model's context-only cards are sometimes odd ("교양 수업 선호 분야", run 1 A); a
+  sensitive-lexicon false positive in C ("침대 선택", run 1).
+- No card contained an evidence title, channel name, YouTube word, sensitive term, or (by the filter) an assumed
+  experience. Human ratings (YEAY_DESIGN §9.2): not collected.
+
+**12-scenario regression (`python -m app.topics.evaluate`, same instance, after the retrieval changes):** 71/72 checks,
+round latency median 7.4 s (4.2–12.9, n=73), wall 570 s. The one failure is the known S8 label (context+YouTube kept
+"일본 여행" as the current topic after "회사 발표"; links were excluded and all its suggestions came from context) — the
+same failure as runs 1–3 in §13 (previous best 69/72).
+
+**Rendering.** `ReplayLanes` (all seven run-1 results: 2–3 lanes, 13–34 cards each) and `LiveConversation` (A's final
+state, `needs_help` → cards shown, `flowing` → "이야깃거리 1개 보기" collapsed) were rendered server-side with the real
+components (vite SSR bundle). Browser and phone: **not verified**.
+

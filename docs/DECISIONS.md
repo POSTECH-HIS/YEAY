@@ -420,3 +420,24 @@ decision was made; code is the source of truth if this log and the code disagree
 - **Consequences:** old import paths (`app.conversation_service`, `app.recommender`, `app.profile_*`, ...) no longer
   exist; behaviour unchanged (unit tests + golden replay, PROGRESS 2026-11-12). Frontend and large-module splits
   (`explore/service.py`, `voice/diarization.py`) were deliberately left out of scope.
+
+### D33 · 2026-11-13 · YEAY scenario layer: one personal phone, Scenario Replay, flow-based presentation
+- **Decision:** following the user's term-project brief (`docs/YEAY_DESIGN.md`): (1) **Option C** (one personal phone)
+  is the MVP; Option B (two phones) is the prepared extension (per-session personalization, replay lanes), Option A is
+  not the default. (2) New mobile screen `#live` (Live Conversation) on the existing Live Voice client + chat session.
+  (3) **Scenario Replay** (`app/replay/`, `/api/replay`, `#replay`): seven scripts A–G with synthetic sample personas,
+  one chat session per lane in the same `ConversationService` (real pipeline), per-session `Session.model_source`
+  instead of the global active profile; `model=profile` only behind the access token; mechanical checks; real-model
+  runner `python -m app.replay.evaluate`. (4) **Presentation policy** `topics/flow.py` (warming_up / needs_help /
+  flowing / steady, exposed as `SessionOut.flow`), plus a 6 s silence rule on `#live`; generation timing (D30) is
+  unchanged. (5) Retrieval: a topic-shift marker must open the turn (first 8 characters); links matched only before the latest
+  such marker shift (within the relevance window) are excluded on later turns (`previous_topic`) — the model's topic
+  spans are not used because their names drift ("마라톤" → "마라톤 경험이나 준비"; real run 1 dropped valid links in E and F); bridge `시험 기간 ↔ 요리` with exam-specific cues.
+- **Rationale:** the proposal promises suggestions on *a* mobile screen for *the user* and never names the partner as a
+  user; C needs no partner consent, exposes nothing to the partner and runs on the existing stack. Replay makes the
+  comparison reproducible without hand-written "results". Scenario F needs a rule for staying quiet, which the trigger
+  policy (when to compute) does not give. The real replay of Scenario A showed mid-turn "근데" dropping valid links;
+  the proposal's own example (exam → cooking) had no link at all.
+- **Consequences:** behaviour change for retrieval (golden replay would differ on rounds with mid-turn markers or
+  earlier topic spans — this is a feature change, not a refactor). Flow and silence thresholds are unvalidated. Phone
+  use requires an SSH-app port forward to `localhost` for the microphone (no public exposure).

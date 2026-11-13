@@ -5,6 +5,18 @@ Last updated: 2026-11-12. Status labels: **implemented** (code exists), **auto-t
 
 ## Current State
 
+- `feat/yeay-scenarios` (current branch, off `feat/backend-structure` at `49ce832`): 2026-11-13 **YEAY term-project
+  scenario layer** (D33, `docs/YEAY_DESIGN.md`): proposal analysis (commitments / engineering decisions / optional),
+  mobile interaction decision (Option C MVP, B prepared, A not default), seven scenarios A–G with synthetic sample
+  personas, **Scenario Replay** (`app/replay/`, `/api/replay`, `#replay`: real pipeline per lane, checks, JSON export,
+  `python -m app.replay.evaluate`), mobile **Live Conversation** screen (`#live`), presentation policy
+  `topics/flow.py` (+ 6 s silence), retrieval fixes (topic-change marker must open the turn; links matched only before
+  the latest marker shift are excluded as `previous_topic`; bridge 시험 기간 ↔ 요리). Implemented, auto-tested
+  (backend + frontend), real-model replay of all seven scenarios (EVALUATION §14), components server-rendered with the
+  real results; **not yet checked in a browser or on a phone**. Verification 2026-11-13: backend 353 passed (21
+  deselected), frontend 90 passed, `tsc -b` clean, lint only the 3 earlier warnings, build OK; real-model replay run 2
+  25/25 checks, round latency median 8.9 s (n=97, test Ollama on GPU 1 partly on CPU); `app.topics.evaluate` 71/72 (known
+  S8 label failure); details and failure cases in EVALUATION §14.
 - `feat/backend-structure` (current branch, off `feat/youtube-user-model` at `3880b89`): 2026-11-12 **backend package
   layout** (D32): `app/chat/`, `app/profile/`, `app/topics/recommender.py`, shared text helpers in `app/text.py`,
   middlewares in `app/middleware.py`, chat routes out of `main.py` (448 → 247 lines). Behaviour unchanged (golden replay

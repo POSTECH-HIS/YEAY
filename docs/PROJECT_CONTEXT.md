@@ -1,6 +1,6 @@
 # TopicFlow — project context
 
-Last reviewed: 2026-11-12 (YouTube User Model on `feat/youtube-user-model`, off `feat/encoding-density` with
+Last reviewed: 2026-11-13 (YEAY scenario layer on `feat/yeay-scenarios`, D33, `docs/YEAY_DESIGN.md`). Previously 2026-11-12 (YouTube User Model on `feat/youtube-user-model`, off `feat/encoding-density` with
 `feat/youtube-personalization` merged). Code is the source of truth. Design details: `docs/LIVE_VOICE.md`,
 `docs/USER_MODEL.md`; measurements: `docs/EVALUATION.md`.
 
@@ -49,6 +49,7 @@ MacBook Chrome ──SSH -L 8000:127.0.0.1:8000──▶ GPU server, FastAPI on 
 | App / config | `backend/app/main.py`, `middleware.py`, `config.py`, `__main__.py`, `ollama_client.py`, `text.py` | App factory (builds services, mounts each feature's routes), body-size + access-token middleware, CORS, static frontend; settings from env / `backend/.env`; shared text helpers (prompt sanitising, topic cleaning) |
 | Chat + topics | `chat/` (`service.py`, `session_store.py`, `schemas.py`, `routes.py`), `topics/` (`recommender.py`, `context.py`, `retrieval.py`, `rank.py`, `trigger.py`, `evaluate.py`) | Text and forwarded voice turns, in-memory sessions (TTL), three conditions, trigger policy, retrieval → one LLM call (rec-v2) → filters/ranking, traces, feedback |
 | User Model | `usermodel/` (`taxonomy.py`, `schemas.py`, `sources.py`, `pipeline.py`, `confidence.py`, `store.py`, `service.py`, `routes.py`), `profile/` (`service.py`, `store.py`, `schemas.py`, `routes.py`), `tools/takeout_extract.py` | Evidence from Takeout / Data API responses / user lists → categorized interests with explainable confidence; per-slot SQLite; edits; profile slots |
+| YEAY scenario layer | `replay/` (`data/scenarios.json`, `data/samples.json`, `samples.py`, `scenarios.py`, `service.py`, `routes.py`, `evaluate.py`), `topics/flow.py`, frontend `components/LiveConversation.tsx`, `components/ReplayView.tsx`, `hooks/useReplay.ts`, `yeay/view.ts` | Scenario Replay of seven scripts A–G through the real chat pipeline (synthetic personas or own profile), presentation policy (flow), mobile Live Conversation screen (`#live`); design in `docs/YEAY_DESIGN.md` (D33) |
 | Optional YouTube search | `chat/youtube_search.py` | Data API search behind a flag (off by default), grounded regeneration |
 | Live Voice | `backend/app/voice/` | `protocol.py` (WS protocol v1, `UtteranceEvent`), `routes.py`, `session.py`, `vad.py`, `stt.py`, `scheduler.py`, `store.py`, `bus.py`, `service.py`, `diagnose.py` |
 | Diarization | `backend/app/voice/diarization.py`, `backend/diar/sortformer_worker.py`, `app/voice/diar_eval.py` | Worker process manager, speaker timeline, A/B identity manager, evaluation tool |
@@ -114,6 +115,9 @@ Full setup (venvs, CUDA wheels, diarization env, eval data) is in `topicflow/REA
   (`interests → current_topic → should_suggest → suggestions[≤3]`) validated with Pydantic, one retry; filters:
   ≤ 4 words / 20 chars, Hangul required, no CJK leakage, no reordered duplicates, not the current topic, a topic
   at most 3 times per session; no LLM call for a single turn.
+- Scenario Replay (`/api/replay`, D33): `GET /scenarios`, `GET /scenarios/{id}`, `POST /runs` (`{scenario_id, model:
+  sample|profile}`), `POST /runs/{id}/step` (next scripted turn into every lane; per-lane trigger, latency, context, flow,
+  links, cards; candidates in debug mode), `GET|DELETE /runs/{id}`. `SessionOut.flow` = `{state, reason}`.
 - Voice: `GET /api/voice/status`; WebSocket `/api/voice/ws` (protocol v1, documented in
   `backend/app/voice/protocol.py`): first message `session.start` (language, VAD overrides, `diarization`),
   then binary frames, `session.config`, `session.stop`. Server events: `session.ready`, `audio.status`,
