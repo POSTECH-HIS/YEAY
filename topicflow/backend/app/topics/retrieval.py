@@ -39,6 +39,8 @@ class InterestLink:
     mentioned_by: list[str] = field(default_factory=list)  # speakers who said the matched words
     bridge: str | None = None
     excluded_reason: str | None = None
+    owner: str | None = None  # shared session: whose interest ("A" / "B"); None = the single-profile mode
+    data_source: str | None = None  # shared session: imported | demo (chat/participants.py)
 
     @property
     def score(self) -> float:

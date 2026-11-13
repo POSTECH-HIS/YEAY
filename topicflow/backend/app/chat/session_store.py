@@ -1,5 +1,6 @@
 """In-memory session storage with a session cap and idle expiry. Nothing is persisted."""
 
+import asyncio
 import secrets
 import time
 from collections.abc import Callable
@@ -50,6 +51,31 @@ class Session:
     # Scenario replay: a per-session User Model source (synthetic sample or a chosen profile) instead of the app's
     # active profile. None = the app's User Model service (normal chat and Live Voice).
     model_source: object | None = None
+    # Shared (multi-device) session: participants A/B each bound to a data source (chat/participants.py). None = the
+    # older single-profile behaviour (profile_speaker + the app's active profile).
+    participants: dict | None = None
+    join_code: str | None = None
+    # Change counter for the event stream: every visible change bumps it and wakes the waiting streams.
+    version: int = 0
+    _changed: asyncio.Event | None = field(default=None, repr=False)
+
+    def touch(self) -> None:
+        self.version += 1
+        if self._changed is not None:
+            self._changed.set()
+        self._changed = asyncio.Event()
+
+    async def wait_change(self, since: int, timeout: float) -> bool:
+        """True when version > since (now or within timeout)."""
+        if self.version > since:
+            return True
+        if self._changed is None:
+            self._changed = asyncio.Event()
+        try:
+            await asyncio.wait_for(self._changed.wait(), timeout)
+        except asyncio.TimeoutError:
+            pass
+        return self.version > since
 
     def clear_conversation(self) -> None:
         self.turns.clear()
@@ -65,6 +91,7 @@ class Session:
         self.last_link_signature = None
         self.traces.clear()
         self.feedback.clear()
+        self.touch()
 
 
 class SessionStore:
@@ -107,9 +134,32 @@ class SessionStore:
         session.last_active = self._clock()
         return session
 
+    def keep_alive(self, session: Session) -> None:
+        session.last_active = self._clock()
+
     def contains(self, session: Session) -> bool:
         return self._sessions.get(session.id) is session
 
     def delete(self, session_id: str) -> None:
-        if self._sessions.pop(session_id, None) is None:
+        session = self._sessions.pop(session_id, None)
+        if session is None:
             raise SessionNotFound()
+        session.touch()  # wakes event streams so they notice the session is gone
+
+    def join_code(self, session: Session) -> str:
+        """6-digit code for a second device to join (valid while the session exists; localhost-only server)."""
+        if session.join_code is None:
+            used = {s.join_code for s in self._sessions.values()}
+            code = f"{secrets.randbelow(1_000_000):06d}"
+            while code in used:
+                code = f"{secrets.randbelow(1_000_000):06d}"
+            session.join_code = code
+        return session.join_code
+
+    def by_code(self, code: str) -> Session:
+        self.purge_expired()
+        for s in self._sessions.values():
+            if s.join_code is not None and secrets.compare_digest(s.join_code, code):
+                s.last_active = self._clock()
+                return s
+        raise SessionNotFound()

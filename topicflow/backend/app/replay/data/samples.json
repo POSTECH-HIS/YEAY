@@ -46,5 +46,29 @@
        "evidence": [["여행 일본어 회화 50문장", "니혼고교실", "watch_history", 2], ["JLPT N3 단어 정리", "니혼고교실", "liked_video", 9],
                     ["일본어 독학 순서", "언어공부방", "search_history", 21]]}
     ]
+  },
+  "demo_a": {
+    "label": "DEMO 참가자 A · 러닝·여행·피트니스",
+    "description": "시연용 합성 페르소나 A (실제 사람 아님, 영상 제목은 지어낸 것)",
+    "interests": [
+      {"name": "러닝", "categories": ["hobbies_activities"], "related": ["마라톤", "러닝 코스", "러닝화"], "engagement": "activity_interest",
+       "evidence": [["초보 10km 러닝 페이스 잡는 법", "런닝랩", "watch_history", 2], ["아침 러닝 루틴 브이로그", "달리는하루", "liked_video", 6], ["러닝화 고르는 기준", "장비리뷰", "watch_history", 15], ["하프 마라톤 준비 4주 계획", "런닝랩", "search_history", 21]]},
+      {"name": "여행", "categories": ["lifestyle"], "related": ["해외여행", "여행 계획", "배낭여행"], "engagement": "content_consumption",
+       "evidence": [["3박 4일 오사카 여행 코스", "여행가방", "watch_history", 4], ["혼자 떠나는 유럽 배낭여행", "트래블로그", "watch_history", 18], ["여행 짐 싸는 법", "여행가방", "liked_video", 30]]},
+      {"name": "헬스·피트니스", "categories": ["hobbies_activities"], "related": ["웨이트", "운동 루틴", "하체 운동"], "engagement": "learning_exploration",
+       "evidence": [["주 3회 전신 루틴", "핏코치", "watch_history", 3], ["하체 운동 자세 교정", "핏코치", "liked_video", 12], ["단백질 식단 기초", "헬스노트", "watch_history", 25]]}
+    ]
+  },
+  "demo_b": {
+    "label": "DEMO 참가자 B · 사진·여행·음식",
+    "description": "시연용 합성 페르소나 B (실제 사람 아님, 영상 제목은 지어낸 것)",
+    "interests": [
+      {"name": "사진", "categories": ["hobbies_activities", "learning"], "related": ["필름카메라", "풍경 사진", "사진 보정"], "engagement": "learning_exploration",
+       "evidence": [["풍경 사진 구도 기초", "포토스쿨", "watch_history", 1], ["필름카메라 입문 가이드", "필름로그", "liked_video", 9], ["여행 사진 보정 팁", "포토스쿨", "watch_history", 14], ["스마트폰 야경 촬영", "폰카연구소", "search_history", 20]]},
+      {"name": "여행", "categories": ["lifestyle"], "related": ["국내여행", "여행 계획", "현지 시장"], "engagement": "content_consumption",
+       "evidence": [["제주 동쪽 2박 3일", "국내여행TV", "watch_history", 5], ["도쿄 골목 산책", "트래블로그", "watch_history", 11], ["여행 예산 짜기", "여행가방", "liked_video", 40]]},
+      {"name": "맛집", "categories": ["lifestyle"], "related": ["현지 음식", "길거리 음식", "시장 음식"], "engagement": "content_consumption",
+       "evidence": [["오사카 길거리 음식 투어", "먹고가요", "watch_history", 2], ["서울 숨은 국밥집", "먹고가요", "liked_video", 8], ["시장 음식 먹방", "푸드트립", "watch_history", 16]]}
+    ]
   }
 }

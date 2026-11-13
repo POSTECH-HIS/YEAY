@@ -52,6 +52,7 @@ class Candidate:
     interest_id: str = ""
     context_turns: list[int] = field(default_factory=list)
     reason: str = ""
+    cited_turns: list[int] | None = None  # what the model cited, before invalid turn numbers are dropped (provenance)
     # filled by ranking
     link: InterestLink | None = None
     factors: dict[str, float] = field(default_factory=dict)
@@ -108,6 +109,8 @@ def hard_filter(c: Candidate, links: dict[str, InterestLink], model: UserModel |
             return "bare_interest"  # an interest label is not a topic to bring up
         if interest.engagement_type != "confirmed_participation" and assumes_experience(topic):
             return "experience"
+    if c.cited_turns is None:
+        c.cited_turns = list(c.context_turns)
     c.context_turns = sorted({t for t in c.context_turns if 1 <= t <= n_turns})
     return None
 
@@ -197,10 +200,13 @@ def explanation(c: Candidate, ctx: ConversationContext | None, model: UserModel 
     n = interest.evidence_count if interest else 0
     ch = interest.confidence_breakdown.distinct_channels if interest and interest.confidence_breakdown else 0
     support = f"근거 {n}개" + (f", 채널 {ch}곳" if ch else "")
+    whose = "내 YouTube 관심사"
+    if c.link.owner:  # shared session: say whose interest it is and what kind of data it came from
+        whose = f"{c.link.owner}의 YouTube 관심사" if c.link.data_source != "demo" else f"{c.link.owner}의 시연용(DEMO) 관심사"
     if c.link.connection_type == "none":
-        return f"내 YouTube 관심사 '{c.link.name}'({support})에서 고른 주제"
+        return f"{whose} '{c.link.name}'({support})에서 고른 주제"
     how = c.link.bridge or CONNECTION_LABELS.get(c.link.connection_type, "")
-    return f"내 YouTube 관심사 '{c.link.name}'({support})와 지금 대화{f'({topic})' if topic else ''}의 연결: {how}"
+    return f"{whose} '{c.link.name}'({support})와 지금 대화{f'({topic})' if topic else ''}의 연결: {how}"
 
 
 def engagement_label(model: UserModel | None, interest_id: str) -> str | None:

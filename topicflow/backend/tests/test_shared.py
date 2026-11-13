@@ -1,0 +1,241 @@
+"""Shared multi-device session with participants A/B (docs/TERM_AUDIT.md §8 verification). LLM mocked (FakeOllama)."""
+
+import asyncio
+import json
+
+from fastapi.testclient import TestClient
+
+from app.chat.participants import pair_connections
+from app.chat.service import ConversationService
+from app.chat.session_store import SessionStore
+from app.main import create_app
+from app.profile.service import ProfileService
+from app.profile.store import ProfileLibrary
+from app.replay.samples import samples
+from app.usermodel.service import UserModelService
+from app.usermodel.store import UserModelStore
+from tests.conftest import make_settings
+from tests.test_recommendation import FakeOllama, make_recommender
+from tests.test_usermodel import FakeClient
+from app.usermodel.pipeline import UserModelBuilder
+
+TOKEN = "t" * 32
+AUTH = {"Authorization": f"Bearer {TOKEN}"}
+
+CONVERSATION = [
+    ("A", "요즘 학교생활 어때요?"),
+    ("B", "과제가 많아서 바빠요."),
+    ("A", "아 근데 이번 방학에 여행 가세요?"),
+    ("B", "네 오사카 여행 가요."),
+    ("A", "저는 여행 가면 아침에 러닝해요."),
+]
+
+
+def llm(candidates, current="여행 중 러닝"):
+    return {"analysis": {"current_topic": current, "recent_topics": ["학교생활"], "entities": [{"text": "오사카", "kind": "place"}],
+                         "expressed_interests": [], "direction": "여행 이야기", "opportunities": []},
+            "should_suggest": True,
+            "candidates": [{"topic": t, "type": ty, "interest_id": iid, "context_turns": turns} for t, ty, turns, iid in candidates]}
+
+
+PAIR_OUT = llm([("여행지 아침 러닝", "bridging", [4, 5], "A:s_demo_a_1"), ("오사카 사진 명소", "transition", [4], "B:s_demo_b_1"),
+                ("방학 계획", "deepening", [3, 99], "")])
+
+
+def app_with(fake, tmp_path, token=None):
+    settings = make_settings(profile_dir=tmp_path, access_token=token, max_turns_per_session=20)
+    lib = ProfileLibrary(tmp_path)
+    um = UserModelService(lib, UserModelBuilder(FakeClient()) if token else None)
+    rec = make_recommender(fake)
+    service = ConversationService(SessionStore(5, 600), settings, rec, um)
+    profiles = ProfileService(lib, enabled=token is not None)
+    return TestClient(create_app(settings, service, rec.client.health, profiles=profiles, usermodel=um), raise_server_exceptions=False), lib
+
+
+QUIET = {**llm([]), "should_suggest": False}
+
+
+def talk(client, sid, turns=CONVERSATION, headers=None, viewer="operator", fake=None):
+    """Posts the turns while the model suggests nothing, then forces one round with the scripted output (so the
+    suggestions under test come from the full conversation, not from an earlier round)."""
+    scripted = list(fake.responses) if fake else None
+    if fake:
+        fake.responses = [QUIET]
+    r = None
+    for speaker, text in turns:
+        r = client.post(f"/api/shared/{sid}/turns?viewer={viewer}", json={"speaker": speaker, "text": text}, headers=headers or {})
+        assert r.status_code == 200, r.text
+    if fake:
+        fake.responses = scripted
+        r = client.post(f"/api/shared/{sid}/refresh?viewer={viewer}", headers=headers or {})
+        assert r.status_code == 200, r.text
+    return r.json()
+
+
+def prompt_of(fake) -> str:
+    return "\n".join(m["content"] for m in fake.requests[-1]["messages"])
+
+
+def test_options_report_live_and_cached_unavailable_and_demo_labelled(tmp_path):
+    client, _ = app_with(FakeOllama(PAIR_OUT), tmp_path)
+    o = client.get("/api/shared/options").json()
+    assert o["kinds"]["live"]["available"] is False and "OAuth" in o["kinds"]["live"]["note"]
+    assert o["kinds"]["cached"]["available"] is False
+    assert o["kinds"]["imported"]["available"] is False and o["imported_disabled_reason"]  # no token -> profiles off
+    assert {d["key"] for d in o["demo"]} == {"demo_a", "demo_b"} and all("DEMO" in d["label"] for d in o["demo"])
+
+
+def test_unbound_participants_use_conversation_only_no_silent_fallback(tmp_path):
+    fake = FakeOllama(llm([("방학 계획", "deepening", [3], ""), ("오사카 맛집", "transition", [4], "A:s_demo_a_1")]))
+    client, lib = app_with(fake, tmp_path, TOKEN)
+    # an active profile exists in the app, but the shared session must not use it unless bound
+    slot = lib.create("실제 A")["id"]
+    UserModelStore(lib.store(slot).dir).save(samples()["demo_a"].model(), [])
+    sid = client.post("/api/shared", headers=AUTH).json()["session_id"]
+    s = talk(client, sid, headers=AUTH, fake=fake)
+    assert {p["kind"] for p in s["participants"].values()} == {"none"}
+    assert "<user_interests>\n" not in prompt_of(fake)
+    assert all(x["source"] == "context" for x in s["suggestions"])  # a cited interest that was not offered is stripped
+    assert s["suggestions"] and all(x["provenance"]["verified"]["interest"] is None for x in s["suggestions"])
+
+
+def test_demo_pair_both_profiles_reach_the_prompt_tagged_and_unmixed(tmp_path):
+    fake = FakeOllama(PAIR_OUT)
+    client, _ = app_with(fake, tmp_path)
+    sid = client.post("/api/shared").json()["session_id"]
+    client.put(f"/api/shared/{sid}/participants/A", json={"kind": "demo", "ref": "demo_a"})
+    s = client.put(f"/api/shared/{sid}/participants/B", json={"kind": "demo", "ref": "demo_b"}).json()
+    assert s["participants"]["A"]["kind"] == "demo" and s["participants"]["B"]["label"].startswith("DEMO")
+    assert any(c["kind"] == "same" and c["a_name"] == "여행" for c in s["pair"])
+    assert any(c["kind"] == "bridge" and c["bridge"] == "여행지에서 달리기" for c in s["pair"])
+    s = talk(client, sid, fake=fake)
+    prompt = prompt_of(fake)
+    items = [json.loads(line) for line in prompt.split("<user_interests>\n")[1].split("\n</user_interests>")[0].splitlines()]
+    owners = {i["id"]: i["owner"] for i in items}
+    assert all(iid.startswith(f"{o}:") for iid, o in owners.items()) and set(owners.values()) == {"A", "B"}
+    assert "두 사람의 관심사" in prompt
+    run = next(x for x in s["suggestions"] if x["topic"] == "여행지 아침 러닝")
+    interest = run["provenance"]["verified"]["interest"]
+    assert interest["participant"] == "A" and interest["name"] == "러닝" and interest["data_source"] == "demo"
+    assert "A의 시연용(DEMO) 관심사" in run["explanation"]
+    photo = next(x for x in s["suggestions"] if x["topic"] == "오사카 사진 명소")
+    assert photo["provenance"]["verified"]["interest"]["participant"] == "B"
+    # evidence of A's interest comes from A's model only
+    ev = client.get(f"/api/shared/{sid}/evidence/{run['id']}").json()
+    titles = {e.title for e in samples()["demo_a"]._evidence.values()}
+    assert ev["participant"] == "A" and ev["data_source"] == "demo" and ev["records"]
+    assert all(r["title"] in titles for r in ev["records"])
+
+
+def test_provenance_separates_model_claims_from_verified_facts(tmp_path):
+    fake = FakeOllama(PAIR_OUT)
+    client, _ = app_with(fake, tmp_path)
+    sid = client.post("/api/shared").json()["session_id"]
+    s = talk(client, sid, fake=fake)
+    plan = next(x for x in s["suggestions"] if x["topic"] == "방학 계획")
+    p = plan["provenance"]
+    assert p["model_generated"]["cited_turns"] == [3, 99]
+    assert [t["n"] for t in p["verified"]["conversation"]] == [3] and "turn 99" in p["unverified_claims"]
+    assert p["verified"]["conversation"][0]["text"] == CONVERSATION[2][1] and p["generated_at"]
+    assert s["recommendation"]["generated_at"]
+
+
+def test_changing_a_profile_changes_the_recommendation_input(tmp_path):
+    fake = FakeOllama(PAIR_OUT)
+    client, _ = app_with(fake, tmp_path)
+    sid = client.post("/api/shared").json()["session_id"]
+    client.put(f"/api/shared/{sid}/participants/A", json={"kind": "demo", "ref": "demo_a"})
+    client.put(f"/api/shared/{sid}/participants/B", json={"kind": "demo", "ref": "demo_b"})
+    talk(client, sid, fake=fake)
+    assert '"B:' in prompt_of(fake)
+    n = len(fake.requests)
+    s = client.put(f"/api/shared/{sid}/participants/B", json={"kind": "none"}).json()
+    assert len(fake.requests) == n + 1  # re-run right away with the new data
+    assert '"B:' not in prompt_of(fake) and '"A:' in prompt_of(fake)
+    assert not s["pair"]
+    assert all((x["provenance"]["verified"]["interest"] or {}).get("participant") != "B" for x in s["suggestions"])
+    # personalization off: no interests at all
+    client.post(f"/api/shared/{sid}/personalization", json={"on": False})
+    assert "<user_interests>\n" not in prompt_of(fake)
+
+
+def test_conversation_change_reaches_the_prompt(tmp_path):
+    fake = FakeOllama(PAIR_OUT)
+    client, _ = app_with(fake, tmp_path)
+    sid = client.post("/api/shared").json()["session_id"]
+    talk(client, sid, fake=fake)
+    talk(client, sid, [("B", "사실 요즘 사진에 빠졌어요.")], fake=fake)
+    client.post(f"/api/shared/{sid}/refresh")
+    assert "사진에 빠졌어요" in prompt_of(fake)
+
+
+def test_imported_profiles_stay_separate_and_private_interests_are_redacted_for_the_partner(tmp_path):
+    fake = FakeOllama(PAIR_OUT)
+    client, lib = app_with(fake, tmp_path, TOKEN)
+    a = lib.create("A 실제")["id"]
+    b = lib.create("B 실제")["id"]
+    ma, mb = samples()["demo_a"].model(), samples()["demo_b"].model()
+    UserModelStore(lib.store(a).dir).save(ma, list(samples()["demo_a"]._evidence.values()))
+    UserModelStore(lib.store(b).dir).save(mb, list(samples()["demo_b"]._evidence.values()))
+    opts = client.get("/api/shared/options", headers=AUTH).json()
+    assert {p["id"] for p in opts["profiles"]} == {a, b} and opts["kinds"]["imported"]["available"]
+    sid = client.post("/api/shared", headers=AUTH).json()["session_id"]
+    client.put(f"/api/shared/{sid}/participants/A", json={"kind": "imported", "ref": a}, headers=AUTH)
+    client.put(f"/api/shared/{sid}/participants/B", json={"kind": "imported", "ref": b}, headers=AUTH)
+    talk(client, sid, headers=AUTH, fake=fake)
+    op = client.get(f"/api/shared/{sid}?viewer=operator", headers=AUTH).json()
+    photo = next(x for x in op["suggestions"] if x["topic"] == "오사카 사진 명소")
+    assert photo["provenance"]["verified"]["interest"]["name"] == "사진"
+    assert photo["provenance"]["verified"]["interest"]["data_source"] == "imported"
+    seen_by_a = client.get(f"/api/shared/{sid}?viewer=A", headers=AUTH).json()
+    hidden = next(x for x in seen_by_a["suggestions"] if x["topic"] == "오사카 사진 명소")
+    assert hidden["provenance"]["verified"]["interest"]["redacted"] is True and hidden["provenance"]["verified"]["interest"]["name"] is None
+    assert "사진" not in hidden["explanation"]
+    assert all(c["b_name"] is None for c in seen_by_a["pair"])
+    own = next(x for x in seen_by_a["suggestions"] if x["topic"] == "여행지 아침 러닝")
+    assert own["provenance"]["verified"]["interest"]["name"] == "러닝"  # own interest stays visible
+    ev = client.get(f"/api/shared/{sid}/evidence/{hidden['id']}?viewer=A", headers=AUTH).json()
+    assert ev.get("redacted") is True and ev["records"] == []
+    ev = client.get(f"/api/shared/{sid}/evidence/{hidden['id']}?viewer=B", headers=AUTH).json()
+    assert ev["participant"] == "B" and ev["records"]
+
+
+def test_join_code_and_event_stream_share_one_session_state(tmp_path, monkeypatch):
+    from app.chat import pair_routes
+    monkeypatch.setattr(pair_routes, "STREAM_KEEPALIVE_S", 0.05)
+    monkeypatch.setattr(pair_routes, "STREAM_MAX_S", 0.5)  # the stream must end by itself (reconnect by the client)
+    client, _ = app_with(FakeOllama(PAIR_OUT), tmp_path)
+    created = client.post("/api/shared").json()
+    sid, code = created["session_id"], created["join_code"]
+    assert len(code) == 6 and client.get(f"/api/shared/join/{code}").json() == {"session_id": sid}
+    assert client.get("/api/shared/join/000000" if code != "000000" else "/api/shared/join/111111").status_code == 404
+    talk(client, sid, CONVERSATION[:2], viewer="A")
+    with client.stream("GET", f"/api/shared/{sid}/events?viewer=operator") as r:
+        assert r.headers["content-type"].startswith("text/event-stream")
+        lines = list(r.iter_lines())
+    data = [line for line in lines if line.startswith("data:")]
+    state = json.loads(data[0][5:])
+    assert [t["text"] for t in state["turns"]] == [t for _, t in CONVERSATION[:2]] and state["version"] >= 2
+
+
+def test_session_version_wakes_waiters_and_reset_clears():
+    store = SessionStore(2, 60)
+    s = store.create()
+
+    async def scenario():
+        waiter = asyncio.create_task(s.wait_change(s.version, 5))
+        await asyncio.sleep(0)
+        s.touch()
+        return await waiter, await s.wait_change(s.version, 0.01)
+
+    assert asyncio.run(scenario()) == (True, False)
+    v = s.version
+    s.clear_conversation()
+    assert s.version == v + 1
+
+
+def test_pair_connections_from_stored_data_only():
+    a, b = samples()["demo_a"].model(), samples()["demo_b"].model()
+    kinds = {(c["a_name"], c["b_name"]): c["kind"] for c in pair_connections(a, b)}
+    assert kinds[("여행", "여행")] == "same" and kinds[("러닝", "여행")] == "bridge" and kinds[("러닝", "사진")] == "category"
+    assert pair_connections(a, None) == []

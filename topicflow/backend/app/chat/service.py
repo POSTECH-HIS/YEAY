@@ -10,6 +10,7 @@ from typing import Protocol
 from ..config import Settings
 from ..text import normalize_text
 from ..topics import retrieval, trigger
+from .participants import PairSource, prefixed
 from ..topics.context import ConversationContext
 from ..usermodel.schemas import Evidence, UserModel
 from .schemas import (
@@ -75,6 +76,8 @@ class RecommendationContext:
     search_enabled: bool = False  # ask the model whether a YouTube search would help
     search_history: list[str] = field(default_factory=list)
     search_results: list[Video] = field(default_factory=list)  # real API results to ground topics on
+    pair_connections: list[dict] = field(default_factory=list)  # shared session: A<->B connections (provenance)
+    pair_mode: bool = False  # shared session: interests of both participants, tagged with their owner
 
     @property
     def mode(self) -> RecommendationMode:
@@ -162,6 +165,7 @@ class ConversationService:
 
         session.turns.append(Turn(speaker=speaker, text=clean, timestamp=utcnow(), source=source))
         session.updated_at = utcnow()
+        session.touch()  # other devices see the turn before the (slow) recommendation round
         await self._refresh_recommendations(session)
         return session
 
@@ -175,6 +179,7 @@ class ConversationService:
         session.condition = condition
         session.mode = CONDITION_TO_MODE[condition]  # type: ignore[assignment]
         session.profile_speaker = profile_speaker
+        session.touch()
         if session.turns or condition == "youtube_only":
             await self._refresh_recommendations(session, forced=True)
         return session
@@ -211,12 +216,38 @@ class ConversationService:
         session.feedback.append({"suggestion_id": suggestion_id, "topic": topic, "source": source, "action": action,
                                  "condition": session.condition, "turn_count": len(session.turns), "at": utcnow().isoformat()})
         del session.feedback[:-MAX_FEEDBACK]
+        session.touch()
         return session
 
     # ---- pipeline ----
 
     def _source(self, session: Session) -> UserModelSource | None:
+        if session.participants is not None:
+            return PairSource(session.participants)  # shared session: A and B, each from its own binding (no fallback)
         return session.model_source or self.usermodel  # type: ignore[return-value]
+
+    @staticmethod
+    def _pair_links(source: PairSource, condition: Condition, session: Session) -> tuple[list, list]:
+        """Retrieval per participant (each person keeps up to MAX_LINKS), ids prefixed with the owner."""
+        links, considered = [], []
+        for owner, model in source.models.items():
+            if condition == "context_youtube":
+                ls, cs = retrieval.retrieve(model, session.turns, session.context)  # type: ignore[arg-type]
+            else:
+                ls = retrieval.youtube_only_interests(model, limit=2)
+                cs = list(ls)
+            for link in {id(x): x for x in [*ls, *cs]}.values():
+                link.interest_id = prefixed(owner, link.interest_id)
+                link.owner = owner
+                link.data_source = source.owner_kind(owner)
+            links += ls
+            considered += cs
+        links.sort(key=lambda link: link.score, reverse=True)
+        considered.sort(key=lambda link: link.score, reverse=True)
+        cap = retrieval.MAX_LINKS + 2
+        for link in links[cap:]:
+            link.excluded_reason = "not_in_top_links"
+        return links[:cap], considered
 
     def _context(
         self,
@@ -230,7 +261,9 @@ class ConversationService:
         model = source.model() if source is not None and condition != "context_only" else None
         links, considered, evidence = [], [], []
         personalization = "not_applicable"
-        if condition == "context_youtube":
+        if isinstance(source, PairSource) and condition != "context_only":
+            links, considered = self._pair_links(source, condition, session)
+        elif condition == "context_youtube":
             links, considered = retrieval.retrieve(model, session.turns, session.context)  # type: ignore[arg-type]
         elif condition == "youtube_only":
             links = retrieval.youtube_only_interests(model)
@@ -259,6 +292,8 @@ class ConversationService:
             search_enabled=decide_search and self.search_enabled and condition != "youtube_only",
             search_history=list(session.search_history),
             search_results=list(search_results or []),
+            pair_connections=source.connections() if isinstance(source, PairSource) else [],
+            pair_mode=isinstance(source, PairSource),
         )
 
     async def _refresh_recommendations(self, session: Session, forced: bool = False) -> None:
@@ -301,6 +336,7 @@ class ConversationService:
             session.recommendation = session.recommendation.model_copy(update={"trigger": f"held:{reason}", "held": True})
         session.traces.append({"turn_count": turn_count, "condition": session.condition, "trigger": f"held:{reason}", "held": True})
         del session.traces[:-MAX_TRACES]
+        session.touch()
 
     def _plan_search(self, session: Session, query: str, ctx: RecommendationContext, turn_count: int) -> None:
         """Marks a search as planned (not executed!) if it is new, privacy-safe and within limits."""
@@ -320,6 +356,7 @@ class ConversationService:
         session.search_history.append(query)
         del session.search_history[:-20]
         session.search = SearchState(status="planned", query=query, based_on_turn_count=turn_count)
+        session.touch()
 
     async def execute_search(self, session_id: str) -> Session:
         """Runs the planned search, then re-generates topics grounded on the real results."""
@@ -362,6 +399,13 @@ class ConversationService:
 
     @staticmethod
     def _apply(session: Session, outcome: RecommendationOutcome, turn_count: int) -> None:
+        try:
+            ConversationService._apply_inner(session, outcome, turn_count)
+        finally:
+            session.touch()
+
+    @staticmethod
+    def _apply_inner(session: Session, outcome: RecommendationOutcome, turn_count: int) -> None:
         session.recommendation = outcome_info(outcome, turn_count)
         trace = dict(outcome.trace or {})
         trace.update({"turn_count": turn_count, "status": outcome.status, "latency_ms": outcome.latency_ms,
@@ -411,4 +455,5 @@ def outcome_info(outcome: RecommendationOutcome, turn_count: int) -> Recommendat
         used_interests=outcome.used_interests,
         condition=outcome.condition,
         trigger=outcome.trigger,
+        generated_at=utcnow() if outcome.status != "skipped" else None,
     )

@@ -1,0 +1,171 @@
+"""Participants A/B of a shared session and the User Model each one brings (docs/TERM_AUDIT.md).
+
+Each participant is bound independently to exactly one data source:
+  imported  a profile slot built from a file the person provided (Takeout extract, saved API JSON, own list)
+  demo      a synthetic persona (app/replay/data/samples.json); always labelled DEMO, invented titles
+  none      no interest data: recommendations for this person use the conversation only
+LIVE (OAuth in this session) and CACHED (stored LIVE data) are not implemented and are reported as unavailable, never
+simulated. There is no silent fallback: an unbound participant is "none", not the app's active profile.
+
+For one recommendation round the two models are merged into one UserModel whose interest and evidence ids are prefixed
+with the owner ("A:" / "B:"), so the existing retrieval → prompt → ranking → explanation code works unchanged and the
+two profiles can never be confused (the same interest name gives the same raw id in both slots).
+"""
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Literal, Protocol
+
+from ..usermodel.schemas import Evidence, Interest, UserModel
+from ..usermodel.taxonomy import BRIDGES, aliases_of, norm_key
+
+DataSourceKind = Literal["live", "imported", "cached", "demo", "none"]
+SPEAKERS = ("A", "B")
+
+AVAILABILITY_NOTES: dict[str, str] = {
+    "live": "OAuth가 구현되어 있지 않아 사용할 수 없어요. Google Cloud OAuth 클라이언트가 필요합니다.",
+    "cached": "LIVE 수집이 없어서 저장된 LIVE 데이터도 없어요.",
+    "imported": "사용자가 직접 가져온 YouTube 기록(Takeout 추출, 저장한 API 응답, 직접 적은 목록)으로 만든 프로필.",
+    "demo": "시연용 합성 데이터예요. 실제 사람의 기록이 아니며 영상 제목도 지어낸 것입니다.",
+    "none": "관심사 데이터 없이 대화만으로 추천해요.",
+}
+
+
+class ModelSource(Protocol):
+    def model(self, slot: str | None = None) -> UserModel | None: ...
+    def evidence_by_ids(self, ids: list[str]) -> list[Evidence]: ...
+    def active_name(self) -> str | None: ...
+
+
+class SlotSource:
+    """One profile slot of the User Model service, regardless of which slot is active."""
+
+    synthetic = False
+
+    def __init__(self, service, slot: str, label: str):
+        self.service, self.slot, self.label = service, slot, label
+
+    def model(self, slot: str | None = None) -> UserModel | None:
+        return self.service.model(self.slot)
+
+    def evidence_by_ids(self, ids: list[str]) -> list[Evidence]:
+        store = self.service.store(self.slot)
+        return store.evidence(ids) if store and ids else []
+
+    def active_name(self) -> str:
+        return self.label
+
+
+@dataclass
+class Participant:
+    speaker: str
+    kind: DataSourceKind = "none"
+    ref: str | None = None  # profile slot id or demo persona key
+    label: str | None = None
+    source: ModelSource | None = None
+
+    def public(self) -> dict:
+        model = self.source.model() if self.source is not None else None
+        return {"speaker": self.speaker, "kind": self.kind, "ref": self.ref, "label": self.label,
+                "interest_count": len(model.interests) if model else 0, "has_model": model is not None,
+                "note": AVAILABILITY_NOTES[self.kind]}
+
+
+def default_participants() -> dict[str, Participant]:
+    return {s: Participant(speaker=s) for s in SPEAKERS}
+
+
+def prefixed(speaker: str, raw_id: str) -> str:
+    return f"{speaker}:{raw_id}"
+
+
+def split_id(interest_id: str) -> tuple[str | None, str]:
+    owner, sep, raw = interest_id.partition(":")
+    return (owner, raw) if sep and owner in SPEAKERS else (None, interest_id)
+
+
+class PairSource:
+    """The merged model of both participants for one round (UserModelSource for ConversationService)."""
+
+    synthetic = False
+
+    def __init__(self, participants: dict[str, Participant]):
+        self.participants = participants
+        self.models: dict[str, UserModel] = {}
+        for s, p in participants.items():
+            m = p.source.model() if p.source is not None else None
+            if m is not None:
+                self.models[s] = m
+        self._merged = merge(self.models) if self.models else None
+
+    def model(self, slot: str | None = None) -> UserModel | None:
+        return self._merged
+
+    def evidence_by_ids(self, ids: list[str]) -> list[Evidence]:
+        by_owner: dict[str, list[str]] = {}
+        for i in ids:
+            owner, raw = split_id(i)
+            if owner in self.participants:
+                by_owner.setdefault(owner, []).append(raw)
+        out = []
+        for owner, raws in by_owner.items():
+            src = self.participants[owner].source
+            for e in (src.evidence_by_ids(raws) if src else []):
+                out.append(e.model_copy(update={"evidence_id": prefixed(owner, e.evidence_id)}))
+        return out
+
+    def active_name(self) -> str:
+        return " · ".join(f"{s}: {p.label or '없음'}" for s, p in self.participants.items())
+
+    def connections(self) -> list[dict]:
+        return pair_connections(self.models.get("A"), self.models.get("B"))
+
+    def owner_kind(self, speaker: str | None) -> str | None:
+        p = self.participants.get(speaker or "")
+        return p.kind if p else None
+
+
+def merge(models: dict[str, UserModel]) -> UserModel:
+    now = datetime.now(timezone.utc)
+    interests: list[Interest] = []
+    for s, m in models.items():
+        for i in m.interests:
+            interests.append(i.model_copy(update={"interest_id": prefixed(s, i.interest_id),
+                                                  "evidence_ids": [prefixed(s, e) for e in i.evidence_ids]}))
+    return UserModel(created_at=now, updated_at=now, sources=[], build={}, interests=interests)
+
+
+# ---------- deterministic A <-> B connections (Dual-Person Reveal) ----------
+
+
+def _keys(name: str) -> set[str]:
+    return {norm_key(n) for n in [name, *aliases_of(name)] if norm_key(n)}
+
+
+def pair_connections(a: UserModel | None, b: UserModel | None) -> list[dict]:
+    """Connections between A's and B's active interests, from stored data only:
+      same    the same interest (name or a taxonomy alias) in both models
+      bridge  the pair is in the bridge table (e.g. 여행 ↔ 러닝 → 여행지 러닝)
+      category  same primary category only (weak; shown, never used as a recommendation link)
+    """
+    if a is None or b is None:
+        return []
+    out: list[dict] = []
+    act = lambda m: [i for i in m.interests if i.status == "active"]  # noqa: E731
+    for ia in act(a):
+        for ib in act(b):
+            kind, label = None, None
+            if _keys(ia.canonical_name) & _keys(ib.canonical_name):
+                kind = "same"
+            else:
+                label = BRIDGES.get((ia.canonical_name, ib.canonical_name)) or BRIDGES.get((ib.canonical_name, ia.canonical_name))
+                if label:
+                    kind = "bridge"
+                elif ia.categories[0] == ib.categories[0]:
+                    kind = "category"
+            if kind:
+                out.append({"a": prefixed("A", ia.interest_id), "b": prefixed("B", ib.interest_id), "a_name": ia.canonical_name,
+                            "b_name": ib.canonical_name, "kind": kind, "bridge": label,
+                            "strength": round(min(ia.confidence, ib.confidence) * {"same": 1.0, "bridge": 0.6, "category": 0.3}[kind], 3)})
+    out.sort(key=lambda c: -c["strength"])
+    return out

@@ -15,6 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from .chat.pair_routes import add_shared_routes
 from .chat.routes import add_chat_routes
 from .chat.schemas import HealthOut, Limits
 from .chat.service import ConversationService
@@ -235,6 +236,7 @@ def create_app(
         )
 
     add_chat_routes(app, service, usermodel, settings)
+    add_shared_routes(app, service, usermodel, settings)
     add_profile_routes(app, profiles)
     add_usermodel_routes(app, usermodel)
 

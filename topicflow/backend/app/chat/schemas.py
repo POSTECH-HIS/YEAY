@@ -52,6 +52,8 @@ class Suggestion(BaseModel):
     engagement: str | None = None
     score: float | None = None
     factors: dict[str, float] | None = None
+    # What the model wrote vs what code verified (topics/provenance.py). User-facing; no video titles.
+    provenance: dict | None = None
 
 
 class Video(BaseModel):
@@ -94,6 +96,7 @@ class RecommendationInfo(BaseModel):
     condition: Condition = "context_only"
     trigger: str | None = None  # why this round ran (or "held: <reason>")
     held: bool = False  # true when the trigger policy kept the previous suggestions
+    generated_at: datetime | None = None  # when this round finished (shared sessions show it on every device)
 
 
 class ConditionUpdate(BaseModel):
@@ -132,6 +135,10 @@ class SessionOut(BaseModel):
     profile_name: str | None = None  # whose User Model is used (name of the active profile slot)
     context: dict | None = None  # structured conversation context (current/recent topics, transition, ...)
     flow: dict | None = None  # presentation policy (topics/flow): warming_up | needs_help | flowing | steady + reason
+    participants: dict | None = None  # shared session: A/B data-source bindings (chat/participants.py)
+    pair: list[dict] | None = None  # shared session: deterministic A<->B interest connections
+    join_code: str | None = None
+    version: int = 0  # change counter (event stream)
     traces: list[dict] | None = None  # debug only: last recommendation rounds (retrieval, candidates, ranking)
     feedback: list[dict] | None = None  # debug only: suggestion feedback (research)
 
