@@ -2,6 +2,10 @@
 .env
 .env.*
 !.env.example
+# Google OAuth client credentials (downloaded JSON) and stored OAuth tokens — never commit
+client_secret*.json
+*oauth*token*.json
+data/
 
 # Python
 .venv/
