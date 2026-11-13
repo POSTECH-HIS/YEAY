@@ -35,6 +35,100 @@ export interface Suggestion {
   engagement: string | null // debug only
   score: number | null // debug only
   factors: Record<string, number> | null // debug only
+  provenance?: Provenance | null // shared sessions: model claims vs verified facts (backend topics/provenance.py)
+}
+
+// ---- shared (multi-device) session, backend chat/pair_routes.py ----
+export type DataSourceKind = 'live' | 'imported' | 'cached' | 'demo' | 'none'
+export type Viewer = 'A' | 'B' | 'operator'
+
+export interface ProvenanceInterest {
+  participant: Speaker | null
+  interest_id: string | null
+  name: string | null // null when redacted for this viewer
+  data_source: DataSourceKind | null
+  confidence: number
+  evidence_count: number
+  evidence_sources: Record<string, number>
+  engagement: string | null
+  connection: { type: string; matched_terms: string[]; matched_turns: number[]; mentioned_by: string[]; bridge: string | null }
+  partner_link: { kind: 'same' | 'bridge'; bridge: string | null; partner_interest: string } | null
+  redacted?: boolean
+}
+
+export interface Provenance {
+  generated_at: string
+  model_generated: { topic: string; type: string; cited_turns: number[]; cited_interest: string | null }
+  verified: { conversation: { n: number; speaker: Speaker; text: string }[]; interest: ProvenanceInterest | null }
+  unverified_claims: string[]
+  basis: 'conversation' | 'interest' | 'conversation+interest'
+}
+
+export interface ParticipantInfo {
+  speaker: Speaker
+  kind: DataSourceKind
+  ref: string | null
+  label: string | null
+  interest_count: number
+  has_model: boolean
+  note: string
+  interests: ParticipantInterest[] // partner's private imported interests are left out of a participant's view
+}
+
+export interface ParticipantInterest {
+  id: string // "A:<interest_id>"
+  name: string
+  categories: string[]
+  confidence: number
+  evidence_count: number
+  engagement: string
+  related_topics: string[]
+  confirmed: boolean
+  visibility: 'private' | 'shareable'
+}
+
+export interface PairConnection {
+  a: string | null
+  b: string | null
+  a_name: string | null
+  b_name: string | null
+  kind: 'same' | 'bridge' | 'category'
+  bridge: string | null
+  strength: number
+}
+
+export interface SharedSession extends Session {
+  participants: Record<Speaker, ParticipantInfo> | null
+  pair: PairConnection[] | null
+  join_code: string | null
+  version: number
+}
+
+export interface SharedOptions {
+  kinds: Record<DataSourceKind, { available: boolean; note: string }>
+  imported_disabled_reason: string | null
+  profiles: { id: string; name: string; kind: 'imported'; has_model: boolean; interest_count: number }[]
+  demo: { key: string; label: string; description: string; interest_count: number }[]
+}
+
+export interface EvidenceRecord {
+  source_type: string
+  title: string
+  channel: string | null
+  timestamp: string | null
+  signals: { tags: string[]; topic_categories: string[] }
+}
+
+export interface SuggestionEvidence {
+  suggestion_id: string
+  participant?: Speaker
+  data_source?: DataSourceKind
+  interest: string | null
+  confidence?: number | null
+  evidence_total?: number
+  records: EvidenceRecord[]
+  note: string
+  redacted?: boolean
 }
 
 export interface Video {
@@ -68,6 +162,7 @@ export interface RecommendationInfo {
   mode: RecommendationMode
   personalization: Personalization | null
   used_interests: string[] | null
+  generated_at?: string | null // when the round finished (shared sessions)
   condition: Condition
   trigger: string | null
   held: boolean
@@ -449,6 +544,21 @@ export const api = {
   feedback: (id: string, suggestion_id: string, action: FeedbackAction) =>
     request<Session>('POST', `/sessions/${encodeURIComponent(id)}/feedback`, { suggestion_id, action }),
 
+  // Shared session (phone + operator screen)
+  sharedOptions: () => request<SharedOptions>('GET', '/shared/options'),
+  sharedCreate: () => request<SharedSession>('POST', '/shared'),
+  sharedJoin: (code: string) => request<{ session_id: string }>('GET', `/shared/join/${encodeURIComponent(code)}`),
+  sharedGet: (id: string, viewer: Viewer) => request<SharedSession>('GET', `/shared/${encodeURIComponent(id)}?viewer=${viewer}`),
+  sharedBind: (id: string, speaker: Speaker, kind: 'none' | 'imported' | 'demo', ref: string | null, viewer: Viewer = 'operator') =>
+    request<SharedSession>('PUT', `/shared/${encodeURIComponent(id)}/participants/${speaker}?viewer=${viewer}`, { kind, ref }),
+  sharedPersonalization: (id: string, on: boolean, viewer: Viewer) => request<SharedSession>('POST', `/shared/${encodeURIComponent(id)}/personalization?viewer=${viewer}`, { on }),
+  sharedTurn: (id: string, speaker: Speaker, text: string, source: TurnSource, viewer: Viewer) =>
+    request<SharedSession>('POST', `/shared/${encodeURIComponent(id)}/turns?viewer=${viewer}`, { speaker, text, source }),
+  sharedRefresh: (id: string, viewer: Viewer) => request<SharedSession>('POST', `/shared/${encodeURIComponent(id)}/refresh?viewer=${viewer}`),
+  sharedReset: (id: string, viewer: Viewer) => request<SharedSession>('POST', `/shared/${encodeURIComponent(id)}/reset?viewer=${viewer}`),
+  sharedEvidence: (id: string, suggestionId: string, viewer: Viewer) =>
+    request<SuggestionEvidence>('GET', `/shared/${encodeURIComponent(id)}/evidence/${encodeURIComponent(suggestionId)}?viewer=${viewer}`),
+
   // Scenario Replay (real pipeline on prepared scripts)
   replayLibrary: () => request<{ scenarios: ReplayScenarioMeta[]; profile_available: boolean }>('GET', '/replay/scenarios'),
   replayScenario: (id: string) => request<ReplayScenario>('GET', `/replay/scenarios/${encodeURIComponent(id)}`),
@@ -504,6 +614,10 @@ const ERROR_MESSAGES: Record<string, string> = {
   step_in_progress: '이전 발화를 처리하는 중이에요.',
   finished: '시나리오가 끝났어요.',
   profile_unavailable: '내 사용자 모델은 접근 토큰이 설정된 서버에서만 쓸 수 있어요.',
+  unknown_demo: '시연용 페르소나를 찾을 수 없어요.',
+  unknown_profile: '프로필을 찾을 수 없어요. 새로고침해 주세요.',
+  profiles_disabled: '서버에서 프로필 기능이 꺼져 있어요. (TOPICFLOW_ACCESS_TOKEN 설정 필요)',
+  too_many_streams: '연결된 화면이 너무 많아요.',
 }
 
 export function errorMessage(err: unknown): string {

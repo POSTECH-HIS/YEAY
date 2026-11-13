@@ -1,4 +1,5 @@
-import { lazy, Suspense, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
+import { api, type Health } from './api/client'
 import { ComparePanel } from './components/ComparePanel'
 import { ConversationView } from './components/ConversationView'
 import { DebugPanel } from './components/DebugPanel'
@@ -14,6 +15,9 @@ import { TokenGate } from './components/TokenGate'
 import { TopicPanel } from './components/TopicPanel'
 import { TurnInput } from './components/TurnInput'
 import { useConversation } from './hooks/useConversation'
+import { OperatorView } from './components/term/OperatorView'
+import { PhoneView } from './components/term/PhoneView'
+import { parseTermHash, type TermRoute } from './term/model'
 
 // Research-only page: loaded on demand so the chat and Live Voice views do not download it (or its icons).
 const ExplorerView = lazy(() => import('./components/explore/ExplorerView').then((m) => ({ default: m.ExplorerView })))
@@ -21,7 +25,55 @@ const EvolutionView = lazy(() => import('./components/explore/EvolutionView').th
 
 const VIEWS: View[] = ['live', 'replay', 'voice', 'cue', 'explore', 'evolution', 'profile']
 
+function useHash(): [string, (h: string) => void] {
+  const [hash, setHash] = useState(() => window.location.hash)
+  useEffect(() => {
+    const on = () => setHash(window.location.hash)
+    window.addEventListener('hashchange', on)
+    return () => window.removeEventListener('hashchange', on)
+  }, [])
+  const go = (h: string) => {
+    if (h === window.location.hash) return
+    window.location.hash = h
+  }
+  return [hash, go]
+}
+
+// Term project (CSED404) app: the participant phone and the operator screen. The research tools (chat lab, Live Voice
+// Lab, cue experiments, explorers) stay in ResearchApp, unchanged, behind "연구 도구".
+function TermApp({ route, go }: { route: TermRoute; go: (h: string) => void }) {
+  const [health, setHealth] = useState<Health | null>(null)
+  useEffect(() => {
+    api.health().then(setHealth, () => setHealth(null))
+  }, [])
+  if (route.view === 'phone') return <PhoneView sessionId={route.sessionId} speaker={route.speaker} health={health} onRoute={go} />
+  return (
+    <div className="app app--term">
+      <nav className="term-nav" aria-label="화면">
+        <strong>TopicFlow · 대화 주제 추천</strong>
+        <a href="#operator" aria-current="page">진행 화면</a>
+        <a href="#phone">참가자 화면</a>
+        <a href="#replay">시나리오 비교</a>
+        <a href="#profile">관심사 프로필</a>
+        <a href="#chat" className="term-nav__research">연구 도구</a>
+        <span className={`status status--${health ? (health.llm === 'ok' ? 'ok' : 'warn') : 'off'}`}>
+          <span className="status__dot" aria-hidden />
+          {health ? (health.llm === 'ok' ? '모델 연결됨' : '모델 연결 안 됨') : '서버 연결 안 됨'}
+        </span>
+      </nav>
+      <OperatorView sessionId={route.sessionId} health={health} onRoute={go} />
+    </div>
+  )
+}
+
 export default function App() {
+  const [hash, go] = useHash()
+  const route = hash === '' || hash === '#' ? parseTermHash('#operator') : parseTermHash(hash)
+  if (route) return <TermApp key={route.view} route={route} go={go} />
+  return <ResearchApp key="research" />
+}
+
+function ResearchApp() {
   const c = useConversation()
   const { session, health, pendingTurn, busy, error } = c
   const [debugOpen, setDebugOpen] = useState(false)
@@ -31,7 +83,7 @@ export default function App() {
   })
   const changeView = (next: View) => {
     setView(next)
-    window.history.replaceState(null, '', next === 'chat' ? '#' : `#${next}`)
+    window.history.replaceState(null, '', `#${next}`)
   }
   const generating = busy && pendingTurn !== null
   const debugAvailable = health?.debug === true

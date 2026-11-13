@@ -62,6 +62,21 @@ def _hidden(session: Session, viewer: str, participant: str | None, raw_id: str)
     return kind != "demo" and vis != "shareable"
 
 
+def _interests(session: Session, viewer: str, speaker: str) -> list[dict]:
+    """Active interests of one participant for the screens (no titles). The partner's private imported interests are
+    left out of a participant's view (only their count is in `interest_count`)."""
+    p = (session.participants or {}).get(speaker)
+    model = p.source.model() if p is not None and p.source is not None else None
+    out = []
+    for i in sorted(model.interests if model else [], key=lambda i: -i.confidence):
+        if i.status != "active" or _hidden(session, viewer, speaker, i.interest_id):
+            continue
+        out.append({"id": f"{speaker}:{i.interest_id}", "name": i.canonical_name, "categories": i.categories,
+                    "confidence": i.confidence, "evidence_count": i.evidence_count, "engagement": i.engagement_type,
+                    "related_topics": i.related_topics[:4], "confirmed": i.user_confirmed, "visibility": i.visibility})
+    return out
+
+
 def shared_out(session: Session, debug: bool, viewer: str) -> SessionOut:
     out = to_session_out(session, debug and viewer == "operator", None)
     pair = PairSource(session.participants) if session.participants is not None else None
@@ -85,7 +100,7 @@ def shared_out(session: Session, debug: bool, viewer: str) -> SessionOut:
                             "a": None if hide_a else c["a"], "b": None if hide_b else c["b"]})
     return out.model_copy(update={
         "suggestions": suggestions,
-        "participants": {s: p.public() for s, p in (session.participants or {}).items()},
+        "participants": {s: {**p.public(), "interests": _interests(session, viewer, s)} for s, p in (session.participants or {}).items()},
         "pair": connections, "join_code": session.join_code, "version": session.version,
     })
 
@@ -171,7 +186,9 @@ def add_shared_routes(app: FastAPI, service: ConversationService, usermodel: Use
 
     @app.post("/api/shared/{session_id}/personalization", response_model=SessionOut, responses=errors)
     async def personalization(body: PersonalizationIn, session_id: str = SESSION_ID, viewer: Viewer = Query("operator")) -> SessionOut:
-        shared(session_id)
+        session = shared(session_id)
+        if not body.on:  # interest-based cards are no longer backed by the inputs: never keep them on screen
+            session.suggestions = [s for s in session.suggestions if not (s.provenance or {}).get("verified", {}).get("interest")]
         session = await service.set_condition(session_id, "context_youtube" if body.on else "context_only", "A")
         return shared_out(session, settings.debug, viewer)
 

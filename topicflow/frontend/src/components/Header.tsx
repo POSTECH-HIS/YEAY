@@ -38,6 +38,7 @@ export function Header({ session, health, busy, debugAvailable, debugOpen, onTog
         </span>
       </div>
       <div className="header__actions">
+        <a className="btn btn--ghost" href="#operator" title="텀 프로젝트 진행 화면으로">← 진행 화면</a>
         {(voiceAvailable || view === 'live') && (
           <button
             type="button"

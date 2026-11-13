@@ -106,6 +106,7 @@ def test_demo_pair_both_profiles_reach_the_prompt_tagged_and_unmixed(tmp_path):
     client.put(f"/api/shared/{sid}/participants/A", json={"kind": "demo", "ref": "demo_a"})
     s = client.put(f"/api/shared/{sid}/participants/B", json={"kind": "demo", "ref": "demo_b"}).json()
     assert s["participants"]["A"]["kind"] == "demo" and s["participants"]["B"]["label"].startswith("DEMO")
+    assert [i["id"] for i in s["participants"]["A"]["interests"]][0].startswith("A:")
     assert any(c["kind"] == "same" and c["a_name"] == "여행" for c in s["pair"])
     assert any(c["kind"] == "bridge" and c["bridge"] == "여행지에서 달리기" for c in s["pair"])
     s = talk(client, sid, fake=fake)
@@ -154,9 +155,10 @@ def test_changing_a_profile_changes_the_recommendation_input(tmp_path):
     assert '"B:' not in prompt_of(fake) and '"A:' in prompt_of(fake)
     assert not s["pair"]
     assert all((x["provenance"]["verified"]["interest"] or {}).get("participant") != "B" for x in s["suggestions"])
-    # personalization off: no interests at all
-    client.post(f"/api/shared/{sid}/personalization", json={"on": False})
+    # personalization off: no interests at all, and no interest-based card stays on screen (even on a "repeat" round)
+    off = client.post(f"/api/shared/{sid}/personalization", json={"on": False}).json()
     assert "<user_interests>\n" not in prompt_of(fake)
+    assert all(x["provenance"]["verified"]["interest"] is None for x in off["suggestions"])
 
 
 def test_conversation_change_reaches_the_prompt(tmp_path):
@@ -192,6 +194,9 @@ def test_imported_profiles_stay_separate_and_private_interests_are_redacted_for_
     assert hidden["provenance"]["verified"]["interest"]["redacted"] is True and hidden["provenance"]["verified"]["interest"]["name"] is None
     assert "사진" not in hidden["explanation"]
     assert all(c["b_name"] is None for c in seen_by_a["pair"])
+    assert seen_by_a["participants"]["B"]["interests"] == [] and seen_by_a["participants"]["B"]["interest_count"] == 3
+    assert {i["name"] for i in seen_by_a["participants"]["A"]["interests"]} == {"러닝", "여행", "헬스·피트니스"}
+    assert len(op["participants"]["B"]["interests"]) == 3
     own = next(x for x in seen_by_a["suggestions"] if x["topic"] == "여행지 아침 러닝")
     assert own["provenance"]["verified"]["interest"]["name"] == "러닝"  # own interest stays visible
     ev = client.get(f"/api/shared/{sid}/evidence/{hidden['id']}?viewer=A", headers=AUTH).json()
