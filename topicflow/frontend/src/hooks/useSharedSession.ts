@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, ApiError, errorMessage, type SharedSession, type Speaker, type TurnSource, type Viewer } from '../api/client'
-import { authHeaders } from '../api/auth'
+import { authHeaders, reportUnauthorized } from '../api/auth'
 import { newer, parseSse, reconnectDelay } from '../term/model'
 
 export type Connection = 'idle' | 'connecting' | 'live' | 'reconnecting' | 'ended'
@@ -34,6 +34,12 @@ export function useSharedSession(sessionId: string | null, viewer: Viewer) {
           const res = await fetch(`/api/shared/${encodeURIComponent(sessionId)}/events?viewer=${viewer}`, {
             headers: authHeaders(), signal: ctrl.signal, cache: 'no-store',
           })
+          if (res.status === 401) {
+            reportUnauthorized()
+            setConnection('idle')
+            setError('접근 토큰이 필요하거나 올바르지 않아요.')
+            return
+          }
           if (res.status === 404) {
             setConnection('ended')
             setError('세션이 끝났거나 만료되었어요.')

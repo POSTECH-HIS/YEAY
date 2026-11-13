@@ -30,3 +30,25 @@ export function authHeaders(json = false): Record<string, string> {
   if (token) headers.Authorization = `Bearer ${token}`
   return headers
 }
+
+// A 401 from any API call (or the shared-session event stream) is reported here so a screen without its own
+// token handling (the term app: #operator, #phone) can show the token form instead of a dead end.
+type Listener = () => void
+const listeners = new Set<Listener>()
+
+export function onUnauthorized(fn: Listener): () => void {
+  listeners.add(fn)
+  return () => {
+    listeners.delete(fn)
+  }
+}
+
+export function reportUnauthorized() {
+  for (const fn of [...listeners]) fn()
+}
+
+/** Whether a screen must ask for the access token: the server requires one and none is stored, or one was rejected. */
+export function needsTokenGate(authRequired: boolean | undefined, stored: string | null, rejected: boolean): boolean {
+  if (rejected) return true
+  return authRequired === true && !stored
+}

@@ -156,7 +156,7 @@ ssh -N -L 8000:127.0.0.1:8000 <user>@<gpu-server>
 ### 진행 화면 + 참가자 휴대폰 (`#operator`, `#phone`, 텀프로젝트 기본 화면)
 감사·설계 문서: `docs/TERM_AUDIT.md`(영문). 주소 없이 열면 진행 화면이 뜹니다. 기존 연구 도구는 상단 **연구 도구**에서 그대로 쓸 수 있습니다.
 
-**0. 접근 토큰**: 실제 YouTube 데이터는 `backend/.env`의 `TOPICFLOW_ACCESS_TOKEN`이 설정된 서버에서만 다룹니다. 처음 여는 브라우저(노트북·휴대폰 각각)에서 이 값을 한 번 입력하면 그 브라우저에 저장됩니다. 값은 VS Code 터미널에서 `grep TOPICFLOW_ACCESS_TOKEN ~/projects/termproj/topicflow/backend/.env` 로 확인하세요(채팅·문서에 붙여 넣지 마세요).
+**0. 접근 토큰**: 실제 YouTube 데이터는 `backend/.env`의 `TOPICFLOW_ACCESS_TOKEN`이 설정된 서버에서만 다룹니다. 처음 여는 브라우저(노트북·휴대폰 각각)에서 "접근 토큰 필요" 화면이 뜨면 이 값을 한 번 입력하면 그 브라우저에 저장됩니다. 노트북의 6자리 **참여 코드**와는 다른 값입니다(토큰이 틀리면 같은 화면이 다시 뜹니다). 값은 VS Code 터미널에서 `grep TOPICFLOW_ACCESS_TOKEN ~/projects/termproj/topicflow/backend/.env` 로 확인하세요(채팅·문서에 붙여 넣지 마세요).
 
 1. **노트북(진행 화면)**: `http://localhost:8000` → **새 세션** → 6자리 **참여 코드**.
 2. **휴대폰(참가자 화면)**: 마이크는 `localhost` 주소에서만 켜집니다.

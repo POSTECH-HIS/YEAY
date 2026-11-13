@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
-import { api, type Health } from './api/client'
+import { accessToken, api, needsTokenGate, onUnauthorized, type Health } from './api/client'
 import { ComparePanel } from './components/ComparePanel'
 import { ConversationView } from './components/ConversationView'
 import { DebugPanel } from './components/DebugPanel'
@@ -42,9 +42,20 @@ function useHash(): [string, (h: string) => void] {
 // Lab, cue experiments, explorers) stay in ResearchApp, unchanged, behind "연구 도구".
 function TermApp({ route, go }: { route: TermRoute; go: (h: string) => void }) {
   const [health, setHealth] = useState<Health | null>(null)
+  // The term screens had no token form: on a token-protected server a fresh phone browser could never join (401).
+  const [rejected, setRejected] = useState(false)
   useEffect(() => {
     api.health().then(setHealth, () => setHealth(null))
   }, [])
+  useEffect(() => onUnauthorized(() => setRejected(true)), [])
+  if (needsTokenGate(health?.auth_required, accessToken.get(), rejected)) {
+    return (
+      <div className="app app--term">
+        {/* full reload: every hook (shared session stream, Live Voice) starts again with the new token */}
+        <TokenGate rejected={rejected && accessToken.get() !== null} onSaved={() => window.location.reload()} />
+      </div>
+    )
+  }
   if (route.view === 'phone') return <PhoneView sessionId={route.sessionId} speaker={route.speaker} health={health} onRoute={go} />
   return (
     <div className="app app--term">

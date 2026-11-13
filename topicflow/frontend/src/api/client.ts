@@ -1,8 +1,8 @@
 // Typed client for the TopicFlow backend. Mirrors backend/app/chat/schemas.py.
 
-import { accessToken, authHeaders } from './auth'
+import { authHeaders, reportUnauthorized } from './auth'
 
-export { accessToken }
+export { accessToken, needsTokenGate, onUnauthorized } from './auth'
 
 export type Speaker = 'A' | 'B'
 export type TurnSource = 'text' | 'asr'
@@ -558,6 +558,7 @@ async function request<T>(method: string, path: string, body?: unknown, rawBody?
     throw new ApiError(0, 'network_error')
   }
   if (!res.ok) {
+    if (res.status === 401) reportUnauthorized()
     let detail = 'http_error'
     try {
       detail = (await res.json()).detail ?? detail
