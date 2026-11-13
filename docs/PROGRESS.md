@@ -1,10 +1,26 @@
 # TopicFlow — progress
 
-Last updated: 2026-11-12. Status labels: **implemented** (code exists), **auto-tested** (automated tests pass),
+Last updated: 2026-11-13. Status labels: **implemented** (code exists), **auto-tested** (automated tests pass),
 **manual** (verified by a person in the browser), **unverified**. Measurements: `docs/EVALUATION.md`.
 
 ## Current State
 
+- `feat/term-refactor` (current branch, off `feat/yeay-scenarios` at `1e88021`): 2026-11-13 **term-project refactor**
+  (D34, audit and plan in `docs/TERM_AUDIT.md`): participants A/B bound to imported / DEMO / no data (LIVE and CACHED
+  reported unavailable: no OAuth), both people's interests in one round with owner-prefixed ids, deterministic A↔B
+  connections, per-card **provenance** (model claims vs verified turns/interest/link/data source), `/api/shared`
+  (join code, bindings, evidence per card, event stream), DEMO personas A/B, phone view `#phone` and operator view
+  `#operator` (Interest Universe, Live Topic Radar, Dual-Person Reveal, evidence panel, scripted demo turns); research
+  views unchanged behind "연구 도구". Implemented and auto-tested; real-model run of the demo script through the HTTP
+  API with a second client on the event stream; **not yet checked in a browser or on a phone**.
+  Verification 2026-11-13: backend 363 passed (21 deselected; +10 `tests/test_shared.py`), frontend 95 passed (+5
+  `tests/termModel.test.ts`), `tsc -b` clean, lint only the 3 earlier warnings, build OK. Real model (qwen2.5:7b-instruct,
+  system Ollama :11434, rec-v2): 8 scripted turns, rounds 17.5–25.6 s (n=7, GPU shared with other jobs); first personal
+  cards at the travel question (turn 4: B:여행 same-interest card, A:러닝 via the 여행↔러닝 bridge); B:사진 and B:맛집
+  bridge cards at turn 6; no unverified citations; the stream client received 16 updates and ended on the same version
+  (21) as the operator. Observed limits: when A said "러닝" at turn 7 the model did not suggest a running card again (the
+  earlier "여행지에서 달리기" was already in the suggestion history), and turn 8 repeated turn 7's cards; turning interests
+  off first left an interest card on screen (fixed: interest cards are removed on "off" and on rebinding).
 - `feat/yeay-scenarios` (current branch, off `feat/backend-structure` at `49ce832`): 2026-11-13 **YEAY term-project
   scenario layer** (D33, `docs/YEAY_DESIGN.md`): proposal analysis (commitments / engineering decisions / optional),
   mobile interaction decision (Option C MVP, B prepared, A not default), seven scenarios A–G with synthetic sample

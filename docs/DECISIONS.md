@@ -441,3 +441,22 @@ decision was made; code is the source of truth if this log and the code disagree
 - **Consequences:** behaviour change for retrieval (golden replay would differ on rounds with mid-turn markers or
   earlier topic spans — this is a feature change, not a refactor). Flow and silence thresholds are unvalidated. Phone
   use requires an SSH-app port forward to `localhost` for the microphone (no public exposure).
+
+### D34 · 2026-11-13 · Term app: shared A/B session, provenance, research tools split (not deleted)
+- **Context:** the term brief (CSED404) asks that recommendations combine *both* participants' YouTube-derived interests
+  with the live conversation, that every card can be traced to its data, and that phone and laptop share one session.
+  The audit (`docs/TERM_AUDIT.md`) found: no OAuth (data only from user-imported files), one profile per session (B's
+  interests never reached the prompt), no provenance beyond interest ids, no multi-device state.
+- **Decision:** (1) participants A/B each bound to `imported | demo | none`; LIVE/CACHED reported unavailable, never
+  simulated; no fallback to the app's active profile. (2) Per round the two models are merged with `A:`/`B:` id prefixes;
+  retrieval runs per person (up to 4 links each, 6 total); deterministic A↔B connections (same / bridge table / same
+  category — the last one shown only). (3) Every suggestion carries `provenance`: model-generated text and claims vs
+  verified turns, interest, link, owner and data source; invalid citations listed as unverified. (4) `/api/shared`:
+  join code, binding, event stream (fetch + text/event-stream so the bearer token works; version counter; 10-minute
+  streams, client reconnects). (5) `viewer` hides a partner's private imported interests on phones — a display rule,
+  not access control. (6) Frontend: `#operator` (default) and `#phone`; research views unchanged behind "연구 도구";
+  the `cue`/`explore` code is not deleted because `app.voice` imports `app.cue`.
+- **Consequences:** rebinding a participant or turning interests off removes cards backed by the old data at once (a
+  repeat round would otherwise keep them). Prompt grows by both people's links; real-model round ≈ 20 s on the busy
+  system Ollama (see PROGRESS). LIVE needs a Google Cloud OAuth client and is a separate decision.
+

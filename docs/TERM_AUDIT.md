@@ -122,3 +122,19 @@ conversation alone.
 * **OAuth:** a real LIVE path needs Google Cloud credentials and app verification; out of scope until the user provides
   a client id. Documented, not simulated.
 * **Research regressions:** research code is not edited; its tests run unchanged.
+
+---
+
+## Status after implementation (2026-11-13)
+
+| Brief §8 check | How it is verified | Result |
+|---|---|---|
+| Not shown as real YouTube data without auth | options report LIVE/CACHED unavailable; imported needs the access token (`test_options_…`) | auto-tested |
+| DEMO not mistaken for real data | DEMO label on persona, participant, card explanation, evidence note (`test_demo_pair_…`) | auto-tested |
+| A/B profiles not mixed | prefixed ids, owner per link, evidence only from the owner's store (`test_demo_pair_…`, `test_imported_profiles_…`) | auto-tested |
+| Changing a profile changes recommendations | rebinding re-runs at once, prompt loses B's interests, B's cards removed (`test_changing_a_profile_…`) | auto-tested |
+| Changing the conversation is reflected | new turn text in the next prompt (`test_conversation_change_…`) | auto-tested |
+| Works without interest data | unbound participants → conversation-only cards (`test_unbound_…`) | auto-tested |
+| Phone and laptop share state | join code + event stream (`test_join_code_…`); real server: second client saw the same final version | auto-tested + real stack |
+| Mobile UI works | layout built for phones (safe areas, ≥48 px targets) | **not yet verified on a device** |
+| Research code not damaged | research views/routes untouched; full backend + frontend suites pass | auto-tested |
