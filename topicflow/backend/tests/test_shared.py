@@ -76,10 +76,10 @@ def prompt_of(fake) -> str:
     return "\n".join(m["content"] for m in fake.requests[-1]["messages"])
 
 
-def test_options_report_live_and_cached_unavailable_and_demo_labelled(tmp_path):
+def test_options_without_connected_accounts_report_live_and_cached_unavailable_and_demo_labelled(tmp_path):
     client, _ = app_with(FakeOllama(PAIR_OUT), tmp_path)
     o = client.get("/api/shared/options").json()
-    assert o["kinds"]["live"]["available"] is False and "OAuth" in o["kinds"]["live"]["note"]
+    assert o["kinds"]["live"]["available"] is False and "Google 계정" in o["kinds"]["live"]["note"]
     assert o["kinds"]["cached"]["available"] is False
     assert o["kinds"]["imported"]["available"] is False and o["imported_disabled_reason"]  # no token -> profiles off
     assert {d["key"] for d in o["demo"]} == {"demo_a", "demo_b"} and all("DEMO" in d["label"] for d in o["demo"])
@@ -244,3 +244,15 @@ def test_pair_connections_from_stored_data_only():
     kinds = {(c["a_name"], c["b_name"]): c["kind"] for c in pair_connections(a, b)}
     assert kinds[("여행", "여행")] == "same" and kinds[("러닝", "여행")] == "bridge" and kinds[("러닝", "사진")] == "category"
     assert pair_connections(a, None) == []
+
+
+def test_voice_attach_and_enrollment_routes_reject_unknown_or_unattached(tmp_path):
+    client, _ = app_with(FakeOllama(PAIR_OUT), tmp_path)
+    sid = client.post("/api/shared").json()["session_id"]
+    assert client.post(f"/api/shared/{sid}/voice", json={"voice_session_id": "nonexistent123"}).json()["detail"] == "voice_session_not_found"
+    r = client.post(f"/api/shared/{sid}/enroll", json={"participant": "A"})
+    assert r.status_code == 409 and r.json()["detail"] == "voice_not_attached"
+    s = client.get(f"/api/shared/{sid}").json()
+    assert s["voice"]["attached"] is False
+    # typed turns (operator script) still need an explicit A/B; "U" only comes from automatic attribution
+    assert client.post(f"/api/shared/{sid}/turns", json={"speaker": "U", "text": "안녕"}).status_code == 422

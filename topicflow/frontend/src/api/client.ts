@@ -10,11 +10,20 @@ export type SuggestionType = 'deepening' | 'bridging' | 'transition'
 export type RecommendationMode = 'conversation' | 'personalized'
 export type SuggestionBasis = 'conversation' | 'interest' | 'search'
 
+export type TurnSpeaker = Speaker | 'U' // U = automatic attribution could not say who spoke
+
 export interface Turn {
-  speaker: Speaker
+  speaker: TurnSpeaker
   text: string
   timestamp: string
   source: TurnSource
+  // automatic speaker attribution (voice turns of a shared session, backend chat/voice_bridge.py)
+  utterance_id?: string | null
+  voice?: string | null // "1" | "2": first / second voice the diarizer registered in this voice session
+  speaker_status?: 'confirmed' | 'provisional' | 'unknown' | null
+  speaker_confidence?: number | null
+  speaker_reason?: string | null
+  revisions?: number
 }
 
 export type Condition = 'context_only' | 'youtube_only' | 'context_youtube'
@@ -97,7 +106,15 @@ export interface PairConnection {
   strength: number
 }
 
+export interface VoiceLinkState {
+  attached: boolean
+  voice_session?: string
+  diarization?: boolean
+  enrollment: { mapping: Record<string, Speaker>; enrolling: Speaker | null; status: 'idle' | 'listening' | 'done' | 'failed'; message: string | null; heard: Record<string, number> }
+}
+
 export interface SharedSession extends Session {
+  voice: VoiceLinkState | null
   participants: Record<Speaker, ParticipantInfo> | null
   pair: PairConnection[] | null
   join_code: string | null
@@ -414,6 +431,32 @@ export interface Evidence {
   topic_categories: string[]
   weight: number
   extracted_topics: string[]
+  collected_via?: 'oauth' | 'takeout' | 'api_file' | 'user_list' | null
+  collected_at?: string | null
+}
+
+export interface YouTubeConfig {
+  configured: boolean
+  client_present: boolean
+  profiles_enabled: boolean
+  client_type: string | null
+  project_id: string | null
+  redirect_uri: string
+  redirect_ok: boolean
+  scope: string
+  available: string[]
+  not_available: Record<string, string>
+}
+
+export interface YouTubeSlotStatus {
+  slot_id: string
+  name?: string
+  connected: boolean
+  connected_at?: string
+  channel_title?: string | null
+  last_sync?: { at: string; status: 'ok' | 'empty' | 'error'; counts?: Record<string, number>; records?: number; error?: string } | null
+  refreshable?: boolean
+  syncing: boolean
 }
 
 export interface UserModel {
@@ -551,6 +594,11 @@ export const api = {
   sharedGet: (id: string, viewer: Viewer) => request<SharedSession>('GET', `/shared/${encodeURIComponent(id)}?viewer=${viewer}`),
   sharedBind: (id: string, speaker: Speaker, kind: 'none' | 'imported' | 'demo', ref: string | null, viewer: Viewer = 'operator') =>
     request<SharedSession>('PUT', `/shared/${encodeURIComponent(id)}/participants/${speaker}?viewer=${viewer}`, { kind, ref }),
+  sharedAttachVoice: (id: string, voiceSessionId: string, viewer: Viewer) =>
+    request<SharedSession>('POST', `/shared/${encodeURIComponent(id)}/voice?viewer=${viewer}`, { voice_session_id: voiceSessionId }),
+  sharedEnroll: (id: string, participant: Speaker, viewer: Viewer) =>
+    request<SharedSession>('POST', `/shared/${encodeURIComponent(id)}/enroll?viewer=${viewer}`, { participant }),
+  sharedResetEnroll: (id: string, viewer: Viewer) => request<SharedSession>('DELETE', `/shared/${encodeURIComponent(id)}/enroll?viewer=${viewer}`),
   sharedPersonalization: (id: string, on: boolean, viewer: Viewer) => request<SharedSession>('POST', `/shared/${encodeURIComponent(id)}/personalization?viewer=${viewer}`, { on }),
   sharedTurn: (id: string, speaker: Speaker, text: string, source: TurnSource, viewer: Viewer) =>
     request<SharedSession>('POST', `/shared/${encodeURIComponent(id)}/turns?viewer=${viewer}`, { speaker, text, source }),
@@ -558,6 +606,14 @@ export const api = {
   sharedReset: (id: string, viewer: Viewer) => request<SharedSession>('POST', `/shared/${encodeURIComponent(id)}/reset?viewer=${viewer}`),
   sharedEvidence: (id: string, suggestionId: string, viewer: Viewer) =>
     request<SuggestionEvidence>('GET', `/shared/${encodeURIComponent(id)}/evidence/${encodeURIComponent(suggestionId)}?viewer=${viewer}`),
+
+  // YouTube account connection (OAuth, youtube.readonly); secrets and tokens stay on the server
+  youtubeConfig: () => request<YouTubeConfig>('GET', '/oauth/youtube/config'),
+  youtubeStatus: () => request<{ slots: YouTubeSlotStatus[] }>('GET', '/oauth/youtube/status'),
+  youtubeStart: (body: { slot_id?: string; name?: string; return_to: string }) =>
+    request<{ auth_url: string; slot_id: string }>('POST', '/oauth/youtube/start', body),
+  youtubeSync: (slotId: string) => request<YouTubeSlotStatus>('POST', `/oauth/youtube/${encodeURIComponent(slotId)}/sync`),
+  youtubeDisconnect: (slotId: string) => request<YouTubeSlotStatus>('DELETE', `/oauth/youtube/${encodeURIComponent(slotId)}`),
 
   // Scenario Replay (real pipeline on prepared scripts)
   replayLibrary: () => request<{ scenarios: ReplayScenarioMeta[]; profile_available: boolean }>('GET', '/replay/scenarios'),
@@ -618,6 +674,12 @@ const ERROR_MESSAGES: Record<string, string> = {
   unknown_profile: '프로필을 찾을 수 없어요. 새로고침해 주세요.',
   profiles_disabled: '서버에서 프로필 기능이 꺼져 있어요. (TOPICFLOW_ACCESS_TOKEN 설정 필요)',
   too_many_streams: '연결된 화면이 너무 많아요.',
+  oauth_not_configured: 'Google OAuth 클라이언트가 설정되어 있지 않아요 (topicflow/data/client_secret_*.json).',
+  redirect_uri_not_allowed: 'OAuth Redirect URI가 클라이언트 설정과 맞지 않아요.',
+  sync_in_progress: '이미 YouTube 데이터를 읽는 중이에요.',
+  voice_session_not_found: '음성 연결을 찾지 못했어요. 듣기를 다시 시작해 주세요.',
+  voice_not_attached: '먼저 휴대폰에서 듣기를 시작해 주세요.',
+  diarization_off: '서버에서 자동 화자 구분이 꺼져 있어 목소리를 등록할 수 없어요.',
 }
 
 export function errorMessage(err: unknown): string {

@@ -6,7 +6,6 @@ import { DebugPanel } from './components/DebugPanel'
 import { Header, type View } from './components/Header'
 import { CueSimulator } from './components/CueSimulator'
 import { LiveVoiceLab } from './components/LiveVoiceLab'
-import { LiveConversation } from './components/LiveConversation'
 import { ReplayView } from './components/ReplayView'
 import { ConditionControl } from './components/ConditionControl'
 import { UserModelView } from './components/UserModelView'
@@ -23,7 +22,7 @@ import { parseTermHash, type TermRoute } from './term/model'
 const ExplorerView = lazy(() => import('./components/explore/ExplorerView').then((m) => ({ default: m.ExplorerView })))
 const EvolutionView = lazy(() => import('./components/explore/EvolutionView').then((m) => ({ default: m.EvolutionView })))
 
-const VIEWS: View[] = ['live', 'replay', 'voice', 'cue', 'explore', 'evolution', 'profile']
+const VIEWS: View[] = ['replay', 'voice', 'cue', 'explore', 'evolution', 'profile']
 
 function useHash(): [string, (h: string) => void] {
   const [hash, setHash] = useState(() => window.location.hash)
@@ -68,7 +67,8 @@ function TermApp({ route, go }: { route: TermRoute; go: (h: string) => void }) {
 
 export default function App() {
   const [hash, go] = useHash()
-  const route = hash === '' || hash === '#' ? parseTermHash('#operator') : parseTermHash(hash)
+  // '#live' was the single-phone screen with a manual "나는 A/B" choice; it is replaced by #phone (automatic speakers)
+  const route = hash === '' || hash === '#' ? parseTermHash('#operator') : hash === '#live' ? parseTermHash('#phone') : parseTermHash(hash)
   if (route) return <TermApp key={route.view} route={route} go={go} />
   return <ResearchApp key="research" />
 }
@@ -128,8 +128,6 @@ function ResearchApp() {
         <Suspense fallback={<p className="empty">Cue Explorer 불러오는 중…</p>}>
           <ExplorerView />
         </Suspense>
-      ) : view === 'live' ? (
-        <LiveConversation c={c} health={health} />
       ) : view === 'replay' ? (
         <ReplayView />
       ) : view === 'cue' ? (

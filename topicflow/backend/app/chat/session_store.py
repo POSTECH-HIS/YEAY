@@ -57,6 +57,7 @@ class Session:
     join_code: str | None = None
     # Change counter for the event stream: every visible change bumps it and wakes the waiting streams.
     version: int = 0
+    round_running: bool = False  # a background recommendation runner is active (ConversationService.background_round)
     _changed: asyncio.Event | None = field(default=None, repr=False)
 
     def touch(self) -> None:

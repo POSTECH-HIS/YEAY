@@ -1,4 +1,5 @@
 import { useState, type ChangeEvent } from 'react'
+import { YouTubeConnect } from './term/YouTubeConnect'
 import type { Category, Evidence, InterestPatch, ProfileSlot, UserInterest, UserModelState } from '../api/client'
 import { useUserModel } from '../hooks/useUserModel'
 import {
@@ -77,6 +78,9 @@ function DataImport({ state, busy, ops }: { state: UserModelState; busy: boolean
   return (
     <section className="panel">
       <h2>데이터 가져오기 · 연결 상태</h2>
+      <h3>YouTube 계정 연결 (LIVE)</h3>
+      <YouTubeConnect slotId={state.active_id} returnTo="#profile" />
+      <h3>파일 가져오기 (IMPORTED)</h3>
       <ul className="steps">
         <li><b>Takeout 추출 파일</b>: 내 컴퓨터에서 <code>python3 takeout_extract.py takeout.zip -o youtube_extract.json</code> (시청·검색 기록, 구독)</li>
         <li><b>YouTube Data API 응답 JSON</b>: 구독(subscriptions, mine=true), 좋아요(videos, myRating=like), 내 재생목록 항목(playlistItems)</li>
@@ -120,15 +124,20 @@ function DataImport({ state, busy, ops }: { state: UserModelState; busy: boolean
   )
 }
 
+const VIA_LABEL: Record<string, string> = { oauth: 'YouTube 계정(API)', takeout: 'Takeout', api_file: 'API 파일', user_list: '직접 입력' }
+
 function EvidenceList({ items }: { items: Evidence[] | undefined }) {
   if (!items) return <p className="muted">불러오는 중…</p>
   return (
     <ul className="evidence">
       {items.slice(0, 20).map((e) => (
         <li key={e.evidence_id}>
-          <span className="badge badge--muted">{SOURCE_LABEL[e.source_type]}</span> {e.title}
+          <span className="badge badge--muted">{SOURCE_LABEL[e.source_type]}</span>
+          {e.collected_via && <span className="badge badge--muted">{VIA_LABEL[e.collected_via] ?? e.collected_via}</span>} {e.title}
           {e.channel_title && e.source_type !== 'subscription' && <span className="muted"> — {e.channel_title}</span>}
           <span className="muted"> · {formatDate(e.timestamp)}{e.weight > 1 ? ` · ${e.weight}회` : ''}</span>
+          {(e.tags.length > 0 || e.topic_categories.length > 0) && <span className="muted"> · 추출 신호: {[...e.topic_categories, ...e.tags.slice(0, 5)].join(', ')}</span>}
+          {e.extracted_topics.length > 0 && <span className="muted"> → 관심사: {e.extracted_topics.join(', ')}</span>}
           <code className="muted"> {e.evidence_id}</code>
         </li>
       ))}

@@ -44,6 +44,10 @@ class BodySizeLimitMiddleware:
 class AccessTokenMiddleware:
     """When a token is configured, every /api route except /api/health requires `Authorization: Bearer <token>`."""
 
+    # The OAuth callback is a browser redirect from Google (no Authorization header); it is protected by its
+    # single-use, slot-bound state value instead (youtube/oauth.py).
+    PUBLIC = frozenset({"/api/health", "/api/oauth/youtube/callback"})
+
     def __init__(self, app: ASGIApp, token: str | None):
         self.app = app
         self.token = token.encode() if token else None
@@ -54,7 +58,7 @@ class AccessTokenMiddleware:
             or scope["type"] != "http"
             or scope["method"] == "OPTIONS"
             or not scope["path"].startswith("/api/")
-            or scope["path"] == "/api/health"
+            or scope["path"] in self.PUBLIC
         ):
             await self.app(scope, receive, send)
             return

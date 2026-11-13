@@ -338,7 +338,7 @@ def test_condition_api_and_debug_traces():
     for sp, text in TRIP:
         body = client.post(f"/api/sessions/{sid}/turns", json={"speaker": sp, "text": text}).json()
     tr = next(t for t in body["traces"] if t.get("final"))
-    assert tr["prompt_version"] == "rec-v2" and tr["links"] and tr["ranking"] and tr["final"] and "generation" in tr["stages_ms"]
+    assert tr["prompt_version"] == "rec-v3" and tr["links"] and tr["ranking"] and tr["final"] and "generation" in tr["stages_ms"]
     assert body["profile_name"] == "사람 A"
     assert client.post(f"/api/sessions/{sid}/condition", json={"condition": "nope"}).status_code == 422
     assert client.post(f"/api/sessions/{sid}/mode", json={"mode": "conversation"}).json()["condition"] == "context_only"

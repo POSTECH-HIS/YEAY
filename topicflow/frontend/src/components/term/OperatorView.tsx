@@ -5,8 +5,9 @@ import { useEffect, useState } from 'react'
 import { api, errorMessage, type Health, type SharedOptions, type Speaker, type SuggestionEvidence } from '../../api/client'
 import { useSharedSession } from '../../hooks/useSharedSession'
 import { DEMO_PERSONAS, DEMO_SCRIPT } from '../../term/demoScript'
-import { cardView, demoSteps, SOURCE_LABEL, termHash } from '../../term/model'
+import { cardView, demoSteps, enrollmentDone, oauthResultMessage, SOURCE_LABEL, speakerLabel, termHash } from '../../term/model'
 import { DualReveal, InterestUniverse, TopicRadar } from './Visuals'
+import { YouTubeConnect } from './YouTubeConnect'
 
 function SourcePicker({ speaker, options, value, onPick, disabled }: {
   speaker: Speaker; options: SharedOptions | null; value: string; disabled: boolean; onPick: (kind: 'none' | 'imported' | 'demo', ref: string | null) => void
@@ -26,6 +27,25 @@ function SourcePicker({ speaker, options, value, onPick, disabled }: {
       <option disabled value="live|">LIVE — 사용 불가 (OAuth 미구현)</option>
       <option disabled value="cached|">CACHED — 사용 불가 (LIVE 없음)</option>
     </select>
+  )
+}
+
+function VoicePanel({ s, sh }: { s: ReturnType<typeof useSharedSession>['session']; sh: ReturnType<typeof useSharedSession> }) {
+  const v = s?.voice
+  if (!v?.attached) return <p className="op-small">휴대폰에서 “대화 시작”을 누르면 음성이 연결돼요.</p>
+  const done = enrollmentDone(v)
+  const mapping = Object.entries(v.enrollment.mapping).map(([voice, p]) => `화자 ${voice} → ${p}`).join(', ')
+  return (
+    <div className="op-voice">
+      <span className={`ph-badge ${v.diarization ? '' : 'ph-badge--demo'}`}>{v.diarization ? '자동 화자 구분 켜짐' : '자동 화자 구분 꺼짐'}</span>
+      <span className="op-small">목소리 등록: {mapping || '없음 (화자 1·2로만 표시)'}</span>
+      {v.diarization && (['A', 'B'] as Speaker[]).map((p) => (
+        <button key={p} type="button" className="btn btn--ghost btn--small" disabled={sh.busy || !!v.enrollment.enrolling} onClick={() => void sh.enroll(p)}>
+          {done.includes(p) ? `${p} 다시 등록` : `${p} 등록`}
+        </button>
+      ))}
+      {v.enrollment.message && <span className={v.enrollment.status === 'failed' ? 'op-warn' : 'op-small'}>{v.enrollment.message}</span>}
+    </div>
   )
 }
 
@@ -95,6 +115,7 @@ export function OperatorView({ sessionId, health, onRoute }: { sessionId: string
   const [selected, setSelected] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
+  const [oauthNote, setOauthNote] = useState<string | null>(() => oauthResultMessage(window.location.hash))
   useEffect(() => { api.sharedOptions().then(setOptions, () => setOptions(null)) }, [sessionId])
 
   const create = async () => {
@@ -138,6 +159,7 @@ export function OperatorView({ sessionId, health, onRoute }: { sessionId: string
           <button type="button" className="btn btn--ghost btn--small" onClick={() => onRoute('#operator')}>새 세션</button>
         </div>
       </section>
+      {oauthNote && <div className="alert" role="status"><span>{oauthNote} 끝나면 위 목록에서 그 프로필(LIVE)을 고르세요.</span><button type="button" className="alert__close" onClick={() => setOauthNote(null)}>×</button></div>}
       {sh.error && <div className="alert" role="alert"><span>{sh.error}</span><button type="button" className="alert__close" onClick={sh.dismissError}>×</button></div>}
 
       <section className="op-participants">
@@ -148,6 +170,9 @@ export function OperatorView({ sessionId, health, onRoute }: { sessionId: string
               <h3>참가자 {sp} <span className={`ph-badge ${p?.kind === 'demo' ? 'ph-badge--demo' : ''}`}>{p ? SOURCE_LABEL[p.kind] : '—'}</span></h3>
               <SourcePicker speaker={sp} options={options} value={p ? `${p.kind}|${p.ref ?? ''}` : 'none|'} disabled={sh.busy} onPick={(k, r) => void sh.bind(sp, k, r)} />
               <p className="op-small">{p?.label ?? '데이터 없음'} · 관심사 {p?.interest_count ?? 0}개 — {p?.note}</p>
+              {sessionId && p?.kind !== 'demo' && (
+                <YouTubeConnect compact slotId={p && p.kind !== 'none' ? p.ref : null} slotName={`참가자 ${sp}`} returnTo={`#operator/${sessionId}`} />
+              )}
             </div>
           )
         })}
@@ -191,9 +216,17 @@ export function OperatorView({ sessionId, health, onRoute }: { sessionId: string
         </section>
         <EvidencePanel sessionId={sessionId} s={s} selected={selected} />
         <section className="op-panel">
-          <h3>대화 전사</h3>
+          <h3>대화 전사 <span className="op-small">자동 전사 · 자동 화자 구분</span></h3>
+          <VoicePanel s={s} sh={sh} />
           <ol className="op-transcript">
-            {(s?.turns ?? []).map((t, i) => <li key={i}><b>{t.speaker}</b> {t.text} <span className="op-small">{t.source === 'asr' ? '음성' : '입력'}</span></li>)}
+            {(s?.turns ?? []).map((t, i) => {
+              const l = speakerLabel(t)
+              return (
+                <li key={t.utterance_id ?? i}>
+                  <span className={`ph-spk ph-spk--${l.tone}`}>{l.text}</span> {t.text} <span className="op-small">{t.source === 'asr' ? `음성 · ${l.detail}` : '대본 입력'}</span>
+                </li>
+              )
+            })}
           </ol>
           {health && !health.voice && <p className="op-small">서버 음성 인식 꺼짐</p>}
         </section>

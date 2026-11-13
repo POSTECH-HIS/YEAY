@@ -154,3 +154,19 @@ def test_session_ids_are_random_and_distinct_from_trace_ids():
     assert a.id != b.id
     assert len(a.id) >= 20
     assert a.trace_id not in a.id
+
+
+def test_relative_paths_keep_venv_symlinks(tmp_path, monkeypatch):
+    """DIAR_PYTHON=./.venv-diar/bin/python must stay inside the venv (resolving the symlink lost its packages)."""
+    import os
+
+    from app import config
+
+    real = tmp_path / "base-python"
+    real.write_text("")
+    venv_bin = tmp_path / "venv" / "bin"
+    venv_bin.mkdir(parents=True)
+    os.symlink(real, venv_bin / "python")
+    monkeypatch.setattr(config, "BACKEND_DIR", tmp_path)
+    monkeypatch.setenv("X_PATH", "./venv/bin/python")
+    assert config._path("X_PATH", tmp_path) == venv_bin / "python"

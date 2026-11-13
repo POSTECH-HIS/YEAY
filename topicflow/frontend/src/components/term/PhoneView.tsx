@@ -1,14 +1,14 @@
 // Participant phone view (#phone/<session>/<A|B>). Mobile-first: one column, large touch targets, safe areas.
-// Shows only what a participant needs mid-conversation: connection, current topic, 1–3 cards with "why", and the mic.
-// The microphone (optional) feeds the shared session; the operator screen sees the same state through the stream.
+// Shows only what a participant needs mid-conversation: connection, current topic, 1–3 cards with "why", and one
+// "start" button. The phone's microphone streams to Live Voice; the server attributes every utterance to a speaker
+// automatically (diarization + one-time voice enrollment, backend chat/voice_bridge.py). Nobody picks a speaker per turn.
 
 import { useEffect, useState } from 'react'
 import { api, errorMessage, type Health, type Speaker, type SuggestionEvidence } from '../../api/client'
-import { useLiveVoice, type Utterance } from '../../hooks/useLiveVoice'
+import { useLiveVoice } from '../../hooks/useLiveVoice'
 import { useSharedSession, type Connection } from '../../hooks/useSharedSession'
-import { ChatForwarder, type ChatSpeaker } from '../../voice/chatForwarder'
 import { FLOW_LABEL, presentation } from '../../yeay/view'
-import { cardView, SOURCE_LABEL, termHash, type CardView } from '../../term/model'
+import { cardView, enrollmentDone, SOURCE_LABEL, speakerLabel, termHash, type CardView } from '../../term/model'
 
 const CONN_LABEL: Record<Connection, string> = { idle: '연결 안 됨', connecting: '연결 중…', live: '실시간 연결됨', reconnecting: '다시 연결 중…', ended: '세션 종료' }
 const RECORD_LABEL: Record<string, string> = {
@@ -97,25 +97,9 @@ export function PhoneView({ sessionId, speaker, health, onRoute }: {
   const me: Speaker = speaker ?? 'A'
   const sh = useSharedSession(sessionId, me)
   const s = sh.session
-  const [talker, setTalker] = useState<ChatSpeaker>(me) // who is speaking now (when diarization is off)
-  const [deps] = useState<{ send?: (sp: Speaker, t: string) => Promise<boolean>; talker: ChatSpeaker }>(() => ({ talker: me }))
-  useEffect(() => {
-    Object.assign(deps, { send: sessionId ? (sp: Speaker, t: string) => sh.addTurn(sp, t, 'asr') : undefined, talker })
-  }, [deps, sessionId, sh, talker])
-  const [forwarder] = useState(() => new ChatForwarder({
-    send: (sp, t) => deps.send?.(sp, t) ?? Promise.resolve(false), canSend: () => !!deps.send, fallbackSpeaker: () => deps.talker,
-  }))
   const [lastSpeechAt, setLastSpeechAt] = useState<number | null>(null)
   const [now, setNow] = useState(() => Date.now())
-  const [typed, setTyped] = useState('')
-  const [showType, setShowType] = useState(false)
-  const v = useLiveVoice(
-    (u: Utterance) => {
-      setLastSpeechAt(Date.now())
-      if (u.text) forwarder.add({ key: u.key, text: u.text, speakerId: u.speakerId ?? null, correctedSpeaker: null })
-    },
-    (u: Utterance) => forwarder.update(u.key, { speakerId: u.speakerId ?? null, correctedSpeaker: u.correctedSpeaker ?? null }),
-  )
+  const v = useLiveVoice(() => setLastSpeechAt(Date.now()), () => undefined) // turns are added server-side
   const { setLanguage } = v
   useEffect(() => setLanguage('ko'), [setLanguage])
   useEffect(() => {
@@ -123,6 +107,12 @@ export function PhoneView({ sessionId, speaker, health, onRoute }: {
     const id = window.setInterval(() => setNow(Date.now()), 1000)
     return () => window.clearInterval(id)
   }, [v.mic])
+  // link this phone's voice session to the shared session once it is ready (and again after a reconnect)
+  const { attachVoice } = sh
+  const attachedVoice = s?.voice?.attached ? s.voice.voice_session : null
+  useEffect(() => {
+    if (sessionId && v.sessionId && attachedVoice !== v.sessionId.slice(0, 6)) void attachVoice(v.sessionId)
+  }, [sessionId, v.sessionId, attachedVoice, attachVoice])
 
   if (!sessionId) return <Join onJoined={(id, who) => onRoute(termHash({ view: 'phone', sessionId: id, speaker: who }))} />
 
@@ -135,10 +125,11 @@ export function PhoneView({ sessionId, speaker, health, onRoute }: {
   const mine = s?.participants?.[me]
   const secure = typeof window === 'undefined' || window.isSecureContext
   const topic = s?.context?.current_topic ?? s?.current_topic ?? null
-  const sendTyped = async () => {
-    const t = typed.trim()
-    if (t && (await sh.addTurn(talker, t, 'text'))) setTyped('')
-  }
+  const voice = s?.voice
+  const enrolled = enrollmentDone(voice)
+  const enrolling = voice?.enrollment.enrolling ?? null
+  const showEnroll = listening && !!voice?.attached && voice.diarization !== false && enrolled.length < 2
+  const recent = (s?.turns ?? []).slice(-3)
 
   return (
     <main className="ph">
@@ -173,28 +164,39 @@ export function PhoneView({ sessionId, speaker, health, onRoute }: {
       )}
       {!secure && <p className="ph-error">이 주소에서는 브라우저가 마이크를 막아요. http://localhost 주소(USB adb reverse 또는 SSH 포워딩)로 열어 주세요.</p>}
 
+      {showEnroll && (
+        <section className="ph-enroll" aria-label="목소리 등록">
+          <p className="ph-small">처음 한 번만: 각자 몇 초씩 말하면 이후 발화는 자동으로 A·B로 구분돼요. 등록 전에는 “화자 1·2”로만 표시돼요.</p>
+          <div className="ph-seg">
+            {(['A', 'B'] as Speaker[]).map((p) => (
+              <button key={p} type="button" className={enrolled.includes(p) ? 'is-on' : ''} disabled={!!enrolling || sh.busy}
+                onClick={() => void sh.enroll(p)}>
+                {enrolled.includes(p) ? `${p} 등록됨 ✓` : enrolling === p ? `${p} 듣는 중…` : `${p} 목소리 등록`}
+              </button>
+            ))}
+          </div>
+          {voice?.enrollment.message && <p className={voice.enrollment.status === 'failed' ? 'ph-error' : 'ph-small'}>{voice.enrollment.message}</p>}
+        </section>
+      )}
+
+      {recent.length > 0 && (
+        <ol className="ph-transcript" aria-label="최근 발화 (자동 전사·자동 화자 구분)">
+          {recent.map((t, i) => {
+            const l = speakerLabel(t)
+            return <li key={t.utterance_id ?? i}><span className={`ph-spk ph-spk--${l.tone}`} title={l.detail}>{l.text}</span> {t.text}</li>
+          })}
+        </ol>
+      )}
+
       <footer className="ph-bar">
-        <div className="ph-seg" role="group" aria-label="지금 말하는 사람">
-          {(['A', 'B'] as ChatSpeaker[]).map((x) => (
-            <button key={x} type="button" className={talker === x ? 'is-on' : ''} onClick={() => setTalker(x)}>{x} 말하는 중</button>
-          ))}
-        </div>
-        {showType && (
-          <form className="ph-type" onSubmit={(e) => { e.preventDefault(); void sendTyped() }}>
-            <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={`${talker}의 발화 입력`} maxLength={health?.limits.max_turn_chars ?? 500} />
-            <button type="submit" disabled={!typed.trim() || sh.busy}>보내기</button>
-          </form>
+        {listening ? (
+          <button type="button" className="ph-mic is-on" onClick={() => void v.stopMic()}>■ 대화 멈추기</button>
+        ) : (
+          <button type="button" className="ph-mic" onClick={() => void v.startMic()}
+            disabled={sh.connection === 'ended' || v.mic === 'starting' || health?.voice !== true}>● 대화 시작</button>
         )}
-        <div className="ph-actions">
-          <button type="button" className="ph-ghost" onClick={() => setShowType((x) => !x)}>{showType ? '입력 닫기' : '직접 입력'}</button>
-          {listening ? (
-            <button type="button" className="ph-mic is-on" onClick={() => void v.stopMic()}>■ 멈추기</button>
-          ) : (
-            <button type="button" className="ph-mic" onClick={() => void v.startMic()}
-              disabled={sh.connection === 'ended' || v.mic === 'starting' || health?.voice !== true}>● 듣기 시작</button>
-          )}
-        </div>
-        {health && !health.voice && <p className="ph-small">서버 음성 인식이 꺼져 있어 직접 입력만 쓸 수 있어요.</p>}
+        {health && !health.voice && <p className="ph-small">서버 음성 인식이 꺼져 있어요.</p>}
+        {voice?.attached && voice.diarization === false && <p className="ph-small">자동 화자 구분을 쓸 수 없어 모든 발화가 “확인 불가”로 표시돼요.</p>}
       </footer>
     </main>
   )

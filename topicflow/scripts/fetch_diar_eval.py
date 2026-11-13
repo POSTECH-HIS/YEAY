@@ -92,19 +92,25 @@ def write(name: str, audio: np.ndarray, meta: dict) -> None:
 # ---------------------------------------------------------------- Korean, constructed
 
 
-def korean_conversation(rng: random.Random, a: list[np.ndarray], b: list[np.ndarray], target_s: float) -> tuple[np.ndarray, list[dict]]:
-    """Places utterances of speakers a/b on a timeline. Returns (audio, segments)."""
-    pools = {"A": list(a), "B": list(b)}
-    for p in pools.values():
-        rng.shuffle(p)
+def korean_conversation(rng: random.Random, a: list[np.ndarray], b: list[np.ndarray], target_s: float,
+                        texts: dict[str, list[str]] | None = None) -> tuple[np.ndarray, list[dict]]:
+    """Places utterances of speakers a/b on a timeline. Returns (audio, segments). With `texts` (the reference
+    transcript of each clip, same order as a/b) full turns carry "text"; cut short fragments do not (text None)."""
+    idx = {"A": list(range(len(a))), "B": list(range(len(b)))}
+    for p in idx.values():
+        rng.shuffle(p)  # same RNG calls as shuffling the clips themselves: the audio stays identical
+    clips = {"A": a, "B": b}
     used = {"A": 0, "B": 0}
+    last_text: list[str | None] = [None]
 
     def take(spk: str) -> np.ndarray:
-        clip = pools[spk][used[spk] % len(pools[spk])]
+        k = idx[spk][used[spk] % len(idx[spk])]
         used[spk] += 1
-        return clip
+        last_text[0] = texts[spk][k] if texts else None
+        return clips[spk][k]
 
     parts: list[tuple[int, np.ndarray, str, str]] = []  # (start sample, audio, speaker, kind)
+    part_text: list[str | None] = []
     t = int(0.8 * SR)
     spk = "A"
     long_silence_done = False
@@ -124,6 +130,7 @@ def korean_conversation(rng: random.Random, a: list[np.ndarray], b: list[np.ndar
             start = max(prev_start + int(0.5 * SR), prev_end - int(rng.uniform(0.4, 1.0) * SR))
             kind = "overlap"
         parts.append((start, clip, spk, kind))
+        part_text.append(None if kind == "short" else last_text[0])
         end = start + len(clip)
         # gap to the next turn
         g = rng.random()
@@ -141,17 +148,22 @@ def korean_conversation(rng: random.Random, a: list[np.ndarray], b: list[np.ndar
     total = max(s + len(c) for s, c, _, _ in parts) + int(0.8 * SR)
     audio = np.zeros(total, dtype=np.float32)
     segments = []
-    for s, c, sp, kind in parts:
+    for (s, c, sp, kind), text in zip(parts, part_text):
         audio[s : s + len(c)] += c
-        segments.append({"speaker": sp, "start": round(s / SR, 3), "end": round((s + len(c)) / SR, 3), "kind": kind})
+        seg = {"speaker": sp, "start": round(s / SR, 3), "end": round((s + len(c)) / SR, 3), "kind": kind}
+        if texts is not None:
+            seg["text"] = text
+        segments.append(seg)
     return np.clip(audio, -1, 1), segments
 
 
 def build_korean() -> None:
     table = pq.read_table(download(ZEROTH, OUT / "raw" / "zeroth_test.parquet")).to_pylist()
     by_speaker: dict[int, list[np.ndarray]] = {}
+    text_of: dict[int, list[str]] = {}
     for row in table:
         by_speaker.setdefault(row["speaker_id"], []).append(row["audio"]["bytes"])
+        text_of.setdefault(row["speaker_id"], []).append(row["text"])
     speakers = sorted(s for s, clips in by_speaker.items() if len(clips) >= 15)
     print(f"zeroth test: {len(speakers)} speakers with >= 15 utterances", file=sys.stderr)
     rng = random.Random(7)
@@ -163,7 +175,7 @@ def build_korean() -> None:
     for n, (sa, sb) in enumerate(pairs[:4], 1):
         a = [normalize(trim_silence(decode(x))) for x in by_speaker[sa][:25]]
         b = [normalize(trim_silence(decode(x))) for x in by_speaker[sb][:25]]
-        audio, segments = korean_conversation(rng, a, b, target_s=180)
+        audio, segments = korean_conversation(rng, a, b, target_s=180, texts={"A": text_of[sa][:25], "B": text_of[sb][:25]})
         write(
             f"ko_conv_{n}",
             audio,

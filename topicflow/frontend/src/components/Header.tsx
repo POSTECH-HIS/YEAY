@@ -1,6 +1,6 @@
 import type { Health, Session } from '../api/client'
 
-export type View = 'chat' | 'live' | 'replay' | 'voice' | 'cue' | 'explore' | 'evolution' | 'profile'
+export type View = 'chat' | 'replay' | 'voice' | 'cue' | 'explore' | 'evolution' | 'profile'
 
 interface Props {
   session: Session | null
@@ -39,17 +39,6 @@ export function Header({ session, health, busy, debugAvailable, debugOpen, onTog
       </div>
       <div className="header__actions">
         <a className="btn btn--ghost" href="#operator" title="텀 프로젝트 진행 화면으로">← 진행 화면</a>
-        {(voiceAvailable || view === 'live') && (
-          <button
-            type="button"
-            className={`btn btn--ghost ${view === 'live' ? 'is-active' : ''}`}
-            onClick={() => onViewChange(view === 'live' ? 'chat' : 'live')}
-            aria-pressed={view === 'live'}
-            title="휴대폰 마이크로 실제 대화를 듣고 이야깃거리를 보여줘요"
-          >
-            {view === 'live' ? '대화' : '실시간 대화'}
-          </button>
-        )}
         <button
           type="button"
           className={`btn btn--ghost ${view === 'replay' ? 'is-active' : ''}`}

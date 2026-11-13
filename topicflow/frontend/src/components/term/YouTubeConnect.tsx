@@ -1,0 +1,81 @@
+// Connect a person's YouTube account (OAuth, youtube.readonly) to a profile slot, see what was read, re-sync, disconnect.
+// Each person signs in with their own Google account; the browser only ever sees the Google consent URL.
+
+import { useCallback, useEffect, useState } from 'react'
+import { api, errorMessage, type YouTubeConfig, type YouTubeSlotStatus } from '../../api/client'
+
+const COUNT_LABEL: Record<string, string> = { subscription: '구독 채널', liked_video: '좋아요 영상', playlist_item: '재생목록 영상', playlists: '내 재생목록' }
+const SYNC_ERROR: Record<string, string> = {
+  reconnect_required: '연결이 만료되었어요(테스트 모드 앱은 7일). 다시 연결해 주세요.',
+  quota_exceeded: 'YouTube API 일일 할당량을 넘었어요.',
+  api_disabled: 'Google Cloud 프로젝트에서 YouTube Data API v3가 사용 설정되어 있지 않아요.',
+  forbidden: 'YouTube가 접근을 거부했어요.',
+  unauthorized: '권한이 없어요. 다시 연결해 주세요.',
+}
+
+
+export function YouTubeConnect({ slotId, slotName, returnTo, compact = false }: { slotId: string | null; slotName?: string; returnTo: string; compact?: boolean }) {
+  const [config, setConfig] = useState<YouTubeConfig | null>(null)
+  const [status, setStatus] = useState<YouTubeSlotStatus | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const load = useCallback(async () => {
+    try {
+      const [c, st] = await Promise.all([api.youtubeConfig(), api.youtubeStatus()])
+      setConfig(c)
+      setStatus(st.slots.find((x) => x.slot_id === slotId) ?? null)
+    } catch (e) {
+      setError(errorMessage(e))
+    }
+  }, [slotId])
+  useEffect(() => {
+    const first = window.setTimeout(() => void load(), 0)
+    const id = window.setInterval(() => void load(), 5000) // shows sync progress after the redirect back
+    return () => {
+      window.clearTimeout(first)
+      window.clearInterval(id)
+    }
+  }, [load])
+  const run = async (fn: () => Promise<unknown>) => {
+    setBusy(true)
+    try {
+      await fn()
+      await load()
+      setError(null)
+    } catch (e) {
+      setError(errorMessage(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const connect = () => run(async () => {
+    const r = await api.youtubeStart(slotId ? { slot_id: slotId, return_to: returnTo } : { name: slotName ?? '', return_to: returnTo })
+    window.location.assign(r.auth_url) // Google sign-in with this person's own account
+  })
+  if (!config) return null
+  if (!config.configured) {
+    return <p className="op-small">{config.profiles_enabled ? 'Google OAuth 클라이언트가 없어 YouTube 계정을 연결할 수 없어요.' : 'YouTube 계정 연결은 접근 토큰(TOPICFLOW_ACCESS_TOKEN)이 설정된 서버에서만 쓸 수 있어요.'}</p>
+  }
+  const sync = status?.last_sync
+  return (
+    <div className={`yt ${compact ? 'yt--compact' : ''}`}>
+      {status?.connected ? (
+        <>
+          <span className="ph-badge ph-badge--live">YouTube 연결됨{status.channel_title ? ` · ${status.channel_title}` : ''}</span>
+          {status.syncing && <span className="op-small">데이터 읽는 중…</span>}
+          {sync?.status === 'ok' && <span className="op-small">{Object.entries(sync.counts ?? {}).map(([k, v]) => `${COUNT_LABEL[k] ?? k} ${v}`).join(' · ')} ({new Date(sync.at).toLocaleString()})</span>}
+          {sync?.status === 'empty' && <span className="op-small">읽을 수 있는 구독·좋아요·재생목록이 없어요 (비공개 설정일 수 있어요).</span>}
+          {sync?.status === 'error' && <span className="op-warn">{SYNC_ERROR[sync.error ?? ''] ?? sync.error}</span>}
+          <button type="button" className="btn btn--ghost btn--small" disabled={busy || status.syncing || !slotId} onClick={() => void run(() => api.youtubeSync(slotId!))}>다시 읽기</button>
+          <button type="button" className="btn btn--ghost btn--small" disabled={busy || !slotId} onClick={() => void run(() => api.youtubeDisconnect(slotId!))}>연결 해제</button>
+        </>
+      ) : (
+        <button type="button" className="btn btn--small" disabled={busy} onClick={() => void connect()}>
+          {slotId ? 'YouTube 계정 연결' : `${slotName ?? ''} YouTube 계정 연결 (새 프로필)`}
+        </button>
+      )}
+      {!compact && <p className="op-small">본인 Google 계정으로 로그인해 읽기 권한(youtube.readonly)에 동의하면 구독 채널·좋아요 영상·내 재생목록을 읽어요. 시청 기록은 API로 읽을 수 없어 Takeout 가져오기로만 추가할 수 있어요.</p>}
+      {error && <span className="op-warn">{error}</span>}
+    </div>
+  )
+}

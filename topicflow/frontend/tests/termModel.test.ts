@@ -82,3 +82,15 @@ test('demo steps reflect real state only', () => {
     topic_transition: 'shift', mentioned_entities: [], expressed_interests: [], recent_questions: [], conversation_direction: null, opportunities: [], based_on_turn_count: 5 } })),
   [{ topic: 'a', from: 1, to: 2, current: false }, { topic: 'b', from: 3, to: 5, current: true }])
 })
+
+test('speaker labels never invent a participant; oauth redirect results are read from the hash', async () => {
+  const { speakerLabel, oauthResultMessage, parseTermHash: parse } = await import('../src/term/model.ts')
+  const base = { text: 't', timestamp: '', source: 'asr' as const }
+  assert.deepEqual(speakerLabel({ ...base, speaker: 'A', speaker_status: 'confirmed', speaker_confidence: 0.92 }), { text: 'A', tone: 'A', detail: '자동 · 92%' })
+  assert.equal(speakerLabel({ ...base, speaker: 'U', voice: '1', speaker_reason: 'not_enrolled' }).text, '화자 1')
+  assert.equal(speakerLabel({ ...base, speaker: 'U', voice: null, speaker_reason: 'multiple_speakers' }).detail, '동시 발화')
+  assert.equal(speakerLabel({ ...base, speaker: 'B', source: 'text' }).detail, '입력')
+  assert.match(oauthResultMessage('#operator/abcdefgh12?oauth=connected') ?? '', /연결했어요/)
+  assert.equal(oauthResultMessage('#operator'), null)
+  assert.deepEqual(parse('#operator/abcdefgh12?oauth=denied'), { view: 'operator', sessionId: 'abcdefgh12', speaker: null })
+})

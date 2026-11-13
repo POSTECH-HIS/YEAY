@@ -20,6 +20,14 @@ def load_env_file(path: Path = ENV_FILE) -> None:
         os.environ.setdefault(key.strip(), value.strip().strip("'\""))
 
 
+def _oauth_client_file() -> Path | None:
+    explicit = os.environ.get("YOUTUBE_OAUTH_CLIENT_FILE", "").strip()
+    if explicit:
+        return _path("YOUTUBE_OAUTH_CLIENT_FILE", Path(explicit))
+    found = sorted((BACKEND_DIR.parent / "data").glob("client_secret_*.json"))
+    return found[0] if len(found) == 1 else None
+
+
 def _int(name: str, default: int) -> int:
     return int(os.environ.get(name, default))
 
@@ -34,7 +42,9 @@ def _path(name: str, default: Path) -> Path:
     if not value:
         return default
     path = Path(value).expanduser()
-    return path if path.is_absolute() else (BACKEND_DIR / path).resolve()
+    # absolute() normalizes without following symlinks: a venv's bin/python is a symlink to the base interpreter,
+    # and resolving it would start that interpreter without the venv (diarization worker: "No module named numpy").
+    return path if path.is_absolute() else Path(os.path.normpath(BACKEND_DIR / path))
 
 
 def _bool(name: str, default: bool) -> bool:
@@ -128,6 +138,12 @@ class Settings:
     profile_dir: Path = BACKEND_DIR / "data"
     profile_max_upload_bytes: int = 5 * 1024 * 1024
 
+    # YouTube account connection (OAuth 2.0, youtube.readonly). The client JSON downloaded from Google Cloud stays on
+    # the server; empty = look for exactly one ../data/client_secret_*.json next to backend/ (git-ignored).
+    youtube_oauth_client_file: Path | None = None
+    youtube_oauth_redirect_uri: str = "http://localhost:8000/api/oauth/youtube/callback"
+    youtube_oauth_max_items: int = 1000  # per source (subscriptions, liked videos, playlist items)
+
     # YouTube search: needs both the flag and a key (kept server-side only)
     youtube_search_enabled: bool = False
     youtube_api_key: str | None = None
@@ -216,6 +232,9 @@ class Settings:
             access_token=os.environ.get("TOPICFLOW_ACCESS_TOKEN", "").strip() or None,
             profile_dir=_path("PROFILE_DIR", d.profile_dir),
             profile_max_upload_bytes=_int("PROFILE_MAX_UPLOAD_BYTES", d.profile_max_upload_bytes),
+            youtube_oauth_client_file=_oauth_client_file(),
+            youtube_oauth_redirect_uri=os.environ.get("YOUTUBE_OAUTH_REDIRECT_URI", "").strip() or d.youtube_oauth_redirect_uri,
+            youtube_oauth_max_items=_int("YOUTUBE_OAUTH_MAX_ITEMS", d.youtube_oauth_max_items),
             youtube_search_enabled=_bool("YOUTUBE_SEARCH_ENABLED", d.youtube_search_enabled),
             youtube_api_key=os.environ.get("YOUTUBE_API_KEY", "").strip() or None,
             youtube_min_interval_s=_int("YOUTUBE_SEARCH_MIN_INTERVAL_S", d.youtube_min_interval_s),

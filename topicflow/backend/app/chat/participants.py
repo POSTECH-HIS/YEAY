@@ -4,8 +4,9 @@ Each participant is bound independently to exactly one data source:
   imported  a profile slot built from a file the person provided (Takeout extract, saved API JSON, own list)
   demo      a synthetic persona (app/replay/data/samples.json); always labelled DEMO, invented titles
   none      no interest data: recommendations for this person use the conversation only
-LIVE (OAuth in this session) and CACHED (stored LIVE data) are not implemented and are reported as unavailable, never
-simulated. There is no silent fallback: an unbound participant is "none", not the app's active profile.
+A profile slot's kind comes from how its records were collected (slot_kind): live = OAuth-collected records and the
+account is still connected; cached = OAuth-collected records, account disconnected; imported = files only. There is
+no silent fallback: an unbound participant is "none", not the app's active profile.
 
 For one recommendation round the two models are merged into one UserModel whose interest and evidence ids are prefixed
 with the owner ("A:" / "B:"), so the existing retrieval → prompt → ranking → explanation code works unchanged and the
@@ -23,8 +24,8 @@ DataSourceKind = Literal["live", "imported", "cached", "demo", "none"]
 SPEAKERS = ("A", "B")
 
 AVAILABILITY_NOTES: dict[str, str] = {
-    "live": "OAuth가 구현되어 있지 않아 사용할 수 없어요. Google Cloud OAuth 클라이언트가 필요합니다.",
-    "cached": "LIVE 수집이 없어서 저장된 LIVE 데이터도 없어요.",
+    "live": "본인 Google 계정으로 연결해 YouTube Data API로 읽은 데이터(구독·좋아요·내 재생목록). 시청 기록은 API로 읽을 수 없어요.",
+    "cached": "예전에 YouTube 계정 연결로 읽어 둔 데이터예요. 지금은 연결이 끊겨 새로 읽지 않아요.",
     "imported": "사용자가 직접 가져온 YouTube 기록(Takeout 추출, 저장한 API 응답, 직접 적은 목록)으로 만든 프로필.",
     "demo": "시연용 합성 데이터예요. 실제 사람의 기록이 아니며 영상 제목도 지어낸 것입니다.",
     "none": "관심사 데이터 없이 대화만으로 추천해요.",
@@ -69,6 +70,21 @@ class Participant:
         return {"speaker": self.speaker, "kind": self.kind, "ref": self.ref, "label": self.label,
                 "interest_count": len(model.interests) if model else 0, "has_model": model is not None,
                 "note": AVAILABILITY_NOTES[self.kind]}
+
+
+def slot_kind(usermodel, slot: str) -> tuple[DataSourceKind, dict[str, int]]:
+    """(kind, record counts per collection path) of one profile slot."""
+    from ..youtube.oauth import TokenStore
+
+    store = usermodel.store(slot)
+    via: dict[str, int] = {}
+    for e in (store.evidence() if store else []):
+        k = e.collected_via or "file"
+        via[k] = via.get(k, 0) + 1
+    if via.get("oauth"):
+        connected = TokenStore(usermodel.library.store(slot).dir).load() is not None
+        return ("live" if connected else "cached"), via
+    return "imported", via
 
 
 def default_participants() -> dict[str, Participant]:

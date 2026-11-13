@@ -1,0 +1,208 @@
+"""YouTube OAuth (youtube/oauth.py, collect.py, routes.py) against a mocked Google: PKCE + state, token storage,
+data collection into the right slot, refresh, disconnect, and LIVE / CACHED / IMPORTED labelling."""
+
+import json
+import os
+import time
+from urllib.parse import parse_qs, urlparse
+
+import httpx
+from fastapi.testclient import TestClient
+
+from app.chat.participants import slot_kind
+from app.chat.service import ConversationService
+from app.chat.session_store import SessionStore
+from app.main import create_app
+from app.profile.service import ProfileService
+from app.profile.store import ProfileLibrary
+from app.usermodel.pipeline import UserModelBuilder
+from app.usermodel.service import UserModelService
+from app.youtube.oauth import SCOPE, ClientConfig, OAuthService, TokenStore
+from tests.conftest import make_settings
+from tests.test_usermodel import FakeClient
+
+TOKEN = "t" * 32
+AUTH = {"Authorization": f"Bearer {TOKEN}"}
+CLIENT = ClientConfig("cid.apps.googleusercontent.com", "s3cr3t-value", "installed", "postech-404-yeay", ("http://localhost",))
+REDIRECT = "http://localhost:8000/api/oauth/youtube/callback"
+
+VID = "dQw4w9WgXcQ"
+CH = "UC" + "a" * 22
+
+
+class FakeGoogle:
+    def __init__(self, person: str = "A"):
+        self.person = person
+        self.calls: list[str] = []
+        self.token_requests: list[dict] = []
+        self.refresh_ok = True
+
+    @property
+    def word(self) -> str:  # a topic word the fake labelling model recognizes (tests/test_usermodel.py RULES)
+        return "러닝" if self.person == "A" else "사진"
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        url = request.url
+        self.calls.append(url.path)
+        if url.host == "oauth2.googleapis.com" and url.path == "/token":
+            form = dict(parse_qs(request.content.decode()))
+            form = {k: v[0] for k, v in form.items()}
+            self.token_requests.append(form)
+            if form["grant_type"] == "refresh_token" and not self.refresh_ok:
+                return httpx.Response(400, json={"error": "invalid_grant"})
+            return httpx.Response(200, json={"access_token": f"at-{self.person}-{len(self.token_requests)}", "expires_in": 3600,
+                                             "refresh_token": "rt-" + self.person if form["grant_type"] == "authorization_code" else None,
+                                             "scope": SCOPE, "token_type": "Bearer"})
+        if url.path == "/revoke":
+            return httpx.Response(200)
+        assert request.headers["Authorization"].startswith("Bearer at-")
+        q = dict(url.params)
+        if url.path.endswith("/channels"):
+            return httpx.Response(200, json={"items": [{"id": CH, "snippet": {"title": f"{self.person}의 채널"}}]})
+        if url.path.endswith("/subscriptions"):
+            return httpx.Response(200, json={"kind": "youtube#subscriptionListResponse", "items": [
+                {"snippet": {"title": "런닝랩" if self.person == "A" else "포토스쿨", "resourceId": {"channelId": "UC" + "b" * 22},
+                             "publishedAt": "2026-01-01T00:00:00Z"}}]})
+        if url.path.endswith("/videos"):
+            assert q["myRating"] == "like"
+            if "pageToken" not in q:
+                return httpx.Response(200, json={"items": [{"id": VID, "snippet": {"title": f"{self.person} {self.word} 좋아요 영상 1", "channelId": CH,
+                                                                                  "channelTitle": "채널", "tags": ["러닝", "마라톤"]},
+                                                           "topicDetails": {"topicCategories": ["https://en.wikipedia.org/wiki/Running"]}}],
+                                                 "nextPageToken": "p2"})
+            return httpx.Response(200, json={"items": [{"id": "abcdefghijk", "snippet": {"title": f"{self.person} {self.word} 좋아요 영상 2"}}]})
+        if url.path.endswith("/playlists"):
+            return httpx.Response(200, json={"items": [{"id": "PL1", "snippet": {"title": "내 목록"}}]})
+        if url.path.endswith("/playlistItems"):
+            return httpx.Response(200, json={"items": [{"snippet": {"title": f"{self.person} {self.word} 재생목록 영상", "resourceId": {"videoId": "zyxwvutsrqp"}}}]})
+        return httpx.Response(404)
+
+
+def app_with(tmp_path, google: FakeGoogle):
+    settings = make_settings(profile_dir=tmp_path, access_token=TOKEN)
+    lib = ProfileLibrary(tmp_path)
+    um = UserModelService(lib, UserModelBuilder(FakeClient()))
+    oauth = OAuthService(CLIENT, REDIRECT, transport=httpx.MockTransport(google.handler))
+    service = ConversationService(SessionStore(5, 600), settings)
+    app = create_app(settings, service, None, profiles=ProfileService(lib, enabled=True), usermodel=um, oauth=oauth)
+    return TestClient(app, raise_server_exceptions=False), lib, um, oauth
+
+
+def connect(client, name="A 계정"):
+    r = client.post("/api/oauth/youtube/start", json={"name": name, "return_to": "#operator"}, headers=AUTH)
+    assert r.status_code == 200, r.text
+    url = urlparse(r.json()["auth_url"])
+    q = {k: v[0] for k, v in parse_qs(url.query).items()}
+    return r.json()["slot_id"], q
+
+
+def wait_built(um, slot, timeout=10):
+    end = time.time() + timeout
+    while time.time() < end:
+        if um.job.status != "running" and um.model(slot) is not None:
+            return um.model(slot)
+        time.sleep(0.05)
+    raise AssertionError("model not built")
+
+
+def test_config_never_exposes_the_secret(tmp_path):
+    client, *_ = app_with(tmp_path, FakeGoogle())
+    c = client.get("/api/oauth/youtube/config", headers=AUTH).json()
+    assert c["configured"] and c["redirect_ok"] and c["scope"] == SCOPE and c["client_type"] == "installed"
+    assert "s3cr3t" not in json.dumps(c) and "watch_history" in c["not_available"]
+
+
+def test_start_builds_a_pkce_consent_url_bound_to_a_new_slot(tmp_path):
+    client, lib, *_ = app_with(tmp_path, FakeGoogle())
+    slot, q = connect(client)
+    assert slot in {s["id"] for s in lib.slots()}
+    assert q["scope"] == SCOPE and q["access_type"] == "offline" and q["code_challenge_method"] == "S256"
+    assert q["redirect_uri"] == REDIRECT and q["client_id"] == CLIENT.client_id and "client_secret" not in q
+    assert client.post("/api/oauth/youtube/start", json={"name": "x"}).status_code == 401  # app token still required
+
+
+def test_callback_exchanges_stores_token_privately_and_collects_into_that_slot(tmp_path):
+    google = FakeGoogle("A")
+    client, lib, um, _ = app_with(tmp_path, google)
+    slot, q = connect(client)
+    r = client.get(f"/api/oauth/youtube/callback?state={q['state']}&code=authcode", follow_redirects=False)  # no app token: browser redirect
+    assert r.status_code == 303 and r.headers["location"] == "/#operator?oauth=connected"
+    ex = google.token_requests[0]
+    assert ex["grant_type"] == "authorization_code" and ex["code_verifier"] and ex["redirect_uri"] == REDIRECT
+    path = TokenStore(lib.store(slot).dir).path
+    assert path.is_file() and oct(os.stat(path).st_mode & 0o777) == "0o600"
+    model = wait_built(um, slot)
+    assert model.interests
+    ev = um.store(slot).evidence()
+    assert {e.source_type for e in ev} == {"subscription", "liked_video", "playlist_item"}
+    assert all(e.collected_via == "oauth" and e.collected_at for e in ev)
+    liked = next(e for e in ev if e.source_id == VID)
+    assert liked.tags == ["러닝", "마라톤"] and liked.topic_categories == ["Running"]  # extracted signals kept
+    st = client.get("/api/oauth/youtube/status", headers=AUTH).json()["slots"][0]
+    assert st["connected"] and st["channel_title"] == "A의 채널" and st["last_sync"]["counts"]["liked_video"] == 2
+    assert "rt-" not in json.dumps(st) and "at-" not in json.dumps(st)  # tokens never leave the server
+    assert slot_kind(um, slot)[0] == "live"
+    # the state is single-use
+    again = client.get(f"/api/oauth/youtube/callback?state={q['state']}&code=authcode", follow_redirects=False)
+    assert "invalid_state" in again.headers["location"]
+
+
+def test_two_people_connect_into_separate_slots(tmp_path):
+    ga = FakeGoogle("A")
+    client, lib, um, oauth = app_with(tmp_path, ga)
+    a, qa = connect(client, "A")
+    client.get(f"/api/oauth/youtube/callback?state={qa['state']}&code=c1", follow_redirects=False)
+    wait_built(um, a)
+    ga.person = "B"  # the second person signs in with their own account
+    b, qb = connect(client, "B")
+    client.get(f"/api/oauth/youtube/callback?state={qb['state']}&code=c2", follow_redirects=False)
+    wait_built(um, b)
+    ta, tb = (um.store(s).evidence() for s in (a, b))
+    assert all(e.title.startswith("A ") or e.source_type == "subscription" for e in ta)
+    assert all(e.title.startswith("B ") or e.source_type == "subscription" for e in tb)
+    assert {e.title for e in ta}.isdisjoint({e.title for e in tb})
+    assert TokenStore(lib.store(a).dir).load()["refresh_token"] == "rt-A"
+    assert TokenStore(lib.store(b).dir).load()["refresh_token"] == "rt-B"
+
+
+def test_denied_or_unknown_state_never_stores_anything(tmp_path):
+    client, lib, *_ = app_with(tmp_path, FakeGoogle())
+    slot, q = connect(client)
+    r = client.get(f"/api/oauth/youtube/callback?state={q['state']}&error=access_denied", follow_redirects=False)
+    assert r.headers["location"].endswith("oauth=denied") and not TokenStore(lib.store(slot).dir).path.exists()
+    r = client.get("/api/oauth/youtube/callback?state=forged&code=x", follow_redirects=False)
+    assert r.headers["location"].endswith("oauth=invalid_state")
+
+
+def test_refresh_and_disconnect_make_the_data_cached(tmp_path):
+    google = FakeGoogle("A")
+    client, lib, um, _ = app_with(tmp_path, google)
+    slot, q = connect(client)
+    client.get(f"/api/oauth/youtube/callback?state={q['state']}&code=c", follow_redirects=False)
+    wait_built(um, slot)
+    store = TokenStore(lib.store(slot).dir)
+    tok = store.load()
+    tok["expires_at"] = 0
+    store.save(tok)
+    r = client.post(f"/api/oauth/youtube/{slot}/sync", headers=AUTH).json()
+    assert r["result"]["status"] == "ok" and google.token_requests[-1]["grant_type"] == "refresh_token"
+    google.refresh_ok = False
+    tok = store.load()
+    tok["expires_at"] = 0
+    store.save(tok)
+    r = client.post(f"/api/oauth/youtube/{slot}/sync", headers=AUTH).json()
+    assert r["result"] == {**r["result"], "status": "error", "error": "reconnect_required"}
+    client.delete(f"/api/oauth/youtube/{slot}", headers=AUTH)
+    assert "/revoke" in google.calls and not store.path.exists()
+    assert slot_kind(um, slot)[0] == "cached" and um.model(slot) is not None  # collected data kept, labelled CACHED
+
+
+def test_takeout_import_is_labelled_imported(tmp_path):
+    from tests.test_usermodel import extract
+    client, lib, um, _ = app_with(tmp_path, FakeGoogle())
+    r = client.post("/api/usermodel/import", content=json.dumps(extract()), headers=AUTH)
+    assert r.status_code == 202
+    slot = lib.active_id()
+    wait_built(um, slot)
+    assert {e.collected_via for e in um.store(slot).evidence()} == {"takeout"}
+    assert slot_kind(um, slot)[0] == "imported"

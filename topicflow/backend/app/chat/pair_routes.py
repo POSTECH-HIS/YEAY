@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ..config import Settings
 from ..replay.samples import samples
 from ..usermodel.service import UserModelService
-from .participants import AVAILABILITY_NOTES, Participant, PairSource, SlotSource, default_participants, split_id
+from .participants import AVAILABILITY_NOTES, Participant, PairSource, SlotSource, default_participants, slot_kind, split_id
 from .routes import SESSION_ID, to_session_out
 from .schemas import ErrorOut, SessionOut, TurnCreate
 from .service import ConversationService
@@ -35,8 +35,20 @@ MAX_EVIDENCE = 8
 class BindIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    kind: Literal["none", "imported", "demo"]
+    kind: Literal["none", "profile", "imported", "demo"]  # "imported" = older name of "profile" (a profile slot)
     ref: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+
+
+class VoiceAttachIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    voice_session_id: str = Field(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+
+
+class EnrollIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    participant: Literal["A", "B"]
 
 
 class PersonalizationIn(BaseModel):
@@ -77,7 +89,7 @@ def _interests(session: Session, viewer: str, speaker: str) -> list[dict]:
     return out
 
 
-def shared_out(session: Session, debug: bool, viewer: str) -> SessionOut:
+def shared_out(session: Session, debug: bool, viewer: str, voice: dict | None = None) -> SessionOut:
     out = to_session_out(session, debug and viewer == "operator", None)
     pair = PairSource(session.participants) if session.participants is not None else None
     suggestions = []
@@ -101,12 +113,20 @@ def shared_out(session: Session, debug: bool, viewer: str) -> SessionOut:
     return out.model_copy(update={
         "suggestions": suggestions,
         "participants": {s: {**p.public(), "interests": _interests(session, viewer, s)} for s, p in (session.participants or {}).items()},
-        "pair": connections, "join_code": session.join_code, "version": session.version,
+        "pair": connections, "join_code": session.join_code, "version": session.version, "voice": voice,
     })
 
 
-def add_shared_routes(app: FastAPI, service: ConversationService, usermodel: UserModelService, settings: Settings) -> None:
+def add_shared_routes(app: FastAPI, service: ConversationService, usermodel: UserModelService, settings: Settings,
+                      bridge=None, voice=None) -> None:
+    """bridge: chat/voice_bridge.VoiceBridge (None when Live Voice is off); voice: LiveVoiceService."""
     store = service.store
+
+    def vstate(session_id: str) -> dict | None:
+        return bridge.state(session_id) if bridge is not None else None
+
+    def sout(session: Session, viewer: str) -> SessionOut:
+        return shared_out(session, settings.debug, viewer, vstate(session.id))
     streams = {"open": 0}
     errors = {404: {"model": ErrorOut}, 422: {"model": ErrorOut}}
 
@@ -122,7 +142,8 @@ def add_shared_routes(app: FastAPI, service: ConversationService, usermodel: Use
         out = []
         for slot in usermodel.library.slots():
             model = usermodel.model(slot["id"])
-            out.append({"id": slot["id"], "name": slot["name"], "kind": "imported", "has_model": model is not None,
+            kind, via = slot_kind(usermodel, slot["id"])
+            out.append({"id": slot["id"], "name": slot["name"], "kind": kind, "collected_via": via, "has_model": model is not None,
                         "interest_count": len(model.interests) if model else 0})
         return out
 
@@ -130,8 +151,8 @@ def add_shared_routes(app: FastAPI, service: ConversationService, usermodel: Use
     async def options() -> dict:
         demo = samples()
         return {
-            "kinds": {k: {"available": k in ("imported", "demo", "none") and (k != "imported" or usermodel.enabled), "note": n}
-                      for k, n in AVAILABILITY_NOTES.items()},
+            "kinds": {k: {"available": k in ("demo", "none") or (usermodel.enabled and any(p["kind"] == k for p in profiles())),
+                          "note": n} for k, n in AVAILABILITY_NOTES.items()},
             "imported_disabled_reason": None if usermodel.enabled else "프로필 기능이 꺼져 있어요 (TOPICFLOW_ACCESS_TOKEN 미설정).",
             "profiles": profiles(),
             "demo": [{"key": k, "label": s.label, "description": s.description, "interest_count": len(s.model().interests)}
@@ -146,7 +167,7 @@ def add_shared_routes(app: FastAPI, service: ConversationService, usermodel: Use
         session.mode = "personalized"
         store.join_code(session)
         session.touch()
-        return shared_out(session, settings.debug, "operator")
+        return sout(session, "operator")
 
     @app.get("/api/shared/join/{code}", responses=errors)
     async def join(code: str = Path(pattern=r"^[0-9]{6}$")) -> dict:
@@ -154,7 +175,7 @@ def add_shared_routes(app: FastAPI, service: ConversationService, usermodel: Use
 
     @app.get("/api/shared/{session_id}", response_model=SessionOut, responses=errors)
     async def get(session_id: str = SESSION_ID, viewer: Viewer = Query("operator")) -> SessionOut:
-        return shared_out(shared(session_id), settings.debug, viewer)
+        return sout(shared(session_id), viewer)
 
     @app.put("/api/shared/{session_id}/participants/{speaker}", response_model=SessionOut, responses=errors)
     async def bind(body: BindIn, session_id: str = SESSION_ID, speaker: Literal["A", "B"] = Path(),
@@ -171,7 +192,7 @@ def add_shared_routes(app: FastAPI, service: ConversationService, usermodel: Use
             slot = next((x for x in profiles() if x["id"] == body.ref), None)
             if slot is None:
                 return JSONResponse({"detail": "unknown_profile" if usermodel.enabled else "profiles_disabled"}, status_code=404)  # type: ignore[return-value]
-            p = Participant(speaker=speaker, kind="imported", ref=slot["id"], label=slot["name"],
+            p = Participant(speaker=speaker, kind=slot["kind"], ref=slot["id"], label=slot["name"],
                             source=SlotSource(usermodel, slot["id"], slot["name"]))
         session.participants[speaker] = p  # type: ignore[index]
         session.last_link_signature = None
@@ -182,7 +203,33 @@ def add_shared_routes(app: FastAPI, service: ConversationService, usermodel: Use
         session.touch()
         if session.turns:
             await service.refresh(session_id)  # recommendations follow the new data now, not at the next turn
-        return shared_out(session, settings.debug, viewer)
+        return sout(session, viewer)
+
+    @app.post("/api/shared/{session_id}/voice", response_model=SessionOut, responses=errors)
+    async def attach_voice(body: VoiceAttachIn, session_id: str = SESSION_ID, viewer: Viewer = Query("operator")) -> SessionOut:
+        """Links a running Live Voice session (this phone's microphone) to the shared session: its committed
+        utterances become turns with automatic speaker attribution. No per-turn speaker choice anywhere."""
+        session = shared(session_id)
+        live = voice.sessions.get(body.voice_session_id) if voice is not None else None
+        if bridge is None or live is None:
+            return JSONResponse({"detail": "voice_session_not_found"}, status_code=404)  # type: ignore[return-value]
+        bridge.attach(session.id, body.voice_session_id, live.diarizer is not None)
+        return sout(session, viewer)
+
+    @app.post("/api/shared/{session_id}/enroll", response_model=SessionOut, responses=errors)
+    async def enroll(body: EnrollIn, session_id: str = SESSION_ID, viewer: Viewer = Query("operator")) -> SessionOut:
+        session = shared(session_id)
+        result = bridge.start_enrollment(session.id, body.participant) if bridge is not None else {"error": "voice_not_attached"}
+        if "error" in result:
+            return JSONResponse({"detail": result["error"]}, status_code=409)  # type: ignore[return-value]
+        return sout(session, viewer)
+
+    @app.delete("/api/shared/{session_id}/enroll", response_model=SessionOut, responses=errors)
+    async def reset_enroll(session_id: str = SESSION_ID, viewer: Viewer = Query("operator")) -> SessionOut:
+        session = shared(session_id)
+        if bridge is not None:
+            bridge.reset_enrollment(session.id)
+        return sout(session, viewer)
 
     @app.post("/api/shared/{session_id}/personalization", response_model=SessionOut, responses=errors)
     async def personalization(body: PersonalizationIn, session_id: str = SESSION_ID, viewer: Viewer = Query("operator")) -> SessionOut:
@@ -190,23 +237,23 @@ def add_shared_routes(app: FastAPI, service: ConversationService, usermodel: Use
         if not body.on:  # interest-based cards are no longer backed by the inputs: never keep them on screen
             session.suggestions = [s for s in session.suggestions if not (s.provenance or {}).get("verified", {}).get("interest")]
         session = await service.set_condition(session_id, "context_youtube" if body.on else "context_only", "A")
-        return shared_out(session, settings.debug, viewer)
+        return sout(session, viewer)
 
     @app.post("/api/shared/{session_id}/turns", response_model=SessionOut, responses=errors)
     async def add_turn(body: TurnCreate, session_id: str = SESSION_ID, viewer: Viewer = Query("operator")) -> SessionOut:
         shared(session_id)
         session = await service.add_turn(session_id, body.speaker, body.text, body.source)
-        return shared_out(session, settings.debug, viewer)
+        return sout(session, viewer)
 
     @app.post("/api/shared/{session_id}/refresh", response_model=SessionOut, responses=errors)
     async def refresh(session_id: str = SESSION_ID, viewer: Viewer = Query("operator")) -> SessionOut:
         shared(session_id)
-        return shared_out(await service.refresh(session_id), settings.debug, viewer)
+        return sout(await service.refresh(session_id), viewer)
 
     @app.post("/api/shared/{session_id}/reset", response_model=SessionOut, responses=errors)
     async def reset(session_id: str = SESSION_ID, viewer: Viewer = Query("operator")) -> SessionOut:
         shared(session_id)
-        return shared_out(service.reset_session(session_id), settings.debug, viewer)
+        return sout(service.reset_session(session_id), viewer)
 
     @app.get("/api/shared/{session_id}/evidence/{suggestion_id}", responses=errors)
     async def evidence(session_id: str = SESSION_ID, suggestion_id: str = Path(pattern=r"^[a-f0-9]{10}$"),
@@ -256,7 +303,7 @@ def add_shared_routes(app: FastAPI, service: ConversationService, usermodel: Use
                         return
                     if session.version > last:
                         last = session.version
-                        payload = shared_out(session, settings.debug, viewer).model_dump_json()
+                        payload = sout(session, viewer).model_dump_json()
                         yield f"event: session\ndata: {payload}\n\n"
                         continue
                     changed = await session.wait_change(last, STREAM_KEEPALIVE_S)

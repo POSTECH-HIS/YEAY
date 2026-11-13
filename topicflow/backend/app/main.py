@@ -16,6 +16,9 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .chat.pair_routes import add_shared_routes
+from .chat.voice_bridge import VoiceBridge
+from .youtube.oauth import ClientConfig, OAuthError, OAuthService
+from .youtube.routes import add_youtube_routes
 from .chat.routes import add_chat_routes
 from .chat.schemas import HealthOut, Limits
 from .chat.service import ConversationService
@@ -98,6 +101,17 @@ def _build_explore(settings: Settings, explore: ExploreService | None) -> tuple[
     return service, client, {"model": model, "endpoint": base}
 
 
+def _oauth_client(settings: Settings) -> ClientConfig | None:
+    path = settings.youtube_oauth_client_file
+    if path is None or not path.is_file():
+        return None
+    try:
+        return ClientConfig.load(path)
+    except (OAuthError, ValueError, OSError) as exc:
+        logging.getLogger("topicflow").warning("YouTube OAuth client file unusable: %s", type(exc).__name__)
+        return None
+
+
 def create_app(
     settings: Settings | None = None,
     service: ConversationService | None = None,
@@ -107,6 +121,7 @@ def create_app(
     explore: ExploreService | None = None,
     profiles: ProfileService | None = None,
     usermodel: UserModelService | None = None,
+    oauth: OAuthService | None = None,
 ) -> FastAPI:
     settings = settings or Settings.from_env()
     ollama: OllamaClient | None = None
@@ -141,6 +156,12 @@ def create_app(
     if voice is None:
         diar, diar_reason = build_diarizer(settings)
         voice = LiveVoiceService(settings, *build_engine(settings), diar=diar, diar_unavailable_reason=diar_reason)
+
+    # Term app: committed utterances of a voice session attached to a shared session become turns with automatic
+    # speaker attribution (chat/voice_bridge.py)
+    bridge = VoiceBridge(service)
+    voice.bus.subscribe(bridge.on_final)
+    voice.bus.subscribe_revisions(bridge.on_revision)
 
     cue, cue_client, cue_info = _build_cue(settings, cue)
     if cue is not None:
@@ -236,9 +257,13 @@ def create_app(
         )
 
     add_chat_routes(app, service, usermodel, settings)
-    add_shared_routes(app, service, usermodel, settings)
+    add_shared_routes(app, service, usermodel, settings, bridge, voice)
     add_profile_routes(app, profiles)
     add_usermodel_routes(app, usermodel)
+    if oauth is None:
+        oauth = OAuthService(_oauth_client(settings), settings.youtube_oauth_redirect_uri)
+    app.state.youtube_max_items = settings.youtube_oauth_max_items
+    add_youtube_routes(app, oauth, usermodel)
 
     add_voice_routes(app, voice, settings)
     add_cue_routes(app, cue, settings, cue_info)

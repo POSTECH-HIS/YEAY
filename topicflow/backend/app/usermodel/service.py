@@ -150,7 +150,18 @@ class UserModelService:
             raise SourceError("no_records")
         if self.library.active_id() is None:
             self.library.create(f"프로필 {len(self.library.slots()) + 1}")
-        store = self.store()
+        via = "takeout" if kind == "takeout" else "user_list" if kind == "user_provided" else "api_file"
+        now = _now()
+        for e in evidence:
+            e.collected_via, e.collected_at = via, now
+        self.import_evidence(self.library.active_id(), evidence)  # type: ignore[arg-type]
+        return kind
+
+    def import_evidence(self, slot: str, evidence: list[Evidence]) -> None:
+        """Merges new records into a slot's evidence and rebuilds that slot's model (upload or OAuth sync)."""
+        if self.job.status == "running":
+            raise Busy()
+        store = self.store(slot)
         assert store is not None
         merged = {e.evidence_id: e for e in store.evidence()}
         for e in evidence:
@@ -160,8 +171,7 @@ class UserModelService:
                 merged[e.evidence_id] = e
         if len(merged) > MAX_EVIDENCE:
             raise SourceError("too_many_records")
-        self._start(self.library.active_id(), list(merged.values()))  # type: ignore[arg-type]
-        return kind
+        self._start(slot, list(merged.values()))
 
     def rebuild(self) -> None:
         if self.job.status == "running":

@@ -1,7 +1,7 @@
 // Pure view logic for the term-project screens (phone + operator). Everything here is derived from the shared session
 // state the server sent; nothing is invented or animated without data.
 
-import type { DataSourceKind, PairConnection, SharedSession, Speaker, Suggestion } from '../api/client'
+import type { DataSourceKind, PairConnection, SharedSession, Speaker, Suggestion, Turn, VoiceLinkState } from '../api/client'
 
 // ---- event stream (text/event-stream read with fetch) ----
 
@@ -75,7 +75,7 @@ export interface TermRoute {
 }
 
 export function parseTermHash(hash: string): TermRoute | null {
-  const [view, id, who] = hash.replace(/^#/, '').split('/')
+  const [view, id, who] = hash.replace(/^#/, '').split('?')[0].split('/')
   if (view !== 'phone' && view !== 'operator') return null
   const sessionId = id && /^[A-Za-z0-9_-]{8,64}$/.test(id) ? id : null
   const speaker = who === 'A' || who === 'B' ? who : null
@@ -215,4 +215,41 @@ export function linkMarks(s: SharedSession | null): { turn: number; owner: Speak
     for (const t of it.connection.matched_turns) out.push({ turn: t, owner: it.participant, name: it.name ?? '비공개' })
   }
   return out
+}
+
+// ---- automatic speaker attribution ----
+
+
+const U_REASON: Record<string, string> = {
+  not_enrolled: '목소리 미등록',
+  multiple_speakers: '동시 발화',
+  unconfirmed_speaker: '화자 확인 중',
+  extra_speaker: '세 번째 목소리',
+  no_diarization: '화자 구분 꺼짐',
+  unknown: '확인 불가',
+}
+
+/** How a turn's speaker is shown: a participant, or an honest "unknown" with the voice number and reason. */
+export function speakerLabel(t: Turn): { text: string; tone: 'A' | 'B' | 'U'; detail: string } {
+  const conf = t.speaker_confidence != null ? ` · ${Math.round(t.speaker_confidence * 100)}%` : ''
+  const status = t.speaker_status === 'provisional' ? ' · 잠정' : ''
+  if (t.speaker === 'A' || t.speaker === 'B') {
+    return { text: t.speaker, tone: t.speaker, detail: t.source === 'asr' ? `자동${status}${conf}${t.revisions ? ' · 수정됨' : ''}` : '입력' }
+  }
+  const voice = t.voice ? `화자 ${t.voice}` : '?'
+  return { text: voice, tone: 'U', detail: `${U_REASON[t.speaker_reason ?? 'unknown'] ?? t.speaker_reason}${conf}` }
+}
+
+export function enrollmentDone(v: VoiceLinkState | null | undefined): Speaker[] {
+  return Object.values(v?.enrollment.mapping ?? {}) as Speaker[]
+}
+
+// ---- OAuth redirect result (#operator/<id>?oauth=connected) ----
+
+export function oauthResultMessage(hash: string): string | null {
+  const m = /[?&]oauth=([a-z_]+)/.exec(hash)
+  if (!m) return null
+  return { connected: 'YouTube 계정을 연결했어요. 데이터를 읽고 관심사를 분석하는 중이에요(몇 분).', denied: '연결을 취소했어요.',
+    invalid_state: '연결 요청이 만료되었어요. 다시 시도해 주세요.', scope_not_granted: 'YouTube 읽기 권한에 동의해야 연결돼요.',
+    token_exchange_failed: 'Google에서 인증 코드를 확인하지 못했어요. 다시 시도해 주세요.' }[m[1]] ?? `연결 실패 (${m[1]})`
 }

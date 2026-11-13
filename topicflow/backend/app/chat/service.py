@@ -153,7 +153,41 @@ class ConversationService:
         session.updated_at = utcnow()
         return session
 
-    async def add_turn(self, session_id: str, speaker: Speaker, text: str, source: TurnSource = "text") -> Session:
+    def append_turn(self, session_id: str, speaker: Speaker | str, text: str, source: TurnSource = "text",
+                    meta: dict | None = None) -> Session:
+        """Adds a turn without running a recommendation round (live voice: rounds run in the background,
+        one at a time per session, so transcription never waits for the LLM)."""
+        session = self.store.get(session_id)
+        clean = normalize_text(text)
+        if not clean:
+            raise InvalidTurn("empty_text")
+        if len(clean) > self.settings.max_turn_chars:
+            clean = clean[: self.settings.max_turn_chars]  # a long spoken utterance is kept (truncated), not dropped
+        if len(session.turns) >= self.settings.max_turns_per_session:
+            raise TurnLimitReached()
+        session.turns.append(Turn(speaker=speaker, text=clean, timestamp=utcnow(), source=source, **(meta or {})))  # type: ignore[arg-type]
+        session.updated_at = utcnow()
+        session.touch()
+        return session
+
+    async def background_round(self, session_id: str) -> None:
+        """Runs recommendation rounds for a session until it has caught up with its turns. At most one runner per
+        session; turns that arrive meanwhile are covered by the next round (the trigger policy decides if it runs)."""
+        session = self.store.get(session_id)
+        if session.round_running:
+            return
+        session.round_running = True
+        try:
+            while self.store.contains(session):
+                seen = len(session.turns)
+                await self._refresh_recommendations(session)
+                if len(session.turns) == seen:
+                    break
+        finally:
+            session.round_running = False
+
+    async def add_turn(self, session_id: str, speaker: Speaker | str, text: str, source: TurnSource = "text",
+                       meta: dict | None = None) -> Session:
         session = self.store.get(session_id)
         clean = normalize_text(text)
         if not clean:
@@ -163,11 +197,27 @@ class ConversationService:
         if len(session.turns) >= self.settings.max_turns_per_session:
             raise TurnLimitReached()
 
-        session.turns.append(Turn(speaker=speaker, text=clean, timestamp=utcnow(), source=source))
+        session.turns.append(Turn(speaker=speaker, text=clean, timestamp=utcnow(), source=source, **(meta or {})))  # type: ignore[arg-type]
         session.updated_at = utcnow()
         session.touch()  # other devices see the turn before the (slow) recommendation round
         await self._refresh_recommendations(session)
         return session
+
+    def revise_turn(self, session_id: str, utterance_id: str, speaker: str, meta: dict) -> bool:
+        """A later, better speaker attribution for a committed voice turn (same utterance id). The turn is updated in
+        place; recommendations already shown are not recomputed (the next round uses the new label)."""
+        session = self.store.get(session_id)
+        for t in session.turns:
+            if t.utterance_id == utterance_id:
+                if t.speaker == speaker and all(getattr(t, k) == v for k, v in meta.items()):
+                    return False
+                t.speaker = speaker  # type: ignore[assignment]
+                for k, v in meta.items():
+                    setattr(t, k, v)
+                t.revisions += 1
+                session.touch()
+                return True
+        return False
 
     async def set_mode(self, session_id: str, mode: RecommendationMode, profile_speaker: Speaker) -> Session:
         """Older clients: conversation -> context_only, personalized -> context_youtube."""

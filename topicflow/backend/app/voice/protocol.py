@@ -115,6 +115,7 @@ class UtteranceEvent(BaseModel):
     speaker: str | None = None  # "A" | "B" | "unknown" from diarization; None when diarization is off
     speaker_status: Literal["confirmed", "provisional", "unknown"] | None = None
     speaker_confidence: float | None = None
+    speaker_reason: str | None = None  # why "unknown" (multiple_speakers, unconfirmed_speaker, extra_speaker, ...); additive
     audio_start_ms: int | None = None  # audio time; None for text input
     audio_end_ms: int | None = None
     event_time: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))

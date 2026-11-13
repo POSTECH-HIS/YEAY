@@ -6,6 +6,9 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 Speaker = Literal["A", "B"]
+# A committed turn's speaker: a participant, or "U" when automatic speaker attribution could not say who it was (no
+# voice enrollment yet, overlapping speech, an unregistered voice). Never guessed from turn order.
+TurnSpeaker = Literal["A", "B", "U"]
 TurnSource = Literal["text", "asr"]  # "asr" reserved for the upcoming Qwen3-ASR input path
 SuggestionType = Literal["deepening", "bridging", "transition"]
 RecommendationStatus = Literal["ok", "skipped", "error"]
@@ -29,10 +32,17 @@ class TurnCreate(BaseModel):
 
 
 class Turn(BaseModel):
-    speaker: Speaker
+    speaker: TurnSpeaker
     text: str
     timestamp: datetime
     source: TurnSource = "text"
+    # Automatic speaker attribution (asr turns from a voice session attached to a shared session; chat/voice_bridge.py)
+    utterance_id: str | None = None  # stable id of the voice utterance: speaker revisions update this turn
+    voice: str | None = None  # diarization voice in this voice session: "1" | "2" (first / second voice heard)
+    speaker_status: str | None = None  # confirmed | provisional | unknown (diarization)
+    speaker_confidence: float | None = None
+    speaker_reason: str | None = None  # why "U": not_enrolled | multiple_speakers | unconfirmed_speaker | extra_speaker | no_diarization
+    revisions: int = 0
 
 
 class Suggestion(BaseModel):
@@ -139,6 +149,7 @@ class SessionOut(BaseModel):
     pair: list[dict] | None = None  # shared session: deterministic A<->B interest connections
     join_code: str | None = None
     version: int = 0  # change counter (event stream)
+    voice: dict | None = None  # shared session: attached voice session + speaker enrollment (chat/voice_bridge.py)
     traces: list[dict] | None = None  # debug only: last recommendation rounds (retrieval, candidates, ranking)
     feedback: list[dict] | None = None  # debug only: suggestion feedback (research)
 

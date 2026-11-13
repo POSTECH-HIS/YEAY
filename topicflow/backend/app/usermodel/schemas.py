@@ -49,6 +49,10 @@ class Evidence(BaseModel):
     topic_categories: list[str] = Field(default_factory=list, max_length=10)  # API topicDetails (Wikipedia names)
     weight: int = 1  # raw records this evidence stands for (a repeated search / rewatch)
     extracted_topics: list[str] = Field(default_factory=list)  # canonical interest names assigned by the pipeline
+    # How the record reached the server: "oauth" (YouTube Data API with the person's consent), "takeout" (Google
+    # Takeout extract), "api_file" (a saved API response), "user_list" (typed by the person). None = older imports.
+    collected_via: str | None = None
+    collected_at: datetime | None = None
 
 
 class ConfidenceBreakdown(BaseModel):

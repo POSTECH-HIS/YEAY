@@ -450,6 +450,7 @@ class LiveVoiceSession:
             speaker=attribution.speaker_id if attribution else None,
             speaker_status=attribution.status if attribution else None,
             speaker_confidence=attribution.confidence if attribution else None,
+            speaker_reason=attribution.reason if attribution else None,
         )
         await self.send(
             "transcript.final",

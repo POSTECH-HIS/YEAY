@@ -1068,3 +1068,15 @@ circle.viz-turn--B, line.viz-turn--B { fill: var(--b); stroke: var(--b); }
 .viz-flow { stroke-width: 2; fill: none; }
 .viz-card rect { fill: var(--surface-2); stroke: var(--border); cursor: pointer; }
 .viz-card.is-selected rect { stroke: var(--primary); stroke-width: 2; }
+
+/* automatic speaker labels (term app) */
+.ph-spk { display: inline-block; min-width: 2.2em; padding: 1px 6px; border-radius: 6px; font-size: 0.8rem; font-weight: 600; text-align: center; background: var(--surface-2); color: var(--muted); }
+.ph-spk--A { background: var(--a-bg); color: var(--a); }
+.ph-spk--B { background: var(--b-bg); color: var(--b); }
+.ph-enroll { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: var(--radius); border: 1px dashed var(--border); background: var(--surface); }
+.ph-transcript { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 0.9rem; color: var(--muted); }
+.op-voice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+.ph-badge--live { background: var(--b-bg); color: var(--b); }
+.yt { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0 10px; }
+.yt .op-small { flex-basis: 100%; }
+.yt--compact .op-small { flex-basis: auto; }
