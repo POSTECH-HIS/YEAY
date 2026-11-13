@@ -141,7 +141,115 @@ export interface Session {
   profile_name: string | null
   context: ConversationContext | null
   traces: RoundTrace[] | null // debug only
+  flow?: Flow | null // presentation policy (backend topics/flow.py)
   feedback: { suggestion_id: string; topic: string; source: string; action: FeedbackAction; condition: Condition; turn_count: number; at: string }[] | null
+}
+
+export type FlowState = 'warming_up' | 'needs_help' | 'flowing' | 'steady'
+export interface Flow {
+  state: FlowState
+  reason: string
+}
+
+// ---- Scenario Replay (backend app/replay) ----
+export interface ReplayScenarioMeta {
+  id: string
+  letter: string
+  title: string
+  situation: string
+  turns: number
+  two_users: boolean
+}
+export interface SampleInterest {
+  name: string
+  categories: string[]
+  engagement: string
+  confidence: number
+  evidence_count: number
+  related_topics: string[]
+  confirmed: boolean
+  status: string
+}
+export interface ModelSummary {
+  key: string
+  label: string
+  synthetic: boolean
+  description: string
+  interests: SampleInterest[]
+}
+export interface ReplayLaneSpec {
+  id: string
+  label: string
+  condition: Condition
+  speaker: Speaker
+  model: string | null
+}
+export interface ReplayScenario extends Omit<ReplayScenarioMeta, 'turns'> {
+  goal: string
+  roles: Record<string, string>
+  turns: { speaker: Speaker; text: string }[]
+  expected: string[]
+  checks: string[]
+  lanes: ReplayLaneSpec[]
+  owner_model: ModelSummary
+  partner_model: ModelSummary | null
+  profile_available: boolean
+}
+export interface ReplayLink {
+  name: string
+  connection_type: string
+  matched_terms: string[]
+  matched_turns: number[]
+  eligible: boolean
+  excluded_reason: string | null
+  confidence: number
+  bridge: string | null
+}
+export interface ReplaySuggestion {
+  id: string | null
+  topic: string
+  type: SuggestionType
+  source: 'context' | 'youtube'
+  explanation: string | null
+  interest: string | null
+  connection_type: string | null
+  engagement: string | null
+}
+export interface ReplayLaneStep {
+  lane_id: string
+  ran: boolean
+  held: boolean
+  trigger: string | null
+  status: string | null
+  error_type: string | null
+  latency_ms: number | null
+  wall_ms: number
+  stages_ms: Record<string, number> | null
+  kept_shown: boolean
+  current_topic: string | null
+  transition: string | null
+  personalization: string | null
+  flow: Flow
+  suggestions: ReplaySuggestion[]
+  links: ReplayLink[]
+  candidates?: { topic: string; type: string | null; rejected: string | null; score: number | null }[] // debug only
+}
+export interface ReplayStep {
+  index: number
+  speaker: Speaker
+  text: string
+  lanes: ReplayLaneStep[]
+}
+export interface ReplayRun {
+  run_id: string
+  scenario_id: string
+  model: 'sample' | 'profile'
+  next_index: number
+  total: number
+  finished: boolean
+  lanes: { id: string; label: string; condition: Condition; speaker: Speaker; model_label: string | null }[]
+  steps: ReplayStep[]
+  checks: { check: string; passed: boolean }[] | null
 }
 
 export interface CompareItem {
@@ -341,6 +449,13 @@ export const api = {
   feedback: (id: string, suggestion_id: string, action: FeedbackAction) =>
     request<Session>('POST', `/sessions/${encodeURIComponent(id)}/feedback`, { suggestion_id, action }),
 
+  // Scenario Replay (real pipeline on prepared scripts)
+  replayLibrary: () => request<{ scenarios: ReplayScenarioMeta[]; profile_available: boolean }>('GET', '/replay/scenarios'),
+  replayScenario: (id: string) => request<ReplayScenario>('GET', `/replay/scenarios/${encodeURIComponent(id)}`),
+  replayCreate: (scenario_id: string, model: 'sample' | 'profile') => request<ReplayRun>('POST', '/replay/runs', { scenario_id, model }),
+  replayStep: (runId: string) => request<ReplayRun>('POST', `/replay/runs/${encodeURIComponent(runId)}/step`),
+  replayDelete: (runId: string) => request<void>('DELETE', `/replay/runs/${encodeURIComponent(runId)}`),
+
   // User Model of the active profile slot
   getUserModel: () => request<UserModelState>('GET', '/usermodel'),
   importUserData: (json: string) => request<UserModelState>('POST', '/usermodel/import', undefined, json),
@@ -384,6 +499,11 @@ const ERROR_MESSAGES: Record<string, string> = {
   interest_not_found: '관심사를 찾을 수 없어요. 새로고침해 주세요.',
   invalid_extract: 'TopicFlow 추출 파일 형식이 아니에요. takeout_extract.py로 만든 JSON을 선택해 주세요.',
   no_planned_search: '실행할 검색이 없어요.',
+  unknown_scenario: '시나리오를 찾을 수 없어요.',
+  unknown_run: '재생 기록이 만료되었어요. 다시 시작해 주세요.',
+  step_in_progress: '이전 발화를 처리하는 중이에요.',
+  finished: '시나리오가 끝났어요.',
+  profile_unavailable: '내 사용자 모델은 접근 토큰이 설정된 서버에서만 쓸 수 있어요.',
 }
 
 export function errorMessage(err: unknown): string {

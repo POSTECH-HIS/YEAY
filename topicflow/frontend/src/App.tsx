@@ -5,6 +5,8 @@ import { DebugPanel } from './components/DebugPanel'
 import { Header, type View } from './components/Header'
 import { CueSimulator } from './components/CueSimulator'
 import { LiveVoiceLab } from './components/LiveVoiceLab'
+import { LiveConversation } from './components/LiveConversation'
+import { ReplayView } from './components/ReplayView'
 import { ConditionControl } from './components/ConditionControl'
 import { UserModelView } from './components/UserModelView'
 import { SearchResults } from './components/SearchResults'
@@ -17,7 +19,7 @@ import { useConversation } from './hooks/useConversation'
 const ExplorerView = lazy(() => import('./components/explore/ExplorerView').then((m) => ({ default: m.ExplorerView })))
 const EvolutionView = lazy(() => import('./components/explore/EvolutionView').then((m) => ({ default: m.EvolutionView })))
 
-const VIEWS: View[] = ['voice', 'cue', 'explore', 'evolution', 'profile']
+const VIEWS: View[] = ['live', 'replay', 'voice', 'cue', 'explore', 'evolution', 'profile']
 
 export default function App() {
   const c = useConversation()
@@ -74,6 +76,10 @@ export default function App() {
         <Suspense fallback={<p className="empty">Cue Explorer 불러오는 중…</p>}>
           <ExplorerView />
         </Suspense>
+      ) : view === 'live' ? (
+        <LiveConversation c={c} health={health} />
+      ) : view === 'replay' ? (
+        <ReplayView />
       ) : view === 'cue' ? (
         <CueSimulator />
       ) : view === 'voice' ? (
