@@ -192,7 +192,7 @@ def shared_out(session: Session, debug: bool, viewer: str, voice: dict | None = 
         "participants": {s: {**p.public(), "interests": _interests(session, viewer, s)} for s, p in (session.participants or {}).items()},
         "pair": connections, "version": session.version, "voice": voice, "status": session.status,
         "live_status": live_status(session, recording), "ended_at": session.ended_at, "explain_focus": session.explain_focus,
-        "active": active,
+        "active": active, "generating": session.round_running,
     })
 
 

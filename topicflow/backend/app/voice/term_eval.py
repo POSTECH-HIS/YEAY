@@ -7,7 +7,7 @@ the phone uses.
     .venv/bin/python -m app.voice.term_eval data/diar_eval/ko_conv_1.wav [more.wav ...] --enroll BA --out term_eval.json
 
 Per file:
-  1. creates a shared session, opens a Live Voice WebSocket (token from TOPICFLOW_ACCESS_TOKEN / backend/.env), attaches it
+  1. creates a session ("새 세션": run it against a TEST server — it ends the server's active session), opens a Live Voice WebSocket (token from TOPICFLOW_ACCESS_TOKEN / backend/.env), attaches it
   2. enrollment in the given order (default "BA": B first, so the first voice the diarizer hears is B — proves that
      voice 1 is not assumed to be A): POST /enroll, then plays that person's first full turns from the file
      (>= 3 s) and waits until the server reports done/failed
@@ -81,7 +81,7 @@ class Player:
 
 
 async def run_file(base: str, ws_url: str, origin: str, token: str | None, path: Path, order: str, speed: float,
-                   binds: list[str] | None = None) -> dict:
+                   binds: list[str] | None = None, keep: bool = False) -> dict:
     import websockets
 
     meta = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
@@ -158,7 +158,7 @@ async def run_file(base: str, ws_url: str, origin: str, token: str | None, path:
     turns = [t for t in state["turns"] if t.get("utterance_id")]
     rows = []
     for t in turns:
-        f = finals.get(t["utterance_id"])
+        f = finals.get(t["utterance_id"].rsplit(":", 1)[-1])  # stored as "<voice session>:<utterance>" (one voice session here)
         if f is None:
             continue
         s, e = (f["start_ms"] - offset_ms) / 1000, (f["end_ms"] - offset_ms) / 1000
@@ -205,7 +205,11 @@ async def run_file(base: str, ws_url: str, origin: str, token: str | None, path:
         "rounds_applied": sum(1 for tr in (state.get("traces") or []) if tr.get("status") == "ok"),
         "wrong_examples": [{"ref": r["ref"], "got": r["speaker"], "status": r["status"], "kind": r["kind"]} for r in named if r["speaker"] != r["ref"]][:5],
     })
-    await http.delete(f"/api/shared/{sid}")
+    report["session_id"] = sid
+    if keep:
+        await http.post(f"/api/shared/{sid}/end")  # stays in the history (inspect it, restart the backend, ...)
+    else:
+        await http.delete(f"/api/shared/{sid}", params={"confirm": "erase"})  # leaves no evaluation data behind
     await http.aclose()
     return report
 
@@ -219,12 +223,13 @@ def main() -> None:
     p.add_argument("--speed", type=float, default=1.0)
     p.add_argument("--bind", action="append", default=[], help='participant data, e.g. --bind A=demo:demo_a --bind B=profile:<slot id>')
     p.add_argument("--out", type=Path)
+    p.add_argument("--keep", action="store_true", help="keep the session (ended) in the history instead of erasing it")
     a = p.parse_args()
     token = Settings.from_env().access_token
     ws = a.base.replace("http", "ws", 1) + "/api/voice/ws"
     out = []
     for f in a.files:
-        r = asyncio.run(run_file(a.base, ws, a.origin or a.base, token, f, a.enroll, a.speed, a.bind))
+        r = asyncio.run(run_file(a.base, ws, a.origin or a.base, token, f, a.enroll, a.speed, a.bind, a.keep))
         print(json.dumps(r, ensure_ascii=False))
         out.append(r)
     if a.out:

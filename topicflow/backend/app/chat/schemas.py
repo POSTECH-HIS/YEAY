@@ -101,6 +101,7 @@ class SessionOut(BaseModel):
     ended_at: datetime | None = None
     active: bool = False  # the session every device shows
     explain_focus: str | None = None  # suggestion the dashboard is asked to explain
+    generating: bool = False  # a recommendation round is running in the background (live voice)
     version: int = 0  # change counter (event stream)
     voice: dict | None = None  # shared session: attached voice session + speaker enrollment (chat/voice_bridge.py)
     traces: list[dict] | None = None  # debug only: last recommendation rounds (retrieval, candidates, ranking)

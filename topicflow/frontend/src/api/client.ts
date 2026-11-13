@@ -2,7 +2,7 @@
 
 import { authHeaders, reportUnauthorized } from './auth'
 
-export { accessToken, needsTokenGate, onUnauthorized, phonePass } from './auth'
+export { accessToken, deviceToken, needsTokenGate, onUnauthorized } from './auth'
 
 export type Speaker = 'A' | 'B'
 export type TurnSource = 'text' | 'asr' // 'asr': voice turns from the phone (chat/voice_bridge.py)
@@ -17,7 +17,9 @@ export interface Turn {
   timestamp: string
   source: TurnSource
   // automatic speaker attribution (voice turns of a shared session, backend chat/voice_bridge.py)
-  utterance_id?: string | null
+  utterance_id?: string | null // stable segment id "<voice session>:<utterance>"
+  start_ms?: number | null
+  end_ms?: number | null
   voice?: string | null // "1" | "2": first / second voice the diarizer registered in this voice session
   speaker_status?: 'confirmed' | 'provisional' | 'unknown' | null
   speaker_confidence?: number | null
@@ -48,7 +50,8 @@ export interface Suggestion {
 
 // ---- shared (multi-device) session, backend chat/pair_routes.py ----
 export type DataSourceKind = 'live' | 'imported' | 'cached' | 'demo' | 'none'
-export type Viewer = 'A' | 'B' | 'operator'
+// phone: the shared phone in front of both people (private real interests are not named); operator: the dashboard
+export type Viewer = 'phone' | 'operator'
 
 export interface ProvenanceInterest {
   participant: Speaker | null
@@ -93,6 +96,7 @@ export interface ParticipantInterest {
   related_topics: string[]
   confirmed: boolean
   visibility: 'private' | 'shareable'
+  validation: Validation | null
 }
 
 export interface PairConnection {
@@ -112,18 +116,26 @@ export interface VoiceLinkState {
   enrollment: { mapping: Record<string, Speaker>; enrolling: Speaker | null; status: 'idle' | 'listening' | 'done' | 'failed'; message: string | null; heard: Record<string, number> }
 }
 
+export type Validation = 'confirmed' | 'rejected' | 'unsure'
+export type LiveStatus = 'created' | 'ready' | 'recording' | 'paused' | 'ended' | 'archived'
+
 export interface SharedSession extends Session {
   voice: VoiceLinkState | null
   participants: Record<Speaker, ParticipantInfo> | null
   pair: PairConnection[] | null
-  join_code: string | null
+  status: 'active' | 'ended' | 'archived'
+  live_status: LiveStatus
+  ended_at: string | null
+  active: boolean // the session every device shows
+  explain_focus: string | null // suggestion the dashboard is asked to explain
+  generating: boolean // a recommendation round is running
   version: number
 }
 
 export interface SharedOptions {
   kinds: Record<DataSourceKind, { available: boolean; note: string }>
   imported_disabled_reason: string | null
-  profiles: { id: string; name: string; kind: 'imported'; has_model: boolean; interest_count: number }[]
+  profiles: { id: string; name: string; kind: 'live' | 'cached' | 'imported'; has_model: boolean; interest_count: number; validated_count: number; revision: number | null }[]
   demo: { key: string; label: string; description: string; interest_count: number }[]
 }
 
@@ -162,6 +174,7 @@ export interface RecommendationInfo {
   condition: Condition
   trigger: string | null
   held: boolean
+  model_versions?: Record<string, { kind: DataSourceKind; ref: string | null; label: string | null; revision: number | null }> | null
 }
 
 export type Personalization = 'used' | 'no_profile' | 'no_relevant_interest' | 'insufficient_data' | 'not_applicable'
@@ -269,6 +282,8 @@ export interface UserInterest {
   last_seen: string | null
   recency_days: number | null
   user_confirmed: boolean
+  validation: Validation | null
+  validated_at: string | null
   status: 'active' | 'disabled'
   visibility: 'private' | 'shareable'
   origin: 'inferred' | 'manual'
@@ -320,6 +335,7 @@ export interface YouTubeSlotStatus {
 
 export interface UserModel {
   version: 2
+  revision: number
   created_at: string
   updated_at: string
   sources: { source_type: SourceType; available: boolean; records: number; note: string }[]
@@ -369,6 +385,7 @@ export interface InterestPatch {
   participation_confirmed?: boolean
   status?: 'active' | 'disabled'
   visibility?: 'private' | 'shareable'
+  validation?: Validation | 'clear'
 }
 
 export interface InterestCreate {
@@ -376,6 +393,57 @@ export interface InterestCreate {
   categories: Category[]
   related_topics?: string[]
   participation_confirmed?: boolean
+}
+
+export interface SessionSummary {
+  id: string
+  status: 'active' | 'ended' | 'archived'
+  created_at: string
+  updated_at: string
+  ended_at: string | null
+  condition: Condition
+  participants: Record<Speaker, { kind: DataSourceKind; ref: string | null; label: string | null }>
+  turn_count: number
+  recommendation_count: number
+  current_topic: string | null
+  active: boolean
+}
+
+export interface SessionRecord {
+  session_id: string
+  status: 'active' | 'ended' | 'archived'
+  turns: Turn[]
+  recommendations: { id: string; created_at: string; based_on_turn_count: number; status: 'shown' | 'replaced'; model_versions: RecommendationInfo['model_versions']; suggestion: Suggestion }[]
+  events: { at: string; kind: string; detail: string | null }[]
+}
+
+export interface MapInterest {
+  id: string
+  name: string
+  confidence: number
+  validation: Validation | null
+  categories: string[]
+  evidence_count: number
+}
+
+/** The Interest Map of one suggestion (backend GET /api/shared/{id}/explanation/{sid}): stored data only. */
+export interface Explanation {
+  suggestion: { id: string; topic: string; type: string; explanation: string | null; created_at: string | null; status: string }
+  conversation: { n: number; speaker: string; text: string }[]
+  used_interest: (ProvenanceInterest & { id: string; validation?: Validation | null; validation_now: Validation | null; records: EvidenceRecord[] }) | null
+  partner_link: ProvenanceInterest['partner_link'] | null
+  people: Record<Speaker, { label: string | null; kind: DataSourceKind; revision_now: number | null; revision_used: number | null; long_term: MapInterest[]; rejected: string[] }>
+  model_versions: RecommendationInfo['model_versions']
+  unverified_claims: string[]
+  basis: string | null
+}
+
+export interface DeviceInfo {
+  id: string
+  label: string
+  created_at: string
+  last_seen: string | null
+  revoked_at: string | null
 }
 
 export interface Health {
@@ -432,10 +500,23 @@ export const api = {
   health: () => request<Health>('GET', '/health'),
   // Shared session (phone + operator screen)
   sharedOptions: () => request<SharedOptions>('GET', '/shared/options'),
+  sharedActive: () => request<{ session_id: string | null }>('GET', '/shared/active'),
+  sharedList: (includeArchived = false) => request<{ active_session_id: string | null; sessions: SessionSummary[] }>('GET', `/shared?include_archived=${includeArchived}`),
   sharedCreate: () => request<SharedSession>('POST', '/shared'),
-  sharedEnd: (id: string) => request<void>('DELETE', `/shared/${encodeURIComponent(id)}`),
-  sharedJoin: (code: string, as: Speaker) =>
-    request<{ session_id: string; phone_token?: string }>('GET', `/shared/join/${encodeURIComponent(code)}?as=${as}`),
+  sharedResume: (id: string) => request<SharedSession>('POST', `/shared/${encodeURIComponent(id)}/resume`),
+  sharedEnd: (id: string) => request<SharedSession>('POST', `/shared/${encodeURIComponent(id)}/end`),
+  sharedArchive: (id: string) => request<SharedSession>('POST', `/shared/${encodeURIComponent(id)}/archive`),
+  sharedErase: (id: string) => request<void>('DELETE', `/shared/${encodeURIComponent(id)}?confirm=erase`),
+  sharedGet: (id: string, viewer: Viewer) => request<SharedSession>('GET', `/shared/${encodeURIComponent(id)}?viewer=${viewer}`),
+  sharedRecord: (id: string, viewer: Viewer) => request<SessionRecord>('GET', `/shared/${encodeURIComponent(id)}/history?viewer=${viewer}`),
+  sharedExplain: (id: string, suggestionId: string | null, viewer: Viewer) =>
+    request<SharedSession>('POST', `/shared/${encodeURIComponent(id)}/explain?viewer=${viewer}`, { suggestion_id: suggestionId }),
+  sharedExplanation: (id: string, suggestionId: string) =>
+    request<Explanation>('GET', `/shared/${encodeURIComponent(id)}/explanation/${encodeURIComponent(suggestionId)}`),
+  devicePairing: () => request<{ code: string; expires_in_s: number }>('POST', '/devices/pairing'),
+  devicePair: (code: string, label: string) => request<{ device_id: string; device_token: string; label: string }>('POST', '/devices/pair', { code, label }),
+  devices: () => request<{ devices: DeviceInfo[] }>('GET', '/devices'),
+  deviceRevoke: (id: string) => request<void>('DELETE', `/devices/${encodeURIComponent(id)}`),
   sharedBind: (id: string, speaker: Speaker, kind: 'none' | 'imported' | 'demo', ref: string | null, viewer: Viewer = 'operator') =>
     request<SharedSession>('PUT', `/shared/${encodeURIComponent(id)}/participants/${speaker}?viewer=${viewer}`, { kind, ref }),
   sharedAttachVoice: (id: string, voiceSessionId: string, viewer: Viewer) =>
@@ -447,7 +528,6 @@ export const api = {
   sharedTurn: (id: string, speaker: Speaker, text: string, source: TurnSource, viewer: Viewer) =>
     request<SharedSession>('POST', `/shared/${encodeURIComponent(id)}/turns?viewer=${viewer}`, { speaker, text, source }),
   sharedRefresh: (id: string, viewer: Viewer) => request<SharedSession>('POST', `/shared/${encodeURIComponent(id)}/refresh?viewer=${viewer}`),
-  sharedReset: (id: string, viewer: Viewer) => request<SharedSession>('POST', `/shared/${encodeURIComponent(id)}/reset?viewer=${viewer}`),
   sharedEvidence: (id: string, suggestionId: string, viewer: Viewer) =>
     request<SuggestionEvidence>('GET', `/shared/${encodeURIComponent(id)}/evidence/${encodeURIComponent(suggestionId)}?viewer=${viewer}`),
 
@@ -478,7 +558,10 @@ export const api = {
 
 const ERROR_MESSAGES: Record<string, string> = {
   network_error: '서버에 연결할 수 없어요. 백엔드가 실행 중인지 확인해 주세요.',
-  session_not_found: '세션이 만료되었어요. 새 대화를 시작해 주세요.',
+  session_not_found: '세션을 찾을 수 없어요 (삭제되었을 수 있어요).',
+  session_ended: '이미 끝난 세션이라 바꿀 수 없어요. 기록으로만 볼 수 있어요.',
+  invalid_code: '연결 코드가 맞지 않거나 만료되었어요. 대시보드에서 새 코드를 받아 주세요.',
+  device_not_found: '기기를 찾을 수 없어요.',
   empty_text: '내용을 입력해 주세요.',
   text_too_long: '발화가 너무 길어요.',
   turn_limit_reached: '이 대화의 최대 발화 수에 도달했어요. 새 대화를 시작해 주세요.',

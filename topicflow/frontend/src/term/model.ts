@@ -1,7 +1,7 @@
 // Pure view logic for the term-project screens (phone + operator). Everything here is derived from the shared session
 // state the server sent; nothing is invented or animated without data.
 
-import type { DataSourceKind, PairConnection, SharedSession, Speaker, Suggestion, Turn, VoiceLinkState } from '../api/client'
+import type { DataSourceKind, LiveStatus, SharedSession, Speaker, Suggestion, Turn, Validation, VoiceLinkState } from '../api/client'
 
 // ---- event stream (text/event-stream read with fetch) ----
 
@@ -56,27 +56,53 @@ export const CATEGORY_LABEL: Record<string, string> = {
   lifestyle: '라이프스타일',
 }
 
-export const PAIR_LABEL: Record<PairConnection['kind'], string> = { same: '같은 관심사', bridge: '연결되는 관심사', category: '같은 분야' }
-
-// ---- routes: #phone/<id>/<A|B>, #operator/<id> ----
-
-export interface TermRoute {
-  view: 'phone' | 'operator' | 'profile'
-  sessionId: string | null
-  speaker: Speaker | null
+export const LIVE_STATUS_LABEL: Record<LiveStatus, string> = {
+  created: '준비 전',
+  ready: '대화 준비 완료',
+  recording: '듣는 중',
+  paused: '일시정지',
+  ended: '종료됨',
+  archived: '보관됨',
 }
 
-export function parseTermHash(hash: string): TermRoute | null {
-  const [view, id, who] = hash.replace(/^#/, '').split('?')[0].split('/')
-  if (view === 'profile') return { view, sessionId: null, speaker: null }
-  if (view !== 'phone' && view !== 'operator') return null
-  const sessionId = id && /^[A-Za-z0-9_-]{8,64}$/.test(id) ? id : null
-  const speaker = who === 'A' || who === 'B' ? who : null
-  return { view, sessionId, speaker }
+export const VALIDATION_LABEL: Record<Validation, string> = { confirmed: '맞아요', rejected: '아니에요', unsure: '잘 모르겠어요' }
+
+// ---- routes ----
+// phone:    #phone (대화) · #phone/history[/<session>] · #phone/profile
+// operator: #operator (진행) · #operator/explain/<suggestion> · #operator/history[/<session>] · #operator/profile · #operator/devices
+// No route carries "the current session": that is the server's active session, so a reload can never lose it.
+
+export const PHONE_TABS = ['live', 'history', 'profile'] as const
+export const OPERATOR_TABS = ['live', 'explain', 'history', 'profile', 'devices'] as const
+export type PhoneTab = (typeof PHONE_TABS)[number]
+export type OperatorTab = (typeof OPERATOR_TABS)[number]
+
+export interface TermRoute {
+  view: 'phone' | 'operator'
+  tab: string
+  id: string | null // a history session or the suggestion to explain
+  session?: string | null // explain: the session the suggestion belongs to (?s=…; default: the active session)
+}
+
+const ID = /^[A-Za-z0-9_-]{8,64}$/
+
+export function parseTermHash(hash: string): TermRoute {
+  const [path, query = ''] = hash.replace(/^#/, '').split('?')
+  const [view, tab, id] = path.split('/')
+  const session = new URLSearchParams(query).get('s')
+  if (view === 'profile') return { view: 'operator', tab: 'profile', id: null } // older link
+  if (view === 'phone') {
+    return { view, tab: (PHONE_TABS as readonly string[]).includes(tab) ? tab : 'live', id: id && ID.test(id) ? id : null }
+  }
+  return {
+    view: 'operator', tab: (OPERATOR_TABS as readonly string[]).includes(tab) ? tab : 'live', id: id && ID.test(id) ? id : null,
+    session: session && ID.test(session) ? session : null,
+  }
 }
 
 export function termHash(r: TermRoute): string {
-  return `#${r.view}${r.sessionId ? `/${r.sessionId}` : ''}${r.view === 'phone' && r.sessionId && r.speaker ? `/${r.speaker}` : ''}`
+  const base = `#${r.view}${r.tab !== 'live' ? `/${r.tab}` : ''}${r.tab !== 'live' && r.id ? `/${r.id}` : ''}`
+  return r.session ? `${base}?s=${r.session}` : base
 }
 
 // ---- cards ----
@@ -94,15 +120,16 @@ export interface CardView {
   unverified: string[]
 }
 
-export function cardView(s: Suggestion, viewer: Speaker | 'operator'): CardView {
+export function cardView(s: Suggestion): CardView {
   const p = s.provenance
   const it = p?.verified.interest ?? null
   const owner = (it?.participant ?? null) as Speaker | null
-  const ownerLabel = !it ? '대화' : owner === viewer ? '내 관심사' : it.redacted ? `${owner}의 관심사(비공개)` : `${owner}의 관심사`
+  const ownerLabel = !it ? '대화에서' : it.redacted ? `${owner}의 관심사 (비공개)` : `${owner}의 관심사`
+  const other = owner === 'A' ? 'B' : 'A'
   const partner = it?.partner_link
     ? it.partner_link.kind === 'same'
-      ? `두 사람 모두 '${it.partner_link.partner_interest}'`
-      : `상대의 '${it.partner_link.partner_interest}'와 연결 (${it.partner_link.bridge ?? ''})`
+      ? `${other}도 '${it.partner_link.partner_interest}'에 관심이 있어요`
+      : `${other}의 '${it.partner_link.partner_interest}'와 연결돼요 (${it.partner_link.bridge ?? ''})`
     : null
   return {
     id: s.id,
@@ -118,7 +145,17 @@ export function cardView(s: Suggestion, viewer: Speaker | 'operator'): CardView 
   }
 }
 
-// ---- demo progress (Phase 6 steps, from real state) ----
+/** Cards in a stable order: cards still recommended keep their place, new ones go to the end (max 3), so a new round
+ *  never moves the card someone is reading. Returns the ids to show and which of them are new. */
+export function stableCards(previous: string[], next: Suggestion[], max = 3): { ids: string[]; fresh: Set<string> } {
+  const nextIds = next.map((s) => s.id ?? s.topic)
+  const kept = previous.filter((id) => nextIds.includes(id))
+  const added = nextIds.filter((id) => !kept.includes(id))
+  const ids = [...kept, ...added].slice(0, max)
+  return { ids, fresh: new Set(added.filter((id) => ids.includes(id))) }
+}
+
+// ---- demo progress (from real state) ----
 
 export interface DemoStep {
   key: string
@@ -143,46 +180,6 @@ export function demoSteps(s: SharedSession | null): DemoStep[] {
     { key: 'suggestions', label: '개인화 추천', done: personal.length > 0, detail: `${s?.suggestions.length ?? 0}개 중 관심사 기반 ${personal.length}개` },
     { key: 'evidence', label: '추천 근거', done: (s?.suggestions ?? []).some((x) => (x.provenance?.verified.conversation.length ?? 0) > 0), detail: '카드를 눌러 확인' },
   ]
-}
-
-// ---- Interest Universe layout ----
-
-export interface Bubble {
-  id: string
-  owner: Speaker
-  name: string
-  x: number
-  y: number
-  r: number
-  category: string
-  active: boolean // linked to a suggestion shown now
-  confidence: number
-  evidence: number
-}
-
-/** Two clusters (A left, B right); radius from confidence; deterministic positions (no random layout). */
-export function universe(s: SharedSession | null, width: number, height: number): Bubble[] {
-  const active = new Set<string>()
-  for (const x of s?.suggestions ?? []) {
-    const it = x.provenance?.verified.interest
-    if (it?.participant && it.interest_id) active.add(`${it.participant}:${it.interest_id}`)
-  }
-  const out: Bubble[] = []
-  for (const owner of ['A', 'B'] as Speaker[]) {
-    const list = s?.participants?.[owner]?.interests ?? []
-    const cx = owner === 'A' ? width * 0.25 : width * 0.75
-    const cy = height / 2
-    list.slice(0, 8).forEach((i, k) => {
-      const ring = k === 0 ? 0 : Math.min(height, width / 2) * 0.28
-      const angle = (k - 1) * ((2 * Math.PI) / Math.max(1, Math.min(7, list.length - 1))) - Math.PI / 2
-      out.push({
-        id: i.id, owner, name: i.name, category: i.categories[0] ?? 'lifestyle', confidence: i.confidence, evidence: i.evidence_count,
-        x: k === 0 ? cx : cx + ring * Math.cos(angle), y: k === 0 ? cy : cy + ring * Math.sin(angle),
-        r: 14 + 22 * Math.max(0, Math.min(1, i.confidence)), active: active.has(i.id),
-      })
-    })
-  }
-  return out
 }
 
 // ---- Live Topic Radar (timeline of topic spans over turns) ----
@@ -237,7 +234,27 @@ export function enrollmentDone(v: VoiceLinkState | null | undefined): Speaker[] 
   return Object.values(v?.enrollment.mapping ?? {}) as Speaker[]
 }
 
-// ---- OAuth redirect result (#operator/<id>?oauth=connected) ----
+// ---- what the phone should tell the person now (one line, from real state) ----
+
+export function phoneGuide(o: {
+  live: LiveStatus | null; mic: 'off' | 'starting' | 'on'; connection: string; voiceAvailable: boolean; enrolled: number
+  diarization: boolean | null; generating: boolean; bound: number
+}): string {
+  if (o.connection === 'reconnecting' || o.connection === 'connecting') return '서버에 다시 연결하는 중이에요. 대화 기록은 그대로 있어요.'
+  if (o.live === 'ended' || o.live === 'archived') return '끝난 세션이에요. 기록으로만 볼 수 있어요.'
+  if (!o.voiceAvailable) return '서버에서 음성 인식을 쓸 수 없어요. 대시보드를 확인해 주세요.'
+  if (o.mic === 'starting') return '마이크를 켜는 중이에요…'
+  if (o.mic === 'off') {
+    if (o.live === 'paused') return '대화가 일시정지되었어요. "대화 이어가기"를 누르면 다시 들어요.'
+    return o.bound === 0 ? '참가자 관심사가 아직 연결되지 않았어요. 대화만으로도 추천해요.' : '준비됐어요. "대화 시작"을 누르세요.'
+  }
+  if (o.diarization === false) return '자동 화자 구분을 쓸 수 없어 발화가 "확인 불가"로 표시돼요.'
+  if (o.enrolled < 2) return '처음 한 번, A와 B가 각자 목소리를 등록해 주세요.'
+  if (o.generating) return '대화를 바탕으로 주제를 고르는 중이에요…'
+  return '듣는 중이에요. 편하게 대화하세요.'
+}
+
+// ---- OAuth redirect result (#…?oauth=connected) ----
 
 export function oauthResultMessage(hash: string): string | null {
   const m = /[?&]oauth=([a-z_]+)/.exec(hash)

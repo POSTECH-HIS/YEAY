@@ -1,5 +1,7 @@
 import { useState, type ChangeEvent } from 'react'
+import { ValidationButtons } from './term/ProfileValidation'
 import { YouTubeConnect } from './term/YouTubeConnect'
+import { VALIDATION_LABEL } from '../term/model'
 import type { Category, Evidence, InterestPatch, ProfileSlot, UserInterest, UserModelState } from '../api/client'
 import { useUserModel } from '../hooks/useUserModel'
 import {
@@ -79,7 +81,7 @@ function DataImport({ state, busy, ops }: { state: UserModelState; busy: boolean
     <section className="panel">
       <h2>데이터 가져오기 · 연결 상태</h2>
       <h3>YouTube 계정 연결 (LIVE)</h3>
-      <YouTubeConnect slotId={state.active_id} returnTo="#profile" />
+      <YouTubeConnect slotId={state.active_id} returnTo="#operator/profile" />
       <h3>파일 가져오기 (IMPORTED)</h3>
       <ul className="steps">
         <li><b>Takeout 추출 파일</b>: 내 컴퓨터에서 <code>python3 takeout_extract.py takeout.zip -o youtube_extract.json</code> (시청·검색 기록, 구독)</li>
@@ -162,7 +164,7 @@ function InterestCard({ i, min, busy, evidence, onPatch, onRemove, onEvidence }:
       <div className="interest__head">
         <strong>{i.canonical_name}</strong>
         {i.origin === 'manual' && <span className="badge badge--muted">직접 추가</span>}
-        {i.user_confirmed && <span className="badge">확인함</span>}
+        {i.validation && <span className={`badge badge--${i.validation}`}>본인: {VALIDATION_LABEL[i.validation]}</span>}
         {i.status === 'disabled' && <span className="badge badge--muted">추천에 안 씀</span>}
         {i.visibility === 'shareable' && <span className="badge">상대와 공유 가능</span>}
         <span className={`conf conf--${band}`} title={br ? `${br.formula} (${br.weights_version})` : ''}>
@@ -185,8 +187,8 @@ function InterestCard({ i, min, busy, evidence, onPatch, onRemove, onEvidence }:
         )}
         <EvidenceList items={evidence} />
       </details>
+      <ValidationButtons value={i.validation} busy={busy} onAnswer={(v) => onPatch({ validation: v })} />
       <div className="interest__actions">
-        {!i.user_confirmed && <button type="button" className="link" disabled={busy} onClick={() => onPatch({ user_confirmed: true })}>맞아요</button>}
         {i.engagement_type !== 'confirmed_participation' ? (
           <button type="button" className="link" disabled={busy} title="영상만 보는 게 아니라 실제로 하고 있다면" onClick={() => onPatch({ participation_confirmed: true })}>직접 해요</button>
         ) : (

@@ -49,3 +49,35 @@ def test_korean_two_speaker_conversation_attribution():
     assert turns["correct"] == turns["attributed"]  # no wrong speaker on full turns
     assert r["der_model"]["der"] < 0.15
     assert {lab for lab, *_ in r["registered"]} == {"A", "B"}
+
+
+def test_voice_session_closed_before_any_audio_does_not_fail_diarization():
+    """A phone that starts and stops at once (no audio) used to make the worker step on an empty segment
+    (IndexError -> step_failed -> a "diarization_failed" error shown to the user)."""
+    import time
+    from dataclasses import replace
+
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+
+    settings = replace(SETTINGS, voice_enabled=True, diar_enabled=True, access_token=None, session_db_path=None)
+    with TestClient(create_app(settings)) as c:
+        for _ in range(900):  # STT + diarization worker load
+            st = c.get("/api/voice/status").json()
+            if st["stt"]["state"] != "loading" and st["diarization"].get("state") not in (None, "loading", "starting"):
+                break
+            time.sleep(0.1)
+        assert st["diarization"]["available"], st["diarization"]
+        with c.websocket_connect("/api/voice/ws") as ws:
+            ws.send_text(json.dumps({"type": "session.start", "protocol": 1, "sample_rate": 16000, "encoding": "pcm_s16le",
+                                     "channels": 1, "language": "ko", "diarization": True, "client": {"chunk_ms": 40}}))
+            events = []
+            while True:
+                e = ws.receive_json()
+                events.append(e)
+                if e["type"] == "session.ready":
+                    ws.send_text(json.dumps({"type": "session.stop"}))
+                if e["type"] == "session.stopped":
+                    break
+        assert not [e for e in events if e["type"] in ("session.error", "diarization.status")], events

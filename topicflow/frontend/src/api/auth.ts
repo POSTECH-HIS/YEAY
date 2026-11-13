@@ -22,41 +22,31 @@ export const accessToken = {
   },
 }
 
-// Phone pass: the 6-digit join code returns a pass scoped to one shared session and one participant, so a
-// phone never has to type the long access token. Used only on the #phone screen.
-const PASS_KEY = 'topicflow.phone_pass'
+// Device token: a phone is paired once with a 6-digit code from the operator screen (backend chat/devices.py) and
+// keeps this token; the laptop uses the access token. Either one authenticates every API call and the voice socket.
+const DEVICE_KEY = 'topicflow.device_token'
 
-export const phonePass = {
+export const deviceToken = {
   get(): string | null {
     try {
-      return localStorage.getItem(PASS_KEY)
+      return localStorage.getItem(DEVICE_KEY)
     } catch {
       return null
     }
   },
   set(token: string | null) {
     try {
-      if (token) localStorage.setItem(PASS_KEY, token)
-      else localStorage.removeItem(PASS_KEY)
+      if (token) localStorage.setItem(DEVICE_KEY, token)
+      else localStorage.removeItem(DEVICE_KEY)
     } catch {
       /* storage unavailable */
     }
   },
 }
 
-/** The phone screen prefers its pass (a stale access token typed earlier must not shadow it); every other screen
- *  uses only the access token (a pass would be refused there anyway). */
-export function pickToken(phoneScreen: boolean, pass: string | null, token: string | null): string | null {
-  return phoneScreen ? pass ?? token : token
-}
-
-function onPhoneScreen(): boolean {
-  return typeof location !== 'undefined' && location.hash.startsWith('#phone')
-}
-
-/** The bearer value this screen sends (HTTP header, and inside the Live Voice session.start). */
+/** The bearer value this browser sends (HTTP header, and inside the Live Voice session.start). */
 export function currentToken(): string | null {
-  return pickToken(onPhoneScreen(), phonePass.get(), accessToken.get())
+  return accessToken.get() ?? deviceToken.get()
 }
 
 /** Headers for a fetch: the Bearer token when one is stored, plus Content-Type for JSON bodies. */
@@ -68,7 +58,7 @@ export function authHeaders(json = false): Record<string, string> {
   return headers
 }
 
-// A 401 (or a phone pass refused with 403 "forbidden") from any API call or the shared-session event stream is reported here so a screen without its own
+// A 401 from any API call or the shared-session event stream is reported here so a screen without its own
 // token handling (the term app: #operator, #phone) can show the token form instead of a dead end.
 type Listener = () => void
 const listeners = new Set<Listener>()

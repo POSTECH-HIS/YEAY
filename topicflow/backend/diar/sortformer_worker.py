@@ -253,7 +253,7 @@ class Stream:
     def ready(self, final: bool = False) -> bool:
         avail = self._feats_available(final)
         if final:
-            return self.next_feat < avail
+            return self.total > 0 and self.next_feat < avail  # a session closed before any audio has nothing to flush
         return self.next_feat + self.chunk_feats + self.rc_feats <= avail
 
     def step(self, final: bool = False):

@@ -1,10 +1,9 @@
 import { useEffect, useState } from 'react'
-import { accessToken, api, needsTokenGate, onUnauthorized, type Health } from './api/client'
+import { accessToken, api, deviceToken, needsTokenGate, onUnauthorized, type Health } from './api/client'
 import { TokenGate } from './components/TokenGate'
-import { UserModelView } from './components/UserModelView'
-import { OperatorView } from './components/term/OperatorView'
-import { PhoneView } from './components/term/PhoneView'
-import { parseTermHash, type TermRoute } from './term/model'
+import { Dashboard } from './components/term/Dashboard'
+import { Pairing, PhoneApp } from './components/term/PhoneApp'
+import { parseTermHash } from './term/model'
 
 function useHash(): [string, (h: string) => void] {
   const [hash, setHash] = useState(() => window.location.hash)
@@ -20,17 +19,26 @@ function useHash(): [string, (h: string) => void] {
   return [hash, go]
 }
 
-// Three screens: the participant phone (#phone), the operator / demo screen on the laptop (#operator, default) and
-// the interest profiles (#profile: YouTube account connection, Takeout import, interest editing).
-function TermApp({ route, go }: { route: TermRoute; go: (h: string) => void }) {
+// Two apps on one server: the participants' phone (#phone…) and the MacBook dashboard (#operator…, default).
+// The phone authenticates with a device token from a one-time pairing code; the laptop with the access token.
+export default function App() {
+  const [hash, go] = useHash()
+  const route = parseTermHash(hash)
   const [health, setHealth] = useState<Health | null>(null)
   const [rejected, setRejected] = useState(false)
   useEffect(() => {
     api.health().then(setHealth, () => setHealth(null))
   }, [])
   useEffect(() => onUnauthorized(() => setRejected(true)), [])
-  // the phone never sees this form: it joins with the 6-digit code instead (PhoneView, backend chat/phone_pass.py)
-  if (route.view !== 'phone' && needsTokenGate(health?.auth_required, accessToken.get(), rejected)) {
+
+  if (route.view === 'phone') {
+    if (health?.auth_required && (rejected || !(deviceToken.get() ?? accessToken.get()))) {
+      return <div className="app app--phone"><Pairing /></div>
+    }
+    return <PhoneApp key="phone" route={route} go={go} health={health} />
+  }
+
+  if (needsTokenGate(health?.auth_required, accessToken.get(), rejected)) {
     return (
       <div className="app app--term">
         {/* full reload: every hook (shared session stream, Live Voice) starts again with the new token */}
@@ -38,32 +46,17 @@ function TermApp({ route, go }: { route: TermRoute; go: (h: string) => void }) {
       </div>
     )
   }
-  if (route.view === 'phone') return <PhoneView sessionId={route.sessionId} speaker={route.speaker} health={health} onRoute={go} />
   return (
     <div className="app app--term">
-      <nav className="term-nav" aria-label="화면">
+      <header className="term-nav">
         <strong>TopicFlow · 대화 주제 추천</strong>
-        <a href="#operator" aria-current={route.view === 'operator' ? 'page' : undefined}>진행 화면</a>
-        <a href="#phone">참가자 화면</a>
-        <a href="#profile" aria-current={route.view === 'profile' ? 'page' : undefined}>관심사 프로필</a>
         <span className={`status status--${health ? (health.llm === 'ok' ? 'ok' : 'warn') : 'off'}`}>
           <span className="status__dot" aria-hidden />
           {health ? (health.llm === 'ok' ? '모델 연결됨' : '모델 연결 안 됨') : '서버 연결 안 됨'}
+          {health && !health.voice ? ' · 음성 인식 꺼짐' : ''}
         </span>
-      </nav>
-      {route.view === 'profile' ? (
-        <main className="main main--scroll">
-          <UserModelView />
-        </main>
-      ) : (
-        <OperatorView sessionId={route.sessionId} health={health} onRoute={go} />
-      )}
+      </header>
+      <Dashboard key="operator" route={route} go={go} health={health} />
     </div>
   )
-}
-
-export default function App() {
-  const [hash, go] = useHash()
-  const route = parseTermHash(hash) ?? parseTermHash('#operator')!
-  return <TermApp key={route.view} route={route} go={go} />
 }

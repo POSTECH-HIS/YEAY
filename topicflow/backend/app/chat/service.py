@@ -133,6 +133,7 @@ class ConversationService:
         if session.round_running:
             return
         session.round_running = True
+        session.touch()  # every screen can show "추천을 고르는 중"
         try:
             while self.store.contains(session):
                 seen = len(session.turns)
@@ -141,6 +142,8 @@ class ConversationService:
                     break
         finally:
             session.round_running = False
+            if self.store.contains(session):
+                session.touch()
 
     async def add_turn(self, session_id: str, speaker: Speaker | str, text: str, source: TurnSource = "text",
                        meta: dict | None = None) -> Session:
