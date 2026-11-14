@@ -4,10 +4,10 @@
 //   추천 설명  the Interest Map of one suggestion — opens by itself when someone taps "왜?" on the phone
 //   기록       every stored session: transcript, recommendations, explain any past suggestion
 //   프로필     interest profiles: YouTube connection, import, validation, editing
-//   기기       pair a phone (one-time code), see and revoke paired phones
+//   기기       every phone that joined a session by QR code: state, session, revoke (QR itself: "휴대폰 연결" on 진행)
 // It follows the server's active session: a reload never changes the session; only "새 세션" does.
 
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, errorMessage, type DeviceInfo, type Health, type SharedOptions, type SharedSession, type Speaker } from '../../api/client'
 import { useActiveSession } from '../../hooks/useActiveSession'
 import { useSharedSession } from '../../hooks/useSharedSession'
@@ -15,6 +15,7 @@ import { DEMO_PERSONAS, DEMO_SCRIPT } from '../../term/demoScript'
 import { cardView, demoSteps, enrollmentDone, LIVE_STATUS_LABEL, oauthResultMessage, SOURCE_LABEL, speakerLabel, termHash, type TermRoute } from '../../term/model'
 import { UserModelView } from '../UserModelView'
 import { InterestMap } from './InterestMap'
+import { ConnectedPhones, MobileConnectModal } from './MobileConnect'
 import { SessionDetail, SessionList } from './SessionHistory'
 import { TopicRadar } from './Visuals'
 import { YouTubeConnect } from './YouTubeConnect'
@@ -51,17 +52,29 @@ function Overview({ s, sh, health, options, onNew, onEnd, creating }: {
   const done = enrollmentDone(v)
   const rec = s.recommendation
   const personal = s.condition !== 'context_only'
+  const phones = s.mobile ?? []
+  const [qr, setQr] = useState(false)
+  const closeQr = useCallback(() => setQr(false), [])
+  const revoke = (d: { id: string; label: string }) => {
+    if (window.confirm(`'${d.label}' 연결을 해제할까요? 그 휴대폰은 바로 접근이 끊기고, 다시 쓰려면 QR을 스캔해야 해요.`)) {
+      void api.deviceRevoke(d.id).catch((err) => window.alert(errorMessage(err)))
+    }
+  }
   return (
     <section className="ov" aria-label="개요">
       <div className="ov-card">
         <h3>세션 <span className={`chip chip--${s.live_status}`}>{LIVE_STATUS_LABEL[s.live_status]}</span></h3>
+        <p className="op-small">ID <code>{s.session_id}</code></p>
         <p className="op-small">{new Date(s.created_at).toLocaleString('ko-KR')} 시작 · 발화 {s.turns.length} · 연결 {sh.connection === 'live' ? '실시간' : sh.connection}</p>
-        <p className="op-small">휴대폰과 같은 세션을 보고 있어요. 새로고침해도 바뀌지 않아요.</p>
         <div className="ov-actions">
+          <button type="button" className="btn btn--small btn--primary" disabled={s.status !== 'active'} onClick={() => setQr(true)}>📱 휴대폰 연결</button>
           <button type="button" className="btn btn--small" disabled={creating} onClick={onNew}>새 세션</button>
           <button type="button" className="btn btn--small btn--ghost" onClick={onEnd}>세션 끝내기</button>
         </div>
+        <h4 className="ov-sub">휴대폰</h4>
+        <ConnectedPhones phones={phones} onRevoke={revoke} />
       </div>
+      {qr && <MobileConnectModal sessionId={s.session_id} phones={phones} onClose={closeQr} />}
       {(['A', 'B'] as Speaker[]).map((sp) => {
         const p = s.participants?.[sp]
         const prof = options?.profiles.find((x) => x.id === p?.ref)
@@ -77,7 +90,7 @@ function Overview({ s, sh, health, options, onNew, onEnd, creating }: {
       <div className="ov-card">
         <h3>음성</h3>
         {!health?.voice ? <p className="op-warn">서버 음성 인식이 꺼져 있어요.</p> : !v?.attached ? (
-          <p className="op-small">휴대폰에서 “대화 시작”을 누르면 음성이 연결돼요.</p>
+          <p className="op-small">{phones.length ? '휴대폰에서 “대화 시작”을 누르면 음성이 연결돼요.' : '먼저 “휴대폰 연결”로 QR을 띄워 휴대폰을 연결하세요.'}</p>
         ) : (
           <>
             <p className="op-small">{s.live_status === 'recording' ? '휴대폰 마이크로 듣는 중' : '마이크 연결 끊김 (휴대폰에서 다시 시작)'} · 자동 화자 구분 {v.diarization ? '켜짐' : '꺼짐'}</p>
@@ -167,11 +180,11 @@ function Live({ s, sh, onExplain }: { s: SharedSession; sh: Shared; onExplain: (
   )
 }
 
-function Devices() {
-  const [code, setCode] = useState<{ code: string; until: number } | null>(null)
+const DEVICE_STATE: Record<DeviceInfo['state'], string> = { active: '연결됨', revoked: '해제됨', expired: '만료됨', no_session: '다시 연결 필요' }
+
+function Devices({ currentSession }: { currentSession: string | null }) {
   const [list, setList] = useState<DeviceInfo[] | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [now, setNow] = useState(() => Date.now())
   const load = async () => {
     try {
       setList((await api.devices()).devices)
@@ -181,26 +194,26 @@ function Devices() {
   }
   useEffect(() => {
     void load() // eslint-disable-line react-hooks/set-state-in-effect -- fetch result
-    const t = window.setInterval(() => setNow(Date.now()), 1000)
-    return () => window.clearInterval(t)
   }, [])
-  const left = code ? Math.max(0, Math.round((code.until - now) / 1000)) : 0
   return (
     <section className="dev">
-      <h2>휴대폰 연결</h2>
-      <p>휴대폰에서 <code>http://localhost:8000/#phone</code>을 열고, 아래 코드를 한 번 입력하면 그 휴대폰이 연결돼요. 코드는 10분 동안 한 번만 쓸 수 있어요.</p>
-      <button type="button" className="btn" onClick={() => void api.devicePairing().then((r) => setCode({ code: r.code, until: Date.now() + r.expires_in_s * 1000 }), (e) => setError(errorMessage(e)))}>연결 코드 만들기</button>
-      {code && left > 0 && <p className="dev-code" aria-live="polite"><strong>{code.code}</strong> <span>{Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')} 남음</span></p>}
-      {code && left === 0 && <p className="op-warn">코드가 만료되었어요. 새로 만들어 주세요.</p>}
+      <h2>휴대폰</h2>
+      <p>휴대폰은 <b>진행</b> 탭의 <b>📱 휴대폰 연결</b>에서 QR 코드를 스캔해 한 세션에만 참여해요. 휴대폰에서는 그 세션의 대화·추천·기록만
+        볼 수 있고, 대시보드·다른 세션·프로필·기기 관리는 서버가 막아요. 연결은 정해진 시간이 지나면 만료되고, 여기서 바로 해제할 수 있어요.</p>
       {error && <p className="op-warn">{error}</p>}
-      <h3>연결된 기기</h3>
-      {!list ? <div className="skeleton" /> : list.length === 0 ? <p className="op-small">아직 없어요.</p> : (
+      {!list ? <div className="skeleton" /> : list.length === 0 ? <p className="op-small">아직 연결된 휴대폰이 없어요.</p> : (
         <ul className="dev-list">
           {list.map((d) => (
             <li key={d.id}>
-              <b>{d.label}</b> <span className="op-small">연결 {new Date(d.created_at).toLocaleString('ko-KR')} · 마지막 사용 {d.last_seen ? new Date(d.last_seen).toLocaleString('ko-KR') : '—'}</span>
-              {d.revoked_at ? <span className="chip">해제됨</span> : (
-                <button type="button" className="btn btn--small btn--ghost" onClick={() => window.confirm(`'${d.label}' 연결을 해제할까요? 그 휴대폰은 다시 코드를 입력해야 해요.`) && void api.deviceRevoke(d.id).then(load)}>연결 해제</button>
+              <span className={`ph-dot ph-dot--${d.online ? 'live' : 'idle'}`} aria-hidden />
+              <b>{d.label}</b> <span className="chip">{DEVICE_STATE[d.state]}</span>
+              <span className="op-small">
+                세션 {d.session_id ? `${d.session_id.slice(0, 8)}${d.session_id === currentSession ? ' (현재)' : ''}` : '—'} · 연결 {new Date(d.created_at).toLocaleString('ko-KR')}
+                {' '}· 마지막 사용 {d.last_seen ? new Date(d.last_seen).toLocaleString('ko-KR') : '—'}
+                {d.expires_at && d.state === 'active' ? ` · ${new Date(d.expires_at * 1000).toLocaleString('ko-KR')}까지` : ''}
+              </span>
+              {d.state === 'active' && (
+                <button type="button" className="btn btn--small btn--ghost" onClick={() => window.confirm(`'${d.label}' 연결을 해제할까요? 그 휴대폰은 다시 QR을 스캔해야 해요.`) && void api.deviceRevoke(d.id).then(load)}>연결 해제</button>
               )}
             </li>
           ))}
@@ -317,7 +330,7 @@ export function Dashboard({ route, go, health }: { route: TermRoute; go: (h: str
       )}
 
       {tab === 'profile' && <main className="main main--scroll"><UserModelView /></main>}
-      {tab === 'devices' && <main className="op"><Devices /></main>}
+      {tab === 'devices' && <main className="op"><Devices currentSession={sid} /></main>}
     </div>
   )
 }

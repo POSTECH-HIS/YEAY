@@ -401,8 +401,6 @@ button.ph-card__why { grid-column: 2; grid-row: 1 / span 2; min-width: 56px; min
 .lv-topic { margin: 0; font-size: 1.4rem; font-weight: 700; }
 .op-demo-box summary, details.op-panel summary { cursor: pointer; font-weight: 600; }
 .dev { max-width: 640px; display: flex; flex-direction: column; gap: 10px; }
-.dev-code strong { font-size: 2.6rem; letter-spacing: 0.3em; }
-.dev-code span { color: var(--muted); margin-left: 10px; }
 .dev-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .dev-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border); }
 
@@ -442,3 +440,27 @@ button.ph-card__why { grid-column: 2; grid-row: 1 / span 2; min-width: 56px; min
 .im-panels h3 { margin: 0 0 6px; font-size: 1rem; }
 .im-panels p { margin: 4px 0; }
 .im-records { margin: 6px 0 0; padding-left: 18px; color: var(--muted); font-size: 0.9rem; }
+
+/* ---- QR join (dashboard modal, phone scan prompt) ---- */
+.qr { display: block; width: 100%; height: auto; aspect-ratio: 1; image-rendering: pixelated; border-radius: 8px; }
+.qr-modal { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 16px; }
+.qr-modal__backdrop { position: absolute; inset: 0; border: 0; background: rgb(0 0 0 / 0.55); cursor: default; }
+.qr-modal__panel { position: relative; width: min(560px, 100%); max-height: calc(100dvh - 32px); overflow: auto; background: var(--surface);
+  color: var(--text); border: 1px solid var(--border); border-radius: 18px; padding: 20px 22px; display: grid; gap: 10px; text-align: center; }
+.qr-modal__panel h2 { margin: 0; font-size: 1.25rem; }
+.qr-modal__code { position: relative; width: min(420px, 70vh, 100%); margin: 4px auto; padding: 10px; background: #fff; border-radius: 14px; }
+.qr-modal__code.is-expired .qr { opacity: 0.15; }
+.qr-modal__overlay { position: absolute; inset: 0; display: grid; place-content: center; gap: 10px; color: #16181d; font-weight: 700; font-size: 1.2rem; }
+.qr-modal__overlay p { margin: 0; }
+.qr-modal__timer { margin: 0; font-size: 1.6rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.qr-modal__fallback { margin: 0; color: var(--muted); }
+.qr-modal__fallback strong { color: var(--text); font-size: 1.3rem; letter-spacing: 0.15em; font-variant-numeric: tabular-nums; }
+.qr-modal__done { display: grid; place-items: center; gap: 8px; padding: 30px 0; }
+.qr-modal__check { display: grid; place-items: center; width: 84px; height: 84px; border-radius: 50%; background: #16a34a; color: #fff; font-size: 3rem; }
+.qr-modal .ov-actions { justify-content: center; }
+.ov-sub { margin: 10px 0 4px; font-size: 0.8rem; color: var(--muted); }
+.dev-list--compact li { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ph-steps { text-align: left; margin: 0; padding-left: 1.3em; display: grid; gap: 6px; line-height: 1.5; color: var(--muted); }
+.ph-fallback { width: 100%; display: grid; gap: 8px; }
+.ph-fallback summary { cursor: pointer; color: var(--muted); font-size: 0.9rem; }
+.ph-fallback[open] { justify-items: center; }

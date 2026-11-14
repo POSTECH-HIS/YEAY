@@ -4,7 +4,8 @@
 // - a watchdog: the server sends a keepalive every 15 s, so 45 s of silence means a dead connection -> reconnect;
 // - coming back to the page (screen unlocked, tab shown) or back online reconnects at once instead of waiting;
 // - responses of this device's own actions are applied too (the newer version wins, whichever arrives first).
-// A dropped connection never ends or replaces the session: only "gone" (erased on the server) does.
+// A dropped connection never ends or replaces the session: only "gone" (erased on the server) does; "revoked"
+// (a phone disconnected on the dashboard) sends the phone back to the QR screen.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, ApiError, errorMessage, type SharedSession, type Speaker, type TurnSource, type Viewer } from '../api/client'
@@ -54,7 +55,7 @@ export function useSharedSession(sessionId: string | null, viewer: Viewer) {
             setError('접근이 거부되었어요. 이 기기를 다시 연결해 주세요.')
             return
           }
-          if (res.status === 404) {
+          if (res.status === 404 || res.status === 403) { // erased, or not this phone's session
             setConnection('gone')
             return
           }
@@ -76,6 +77,11 @@ export function useSharedSession(sessionId: string | null, viewer: Viewer) {
             for (const e of events) {
               if (e.event === 'gone') {
                 setConnection('gone')
+                return
+              }
+              if (e.event === 'revoked') { // this phone was disconnected on the dashboard (or its access expired)
+                reportUnauthorized()
+                setConnection('idle')
                 return
               }
               if (e.event === 'session') accept(JSON.parse(e.data) as SharedSession)

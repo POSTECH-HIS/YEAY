@@ -1,37 +1,66 @@
 // The participants' phone (#phone…): one phone lies between the two people and listens to both. Mobile-first: one
-// column, bottom tab bar, safe areas, large touch targets. Three tabs:
-//   대화    the server's active session — start / pause listening, one-time voice enrollment, the current topic and
-//           at most three suggestion cards (stable order; "왜?" opens a sheet and asks the dashboard to explain)
-//   기록    every session stored on the server: transcript and recommendations
-//   프로필  each person checks what was inferred from their YouTube data (맞아요 / 아니에요 / 잘 모르겠어요)
-// Nobody picks a speaker: the server attributes every utterance automatically (diarization + voice enrollment).
-// A reload, a locked screen or a lost connection never changes the session; only "새 세션" does.
+// column, bottom tab bar, safe areas, large touch targets. A phone joins ONE session by scanning the QR code on the
+// dashboard (#join=<token> -> a session-bound device token; the token leaves the URL at once) and then only has:
+//   대화    that session — start / pause listening, one-time voice enrollment, the current topic and at most three
+//           suggestion cards (stable order; "왜?" opens a sheet and asks the dashboard to explain)
+//   기록    that session's transcript and recommendations
+// No session list, no new session, no profiles, no Interest Map, no operator screens: the server refuses those for a
+// phone too (backend app/access.py). Nobody picks a speaker: the server attributes every utterance automatically.
+// A reload, a locked screen or a lost connection keeps the same session; a revoked or expired phone scans again.
 
 import { useEffect, useState } from 'react'
-import { api, deviceToken, errorMessage, type Health, type Speaker, type SuggestionEvidence } from '../../api/client'
-import { useActiveSession } from '../../hooks/useActiveSession'
+import { accessToken, api, deviceToken, errorMessage, type Health, type JoinOut, type Speaker } from '../../api/client'
+import { useMobileSession } from '../../hooks/useMobileSession'
 import { useLiveVoice } from '../../hooks/useLiveVoice'
 import { useSharedSession, type Connection } from '../../hooks/useSharedSession'
-import { cardView, enrollmentDone, LIVE_STATUS_LABEL, phoneGuide, SOURCE_LABEL, speakerLabel, stableCards, termHash, type CardView, type TermRoute } from '../../term/model'
+import { cardView, deviceLabel, enrollmentDone, LIVE_STATUS_LABEL, phoneGuide, SOURCE_LABEL, speakerLabel, stableCards, termHash, type CardView, type TermRoute } from '../../term/model'
 import { FLOW_LABEL, presentation } from '../../term/presentation'
-import { ProfileValidation } from './ProfileValidation'
-import { SessionDetail, SessionList } from './SessionHistory'
+import { SessionDetail } from './SessionHistory'
 
 const CONN: Record<Connection, string> = { idle: '오프라인', connecting: '연결 중', live: '실시간', reconnecting: '다시 연결 중', gone: '세션 없음' }
-const RECORD_LABEL: Record<string, string> = { watch_history: '시청 기록', search_history: '검색 기록', subscription: '구독', liked_video: '좋아요', playlist_item: '재생목록', user_provided: '직접 입력' }
 
-// ---------------------------------------------------------------- pairing (once per phone)
+// ---------------------------------------------------------------- joining (QR code, or the 6-digit fallback)
 
-export function Pairing() {
+const joins = new Map<string, Promise<JoinOut>>() // one request per token, even if a screen mounts twice
+
+async function join(by: { token: string } | { code: string }): Promise<void> {
+  const key = 'token' in by ? `t:${by.token}` : `c:${by.code}`
+  let attempt = joins.get(key)
+  if (!attempt) {
+    attempt = api.mobileJoin(by, deviceLabel(navigator.userAgent))
+    joins.set(key, attempt)
+  }
+  const out = await attempt
+  if (!accessToken.get() && deviceToken.get()) await api.mobileLeave().catch(() => undefined) // a previous connection ends
+  deviceToken.set(out.device_token)
+  window.location.reload() // every hook starts again with the new token, on #phone
+}
+
+/** Opened from the QR code: the join token is taken out of the address before anything else happens. */
+export function JoinScreen({ token }: { token: string }) {
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#phone`)
+    join({ token }).catch((err) => setError(errorMessage(err)))
+  }, [token])
+  if (error) return <ScanPrompt reason={error} />
+  return (
+    <main className="ph ph--center" aria-busy="true">
+      <h1 className="ph-title">대화에 연결하는 중…</h1>
+      <div className="skeleton" />
+    </main>
+  )
+}
+
+/** No access on this phone (never joined, disconnected on the dashboard, expired): scan the QR code again. */
+export function ScanPrompt({ reason }: { reason?: string | null }) {
   const [code, setCode] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const pair = async () => {
+  const byCode = async () => {
     setBusy(true)
     try {
-      const out = await api.devicePair(code, '휴대폰')
-      deviceToken.set(out.device_token)
-      window.location.reload() // every hook starts again with the new token
+      await join({ code })
     } catch (err) {
       setError(errorMessage(err))
       setBusy(false)
@@ -39,35 +68,34 @@ export function Pairing() {
   }
   return (
     <main className="ph ph--center">
-      <h1 className="ph-title">이 휴대폰 연결하기</h1>
-      <p className="ph-hint">노트북 대시보드의 <b>기기</b> 탭에서 받은 6자리 연결 코드를 입력하세요. 처음 한 번만 하면 돼요.</p>
-      <input className="ph-code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} placeholder="000000"
-        onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} aria-label="연결 코드" />
-      <button type="button" className="ph-primary" disabled={code.length !== 6 || busy} onClick={() => void pair()}>연결</button>
-      {error && <p className="ph-error" role="alert">{error}</p>}
+      <h1 className="ph-title">노트북 화면의 QR 코드를 스캔하세요</h1>
+      {reason && <p className="ph-error" role="alert">{reason}</p>}
+      <ol className="ph-steps">
+        <li>노트북 대시보드에서 <b>휴대폰 연결</b>을 누르면 QR 코드가 나와요.</li>
+        <li>휴대폰 카메라로 QR 코드를 비추고, 뜨는 링크를 여세요.</li>
+        <li>바로 대화 화면이 열려요. 주소를 입력할 필요가 없어요.</li>
+      </ol>
+      <details className="ph-fallback">
+        <summary>카메라를 쓸 수 없나요? 6자리 코드로 연결</summary>
+        <p className="ph-hint">QR 코드 아래에 보이는 6자리 숫자를 입력하세요.</p>
+        <input className="ph-code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} placeholder="000000"
+          onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} aria-label="연결 코드" />
+        <button type="button" className="ph-primary" disabled={code.length !== 6 || busy} onClick={() => void byCode()}>연결</button>
+        {error && <p className="ph-error" role="alert">{error}</p>}
+      </details>
     </main>
   )
 }
 
 // ---------------------------------------------------------------- "왜?" sheet
 
-function WhySheet({ c, sessionId, onClose, onExplain }: { c: CardView; sessionId: string; onClose: () => void; onExplain: () => void }) {
-  const [ev, setEv] = useState<SuggestionEvidence | null>(null)
-  const [evError, setEvError] = useState<string | null>(null)
+function WhySheet({ c, onClose, onExplain }: { c: CardView; onClose: () => void; onExplain: () => void }) {
   const [asked, setAsked] = useState(false)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
-  const loadEvidence = async () => {
-    if (!c.id) return
-    try {
-      setEv(await api.sharedEvidence(sessionId, c.id, 'phone'))
-    } catch (err) {
-      setEvError(errorMessage(err))
-    }
-  }
   return (
     <div className="sheet" role="dialog" aria-modal="true" aria-label={`왜 '${c.topic}'?`}>
       <button type="button" className="sheet__backdrop" aria-label="닫기" onClick={onClose} />
@@ -82,14 +110,7 @@ function WhySheet({ c, sessionId, onClose, onExplain }: { c: CardView; sessionId
             <ul className="ph-quotes">{c.turns.map((t) => <li key={t.n}><b>{t.speaker}</b> {t.text}</li>)}</ul>
           </>
         )}
-        {c.owner && !c.redacted && !ev && <button type="button" className="ph-link" onClick={() => void loadEvidence()}>근거가 된 YouTube 기록 보기</button>}
-        {ev && (
-          <div className="ph-evidence">
-            <p className="ph-small">{ev.note}{ev.evidence_total ? ` · 전체 ${ev.evidence_total}개 중 ${ev.records.length}개` : ''}</p>
-            <ul>{ev.records.map((r, i) => <li key={i}><span className="chip">{RECORD_LABEL[r.source_type] ?? r.source_type}</span> {r.title}{r.channel ? ` · ${r.channel}` : ''}</li>)}</ul>
-          </div>
-        )}
-        {evError && <p className="ph-error">{evError}</p>}
+        {c.owner && !c.redacted && <p className="ph-small">관심사의 근거(YouTube 기록)는 노트북 화면에서만 보여요.</p>}
         <button type="button" className="ph-secondary" disabled={asked} onClick={() => { onExplain(); setAsked(true) }}>
           {asked ? '노트북 화면에 근거 지도를 띄웠어요' : '노트북에서 근거 지도 보기'}
         </button>
@@ -101,9 +122,7 @@ function WhySheet({ c, sessionId, onClose, onExplain }: { c: CardView; sessionId
 
 // ---------------------------------------------------------------- live conversation
 
-function LiveConversation({ sessionId, health, onSessionChanged, onNewSession, creating }: {
-  sessionId: string; health: Health | null; onSessionChanged: () => void; onNewSession: () => Promise<boolean>; creating: boolean
-}) {
+function LiveConversation({ sessionId, health, label }: { sessionId: string; health: Health | null; label: string | null }) {
   const sh = useSharedSession(sessionId, 'phone')
   const s = sh.session
   const [lastSpeechAt, setLastSpeechAt] = useState<number | null>(null)
@@ -124,12 +143,11 @@ function LiveConversation({ sessionId, health, onSessionChanged, onNewSession, c
     if (v.sessionId && s?.status === 'active' && attachedVoice !== v.sessionId.slice(0, 6)) void attachVoice(v.sessionId)
   }, [v.sessionId, attachedVoice, attachVoice, s?.status])
 
-  // the session ended elsewhere (another device started a new one) or was erased: stop listening, find the active one
+  // the session ended on the dashboard or was erased: stop listening (this phone stays on its session's record)
   const over = sh.connection === 'gone' || (s !== null && s.status !== 'active')
   useEffect(() => {
-    if (!over) return
-    void stopMic().then(onSessionChanged)
-  }, [over, stopMic, onSessionChanged])
+    if (over) void stopMic()
+  }, [over, stopMic])
 
   // stable cards: a new round never moves the card someone is reading
   const suggestions = s?.suggestions ?? []
@@ -162,19 +180,20 @@ function LiveConversation({ sessionId, health, onSessionChanged, onNewSession, c
   const secure = typeof window === 'undefined' || window.isSecureContext
   const lastTurns = (s?.turns ?? []).slice(-2)
 
-  const newSession = async () => {
+  const leave = async () => {
     setMenu(false)
-    if (listening && !window.confirm('지금 듣는 중이에요. 이 대화를 끝내고 새 세션을 시작할까요? (지금까지의 기록은 남아요)')) return
-    if (!listening && !window.confirm('새 세션을 시작할까요? 지금 세션은 기록으로 남아요.')) return
+    if (!window.confirm('이 휴대폰의 연결을 끊을까요? 대화 기록은 남고, 다시 쓰려면 QR 코드를 스캔해야 해요.')) return
     await stopMic()
-    await onNewSession()
+    await api.mobileLeave().catch(() => undefined)
+    deviceToken.set(null)
+    window.location.reload()
   }
 
   if (!s) {
     return (
       <main className="ph" aria-busy="true">
         <div className="skeleton skeleton--title" /><div className="skeleton" /><div className="skeleton" />
-        <p className="ph-hint">{sh.connection === 'reconnecting' ? '서버에 다시 연결하는 중이에요…' : '이전 세션을 불러오는 중…'}</p>
+        <p className="ph-hint">{sh.connection === 'reconnecting' ? '서버에 다시 연결하는 중이에요…' : sh.connection === 'gone' ? '이 세션은 삭제되었어요. 노트북의 QR 코드를 다시 스캔해 주세요.' : '세션을 불러오는 중…'}</p>
       </main>
     )
   }
@@ -194,10 +213,11 @@ function LiveConversation({ sessionId, health, onSessionChanged, onNewSession, c
       </header>
       {menu && (
         <div className="ph-menu" role="menu">
-          <button type="button" role="menuitem" disabled={creating} onClick={() => void newSession()}>새 세션 만들기</button>
-          <p className="ph-small">이 세션은 {new Date(s.created_at).toLocaleString('ko-KR')}에 시작했어요. 새로고침해도 그대로예요.</p>
+          <p className="ph-small">{label ?? '이 휴대폰'} · 세션 {s.session_id.slice(0, 8)} · {new Date(s.created_at).toLocaleString('ko-KR')} 시작. 새로고침해도 같은 세션이에요.</p>
+          <button type="button" role="menuitem" onClick={() => void leave()}>이 휴대폰 연결 끊기</button>
         </div>
       )}
+      {over && s.status !== 'active' && <p className="ph-error" role="status">이 대화는 노트북에서 끝났어요. 새 대화에 참여하려면 노트북의 새 QR 코드를 스캔하세요.</p>}
 
       <p className="ph-guide" role="status">{guide}</p>
 
@@ -240,7 +260,7 @@ function LiveConversation({ sessionId, health, onSessionChanged, onNewSession, c
           <button type="button" className="alert__close" onClick={() => { sh.dismissError(); v.dismissError() }} aria-label="닫기">×</button>
         </div>
       )}
-      {!secure && <p className="ph-error">이 주소에서는 브라우저가 마이크를 막아요. http://localhost 주소(USB adb reverse 또는 SSH 포워딩)로 열어 주세요.</p>}
+      {!secure && <p className="ph-error">이 주소에서는 브라우저가 마이크를 막아요 (https 또는 http://localhost 필요). 노트북의 QR 주소 설정(MOBILE_BASE_URL)을 확인해 주세요.</p>}
 
       {showEnroll && (
         <section className="ph-enroll" aria-label="목소리 등록">
@@ -276,7 +296,7 @@ function LiveConversation({ sessionId, health, onSessionChanged, onNewSession, c
         )}
       </div>
 
-      {why && <WhySheet c={why} sessionId={sessionId} onClose={() => setWhy(null)} onExplain={() => why.id && void sh.explain(why.id)} />}
+      {why && <WhySheet c={why} onClose={() => setWhy(null)} onExplain={() => why.id && void sh.explain(why.id)} />}
     </main>
   )
 }
@@ -284,49 +304,36 @@ function LiveConversation({ sessionId, health, onSessionChanged, onNewSession, c
 // ---------------------------------------------------------------- app shell
 
 export function PhoneApp({ route, go, health }: { route: TermRoute; go: (h: string) => void; health: Health | null }) {
-  const active = useActiveSession()
+  const m = useMobileSession()
   const tab = route.tab
-  const [historyKey, setHistoryKey] = useState(0)
-  const nav = (t: string, id: string | null = null) => go(termHash({ view: 'phone', tab: t, id }))
+  const nav = (t: string) => go(termHash({ view: 'phone', tab: t, id: null }))
   return (
     <div className="app app--phone">
-      {tab === 'live' && (
-        active.state === 'ready' && active.sessionId ? (
-          <LiveConversation key={active.sessionId} sessionId={active.sessionId} health={health} creating={active.creating}
-            onSessionChanged={() => void active.check()} onNewSession={active.createNew} />
-        ) : active.state === 'loading' ? (
-          <main className="ph" aria-busy="true"><div className="skeleton skeleton--title" /><p className="ph-hint">세션을 확인하는 중…</p></main>
-        ) : (
-          <main className="ph ph--center">
-            <h1 className="ph-title">{active.state === 'error' ? '서버에 연결할 수 없어요' : '진행 중인 대화가 없어요'}</h1>
-            <p className="ph-hint">{active.state === 'error' ? `${active.error ?? ''} 포트 포워딩과 서버를 확인해 주세요.` : '새 세션을 시작하거나, 기록에서 이전 세션을 이어갈 수 있어요.'}</p>
-            {active.state === 'error'
-              ? <button type="button" className="ph-primary" onClick={() => void active.check()}>다시 시도</button>
-              : <button type="button" className="ph-primary" disabled={active.creating} onClick={() => void active.createNew()}>새 세션 만들기</button>}
-            <button type="button" className="ph-secondary" onClick={() => nav('history')}>기록 보기</button>
-          </main>
-        )
-      )}
-      {tab === 'history' && (
-        <main className="ph">
-          <h1 className="ph-title">기록</h1>
-          {route.id
-            ? <SessionDetail id={route.id} viewer="phone" onBack={() => nav('history')} />
-            : <SessionList view="phone" refreshKey={historyKey} onOpen={(id) => nav('history', id)}
-                onResume={(id) => void active.resume(id).then((ok) => { if (ok) { setHistoryKey((k) => k + 1); nav('live') } })} />}
+      {m.state === 'loading' ? (
+        <main className="ph" aria-busy="true"><div className="skeleton skeleton--title" /><p className="ph-hint">연결을 확인하는 중…</p></main>
+      ) : m.state === 'error' ? (
+        <main className="ph ph--center">
+          <h1 className="ph-title">서버에 연결할 수 없어요</h1>
+          <p className="ph-hint">{m.error} 휴대폰의 연결(USB adb reverse 또는 네트워크)을 확인해 주세요.</p>
+          <button type="button" className="ph-primary" onClick={() => void m.check()}>다시 시도</button>
         </main>
-      )}
-      {tab === 'profile' && (
+      ) : m.state === 'none' || !m.sessionId ? (
+        <ScanPrompt reason={m.me?.role === 'mobile' ? '이 휴대폰은 다시 연결해야 해요.' : null} />
+      ) : tab === 'history' ? (
         <main className="ph">
-          <h1 className="ph-title">내 관심사 확인</h1>
-          <ProfileValidation />
+          <h1 className="ph-title">이 대화의 기록</h1>
+          <SessionDetail id={m.sessionId} viewer="phone" onBack={() => nav('live')} />
         </main>
+      ) : (
+        <LiveConversation key={m.sessionId} sessionId={m.sessionId} health={health} label={m.me?.label ?? null} />
       )}
-      <nav className="tabbar" aria-label="화면">
-        {([['live', '대화'], ['history', '기록'], ['profile', '프로필']] as const).map(([t, label]) => (
-          <button key={t} type="button" className={tab === t ? 'is-on' : ''} aria-current={tab === t ? 'page' : undefined} onClick={() => nav(t)}>{label}</button>
-        ))}
-      </nav>
+      {m.state === 'ready' && m.sessionId && (
+        <nav className="tabbar" aria-label="화면">
+          {([['live', '대화'], ['history', '기록']] as const).map(([t, label]) => (
+            <button key={t} type="button" className={tab === t ? 'is-on' : ''} aria-current={tab === t ? 'page' : undefined} onClick={() => nav(t)}>{label}</button>
+          ))}
+        </nav>
+      )}
     </div>
   )
 }

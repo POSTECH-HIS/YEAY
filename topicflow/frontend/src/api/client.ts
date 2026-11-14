@@ -129,6 +129,7 @@ export interface SharedSession extends Session {
   active: boolean // the session every device shows
   explain_focus: string | null // suggestion the dashboard is asked to explain
   generating: boolean // a recommendation round is running
+  mobile?: DeviceInfo[] | null // operator view: phones connected to this session (QR join)
   version: number
 }
 
@@ -441,9 +442,43 @@ export interface Explanation {
 export interface DeviceInfo {
   id: string
   label: string
+  role: 'mobile' | 'operator'
+  session_id: string | null // the one session this phone joined
   created_at: string
   last_seen: string | null
   revoked_at: string | null
+  expires_at: number | null // epoch seconds
+  state: 'active' | 'revoked' | 'expired' | 'no_session'
+  online: boolean // an event stream from this phone is open now
+}
+
+/** A QR join token for one session (operator). The phone opens `${base_url ?? dashboard origin}${join_path}`. */
+export interface JoinTokenOut {
+  session_id: string
+  join_token: string
+  code: string // 6-digit fallback for typing
+  expires_at: number // epoch seconds
+  expires_in_s: number
+  join_path: string
+  base_url: string | null
+}
+
+export interface JoinOut {
+  device_id: string
+  device_token: string
+  label: string
+  session_id: string
+  role: 'mobile'
+  expires_at: number
+}
+
+export interface MobileMe {
+  role: 'operator' | 'mobile'
+  device_id: string | null
+  label: string | null
+  session_id: string | null
+  session_status: 'active' | 'ended' | 'archived' | 'gone' | null
+  expires_at: number | null
 }
 
 export interface Health {
@@ -513,8 +548,11 @@ export const api = {
     request<SharedSession>('POST', `/shared/${encodeURIComponent(id)}/explain?viewer=${viewer}`, { suggestion_id: suggestionId }),
   sharedExplanation: (id: string, suggestionId: string) =>
     request<Explanation>('GET', `/shared/${encodeURIComponent(id)}/explanation/${encodeURIComponent(suggestionId)}`),
-  devicePairing: () => request<{ code: string; expires_in_s: number }>('POST', '/devices/pairing'),
-  devicePair: (code: string, label: string) => request<{ device_id: string; device_token: string; label: string }>('POST', '/devices/pair', { code, label }),
+  joinToken: (id: string) => request<JoinTokenOut>('POST', `/shared/${encodeURIComponent(id)}/join-token`),
+  cancelJoinToken: (id: string) => request<void>('DELETE', `/shared/${encodeURIComponent(id)}/join-token`),
+  mobileJoin: (by: { token: string } | { code: string }, label: string) => request<JoinOut>('POST', '/mobile/join', { ...by, label }),
+  mobileMe: () => request<MobileMe>('GET', '/mobile/me'),
+  mobileLeave: () => request<void>('POST', '/mobile/leave'),
   devices: () => request<{ devices: DeviceInfo[] }>('GET', '/devices'),
   deviceRevoke: (id: string) => request<void>('DELETE', `/devices/${encodeURIComponent(id)}`),
   sharedBind: (id: string, speaker: Speaker, kind: 'none' | 'imported' | 'demo', ref: string | null, viewer: Viewer = 'operator') =>
@@ -570,7 +608,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   invalid_request: '입력값이 올바르지 않아요.',
   unauthorized: '접근 토큰이 필요하거나 올바르지 않아요.',
   forbidden: '이 화면에서는 할 수 없는 작업이에요.',
-  too_many_attempts: '잘못된 코드가 너무 많이 입력됐어요. 1분 뒤 다시 시도해 주세요.',
+  too_many_attempts: '잘못된 QR·코드 시도가 너무 많아요. 1분 뒤 다시 시도해 주세요.',
   profile_disabled: '서버에서 프로필 기능이 꺼져 있어요. (TOPICFLOW_ACCESS_TOKEN 설정 필요)',
   usermodel_conflict: '사용자 모델을 만드는 중이거나 이미 같은 관심사가 있어요.',
   no_evidence: '먼저 YouTube 데이터를 가져와 주세요.',
@@ -597,6 +635,13 @@ const ERROR_MESSAGES: Record<string, string> = {
   voice_session_not_found: '음성 연결을 찾지 못했어요. 듣기를 다시 시작해 주세요.',
   voice_not_attached: '먼저 휴대폰에서 듣기를 시작해 주세요.',
   diarization_off: '서버에서 자동 화자 구분이 꺼져 있어 목소리를 등록할 수 없어요.',
+  join_invalid: 'QR 코드(또는 연결 코드)가 올바르지 않거나 더 이상 쓸 수 없어요. 노트북에서 새 QR을 띄워 주세요.',
+  join_expired: 'QR 코드가 만료되었어요. 노트북에서 "새 QR"을 누르고 다시 스캔해 주세요.',
+  join_used: '이미 사용한 QR 코드예요. 노트북에서 새 QR을 띄워 주세요.',
+  join_session_ended: '이 QR의 대화 세션은 이미 끝났어요.',
+  auth_not_configured: '서버에 접근 토큰(TOPICFLOW_ACCESS_TOKEN)이 없어 휴대폰 권한을 나눌 수 없어요.',
+  other_session: '이 휴대폰은 다른 세션에 연결되어 있어요.',
+  rejoin_required: '이 휴대폰은 다시 연결해야 해요. 노트북의 QR 코드를 스캔해 주세요.',
 }
 
 export function errorMessage(err: unknown): string {

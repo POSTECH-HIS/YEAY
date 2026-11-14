@@ -68,11 +68,11 @@ export const LIVE_STATUS_LABEL: Record<LiveStatus, string> = {
 export const VALIDATION_LABEL: Record<Validation, string> = { confirmed: '맞아요', rejected: '아니에요', unsure: '잘 모르겠어요' }
 
 // ---- routes ----
-// phone:    #phone (대화) · #phone/history[/<session>] · #phone/profile
+// phone:    #phone (대화) · #phone/history (this phone's session only) · #join=<token> (QR link, replaced at once)
 // operator: #operator (진행) · #operator/explain/<suggestion> · #operator/history[/<session>] · #operator/profile · #operator/devices
 // No route carries "the current session": that is the server's active session, so a reload can never lose it.
 
-export const PHONE_TABS = ['live', 'history', 'profile'] as const
+export const PHONE_TABS = ['live', 'history'] as const // no profile / operator screens on a phone (QR join)
 export const OPERATOR_TABS = ['live', 'explain', 'history', 'profile', 'devices'] as const
 export type PhoneTab = (typeof PHONE_TABS)[number]
 export type OperatorTab = (typeof OPERATOR_TABS)[number]
@@ -262,4 +262,51 @@ export function oauthResultMessage(hash: string): string | null {
   return { connected: 'YouTube 계정을 연결했어요. 데이터를 읽고 관심사를 분석하는 중이에요(몇 분).', denied: '연결을 취소했어요.',
     invalid_state: '연결 요청이 만료되었어요. 다시 시도해 주세요.', scope_not_granted: 'YouTube 읽기 권한에 동의해야 연결돼요.',
     token_exchange_failed: 'Google에서 인증 코드를 확인하지 못했어요. 다시 시도해 주세요.' }[m[1]] ?? `연결 실패 (${m[1]})`
+}
+
+// ---- QR join and roles ----
+
+const JOIN_HASH = /^#join=([A-Za-z0-9_-]{20,128})$/
+
+/** The join token of a QR link (`#join=<token>`; the fragment never reaches the server or a Referer), or null. */
+export function parseJoinHash(hash: string): string | null {
+  return JOIN_HASH.exec(hash)?.[1] ?? null
+}
+
+/** The address in the QR code: the configured MOBILE_BASE_URL, or this dashboard's own origin. */
+export function joinUrl(j: { join_path: string; base_url: string | null }, origin: string): string {
+  return `${(j.base_url ?? origin).replace(/\/$/, '')}${j.join_path}`
+}
+
+/** Browsers allow the microphone only in a secure context: https, or http on localhost / loopback. */
+export function micAllowedAt(url: string): boolean {
+  try {
+    const u = new URL(url)
+    return u.protocol === 'https:' || (u.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname))
+  } catch {
+    return false
+  }
+}
+
+export type AppRole = 'operator' | 'mobile' | 'none'
+
+/** The laptop has the access token (operator); a phone has only its QR device token (mobile, phone screens only). */
+export function appRole(accessToken: string | null, deviceToken: string | null): AppRole {
+  if (accessToken) return 'operator'
+  if (deviceToken) return 'mobile'
+  return 'none'
+}
+
+/** "4:05" for the QR countdown. */
+export function countdown(msLeft: number): string {
+  const s = Math.max(0, Math.ceil(msLeft / 1000))
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+}
+
+/** A device label from the browser (shown on the dashboard), never personal data. */
+export function deviceLabel(userAgent: string): string {
+  if (/iPhone/.test(userAgent)) return 'iPhone'
+  if (/iPad/.test(userAgent)) return 'iPad'
+  if (/Android/.test(userAgent)) return 'Android 휴대폰'
+  return '휴대폰'
 }
