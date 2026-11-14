@@ -1,4 +1,4 @@
-"""Durable sessions (chat/db.py), the active session, history, device pairing, and the person's validation of their
+"""Durable sessions (chat/db.py), the active session, history, and the person's validation of their
 interests reaching the recommender. The backend "restart" is a second app on the same database file."""
 
 import asyncio
@@ -121,34 +121,6 @@ def test_voice_turns_are_upserted_by_segment_and_never_duplicated(tmp_path):
     assert [json.loads(r["doc"])["end_ms"] for r in rows] == [900, 900]
     s.touch()  # saving again changes nothing
     assert len(db.load_session(s.id)[1]) == 2
-
-
-def test_device_pairing_persists_and_is_revocable(tmp_path):
-    client, _, db = boot(tmp_path, FakeOllama())
-    assert client.post("/api/devices/pairing").status_code == 401  # only the operator makes codes
-    code = client.post("/api/devices/pairing", headers=AUTH).json()["code"]
-    paired = client.post("/api/devices/pair", json={"code": code, "label": "아영 폰"}).json()
-    phone = {"Authorization": f"Bearer {paired['device_token']}"}
-    assert client.get("/api/shared/active", headers=phone).status_code == 200
-    assert client.post("/api/devices/pair", json={"code": code}).status_code == 404  # single use
-    assert all(paired["device_token"] not in json.dumps(d) for d in db.devices())  # only a hash is stored
-    db.close()
-    client2, _, _ = boot(tmp_path, FakeOllama())
-    assert client2.get("/api/shared/active", headers=phone).status_code == 200  # survives a restart
-    client2.delete(f"/api/devices/{paired['device_id']}", headers=AUTH)
-    assert client2.get("/api/shared/active", headers=phone).status_code == 401
-
-
-def test_wrong_pairing_codes_are_rate_limited(tmp_path):
-    client, _, _ = boot(tmp_path, FakeOllama())
-    code = client.post("/api/devices/pairing", headers=AUTH).json()["code"]
-    wrong = f"{(int(code) + 1) % 1_000_000:06d}"
-    for _ in range(20):
-        assert client.post("/api/devices/pair", json={"code": wrong}).status_code == 404
-    assert client.post("/api/devices/pair", json={"code": code}).status_code == 429
-
-
-# ---------- the person's answers about their interests ----------
 
 
 def _slot_with_demo_a(lib, client):

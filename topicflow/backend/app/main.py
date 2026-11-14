@@ -90,7 +90,7 @@ def create_app(
 
     # stored sessions get their participants' data sources back (profile slots, DEMO personas)
     service.store.restore_participants = lambda spec: restore_bindings(spec, usermodel)
-    devices = DeviceRegistry(service.store.db)
+    devices = DeviceRegistry(service.store.db, settings.mobile_join_ttl_s, settings.mobile_access_ttl_s)
 
     if voice is None:
         diar, diar_reason = build_diarizer(settings)
@@ -128,7 +128,7 @@ def create_app(
         max_bytes=settings.max_request_bytes,
         overrides={IMPORT_PATH: settings.profile_max_upload_bytes},
     )
-    # paired phones (chat/devices.py) use their device token like the access token
+    # roles: the access token = operator; a phone's session-bound device token = mobile (chat/devices.py, access.py)
     app.state.devices = devices
     app.add_middleware(AccessTokenMiddleware, token=settings.access_token, devices=devices)
     app.add_middleware(
@@ -184,7 +184,7 @@ def create_app(
     app.state.youtube_max_items = settings.youtube_oauth_max_items
     add_youtube_routes(app, oauth, usermodel)
 
-    add_voice_routes(app, voice, settings)
+    add_voice_routes(app, voice, settings, devices)
 
     # Built web app (npm run build) on the same origin, so a single SSH tunnel to this port is enough.
     # Mounted last: /api routes always take precedence.

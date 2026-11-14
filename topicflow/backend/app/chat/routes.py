@@ -1,5 +1,6 @@
 """/api/shared: the conversation session shared by the devices (the participants' phone + the operator dashboard),
-with participants A/B each bound to their own interest data; /api/devices: pairing a phone.
+with participants A/B each bound to their own interest data; /api/mobile + /api/devices: phones joining a session with
+a QR code (chat/devices.py) and the dashboard managing them.
 
 * Sessions are durable (chat/db.py). There is one *active* session for all devices; only an explicit
   `POST /api/shared` ("새 세션") creates one (the previous active session is ended and kept as history).
@@ -9,6 +10,8 @@ with participants A/B each bound to their own interest data; /api/devices: pairi
 * State changes are pushed over a streaming response (text/event-stream, read with fetch so the bearer token works);
   every snapshot carries the session's `version` (monotonic, also across restarts) so a client never goes back.
 * Model reasons, scores and links are returned only in debug mode (TOPICFLOW_DEBUG), and only to the operator view.
+* Roles: app/access.py limits a phone (mobile principal) to its own session's conversation routes and the phone view;
+  the routes here are written for the operator and rely on that check.
 """
 
 import asyncio
@@ -23,6 +26,7 @@ from ..config import Settings
 from ..topics import flow
 from ..usermodel.demo import demo_personas
 from ..usermodel.service import UserModelService
+from .devices import OPERATOR_PRINCIPAL, DeviceRegistry, JoinError, Principal
 from .participants import AVAILABILITY_NOTES, Participant, PairSource, SlotSource, slot_kind, split_id
 from .schemas import ErrorOut, RecommendationInfo, SessionOut, Suggestion, TurnCreate
 from .service import ConversationService, InvalidTurn, TurnLimitReached
@@ -111,11 +115,20 @@ class ExplainIn(BaseModel):
     suggestion_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{10}$")  # None = stop explaining
 
 
-class PairIn(BaseModel):
+class JoinIn(BaseModel):
+    """A QR join token (from the URL fragment) or the 6-digit fallback code — exactly one."""
     model_config = ConfigDict(extra="forbid")
 
-    code: str = Field(pattern=r"^[0-9]{6}$")
+    token: str | None = Field(default=None, min_length=20, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
+    code: str | None = Field(default=None, pattern=r"^[0-9]{6}$")
     label: str = Field(default="휴대폰", max_length=40)
+
+
+JOIN_ERRORS = {"invalid": 404, "expired": 410, "used": 409, "session_ended": 409}
+
+
+def principal(request: Request) -> Principal:
+    return getattr(request.state, "principal", None) or OPERATOR_PRINCIPAL
 
 
 def _interest(session: Session, participant: str | None, raw_id: str):
@@ -178,7 +191,7 @@ def live_status(session: Session, recording: bool) -> str:
 
 
 def shared_out(session: Session, debug: bool, viewer: str, voice: dict | None = None, recording: bool = False,
-               active: bool = False) -> SessionOut:
+               active: bool = False, mobile: list[dict] | None = None) -> SessionOut:
     out = to_session_out(session, debug and viewer == "operator")
     pair = PairSource(session.participants) if session.participants is not None else None
     connections = []
@@ -193,6 +206,7 @@ def shared_out(session: Session, debug: bool, viewer: str, voice: dict | None = 
         "pair": connections, "version": session.version, "voice": voice, "status": session.status,
         "live_status": live_status(session, recording), "ended_at": session.ended_at, "explain_focus": session.explain_focus,
         "active": active, "generating": session.round_running,
+        "mobile": mobile if viewer == "operator" else None,  # connected phones: dashboard only
     })
 
 
@@ -216,7 +230,7 @@ def add_error_handlers(app: FastAPI) -> None:
 
 
 def add_shared_routes(app: FastAPI, service: ConversationService, usermodel: UserModelService, settings: Settings,
-                      bridge=None, voice=None, devices=None) -> None:
+                      bridge=None, voice=None, devices: DeviceRegistry | None = None) -> None:
     """bridge: chat/voice_bridge.VoiceBridge (None when Live Voice is off); voice: LiveVoiceService;
     devices: chat/devices.DeviceRegistry."""
     store = service.store
@@ -228,8 +242,22 @@ def add_shared_routes(app: FastAPI, service: ConversationService, usermodel: Use
         return bridge is not None and voice is not None and bridge.recording(session_id, voice.sessions)
 
     def sout(session: Session, viewer: str) -> SessionOut:
+        mobile = devices.for_session(session.id) if devices is not None and viewer == "operator" else None
         return shared_out(session, settings.debug, viewer, bridge.state(session.id) if bridge is not None else None,
-                          recording(session.id), store.active_id() == session.id)
+                          recording(session.id), store.active_id() == session.id, mobile)
+
+    def device_changed(session_id: str | None, _device_id: str) -> None:
+        """A phone joined, left, was revoked, came online or went offline: every screen of that session updates now
+        (the dashboard's connection state; a revoked phone's stream ends)."""
+        if session_id is None:
+            return
+        try:
+            store.get(session_id).touch()
+        except SessionNotFound:
+            pass
+
+    if devices is not None:
+        devices.on_change.append(device_changed)
 
     def stop_voice(session_id: str) -> None:
         """Ending a session stops listening for it: its voice link is dropped (the phone stops its microphone when it
@@ -319,7 +347,13 @@ def add_shared_routes(app: FastAPI, service: ConversationService, usermodel: Use
     async def erase(session_id: str = SESSION_ID, confirm: Literal["erase"] = Query()) -> Response:
         """Deletes a session and everything recorded for it (explicit, confirmed user action)."""
         stop_voice(session_id)
-        store.erase(session_id)
+        phones = [d["id"] for d in devices.for_session(session_id)] if devices is not None else []
+        store.erase(session_id)  # also revokes the phones bound to it (chat/db.py)
+        if devices is not None:
+            devices.forget()
+            for device_id in phones:
+                for fn in list(devices.on_revoke):
+                    fn(device_id)  # close their microphones
         return Response(status_code=204)
 
     @app.get("/api/shared/{session_id}", response_model=SessionOut, responses=errors)
@@ -512,32 +546,80 @@ def add_shared_routes(app: FastAPI, service: ConversationService, usermodel: Use
             "basis": prov.get("basis"),
         }
 
-    # ---- devices (phone pairing) ----
+    # ---- mobile join (QR code) and connected phones ----
 
     if devices is not None:
-        @app.post("/api/devices/pairing")
-        async def pairing_code() -> dict:
-            """Operator: a single-use code (10 min) to connect a phone."""
-            code, ttl = devices.pairing_code()
-            return {"code": code, "expires_in_s": ttl}
+        def session_open(session_id: str) -> bool:
+            try:
+                return store.get(session_id).status == "active"
+            except SessionNotFound:
+                return False
 
-        @app.post("/api/devices/pair")
-        async def pair(body: PairIn) -> dict:
-            """Public: code -> device token (shown once; the phone keeps it). Wrong codes are rate-limited."""
-            if not devices.pair_allowed():
+        @app.post("/api/shared/{session_id}/join-token", responses=errors)
+        async def join_token(session_id: str = SESSION_ID) -> dict:
+            """Operator: a QR join token (+ fallback code) for this open session. Does not change the active session or
+            create one; a new token cancels the session's previous unused one."""
+            if settings.access_token is None:
+                return JSONResponse({"detail": "auth_not_configured"}, status_code=409)  # type: ignore[return-value]
+            service.open(session_id)  # 404 / 409 for unknown or ended sessions
+            token, code, expires_at = devices.issue_join(session_id)
+            store.db.event(session_id, "join_token")
+            return {"session_id": session_id, "join_token": token, "code": code, "expires_at": expires_at,
+                    "expires_in_s": devices.join_ttl_s, "join_path": f"/#join={token}", "base_url": settings.mobile_base_url}
+
+        @app.delete("/api/shared/{session_id}/join-token", status_code=204, responses=errors)
+        async def cancel_join_token(session_id: str = SESSION_ID) -> Response:
+            """Operator: the QR code on screen stops working (modal closed)."""
+            store.get(session_id)
+            devices.cancel_joins(session_id)
+            return Response(status_code=204)
+
+        @app.post("/api/mobile/join")
+        async def mobile_join(body: JoinIn) -> dict:
+            """Public: QR join token (or fallback code) -> a device token for that session only (returned once; the
+            phone keeps it). Single use, short-lived; wrong attempts are rate-limited. Never creates or switches a
+            session."""
+            if (body.token is None) == (body.code is None):
+                return JSONResponse({"detail": "invalid_request"}, status_code=422)  # type: ignore[return-value]
+            if not devices.join_allowed():
                 return JSONResponse({"detail": "too_many_attempts"}, status_code=429)  # type: ignore[return-value]
-            got = devices.pair(body.code, body.label)
-            if got is None:
-                return JSONResponse({"detail": "invalid_code"}, status_code=404)  # type: ignore[return-value]
-            device, token = got
-            return {"device_id": device.id, "device_token": token, "label": device.label}
+            try:
+                p, token = devices.join(token=body.token, code=body.code, label=body.label, session_open=session_open)
+            except JoinError as exc:
+                return JSONResponse({"detail": f"join_{exc.reason}"}, status_code=JOIN_ERRORS[exc.reason])  # type: ignore[return-value]
+            store.db.event(p.session_id or "", "mobile_joined", p.device_id)
+            return {"device_id": p.device_id, "device_token": token, "label": p.label, "session_id": p.session_id,
+                    "role": p.role, "expires_at": p.expires_at}
+
+        @app.get("/api/mobile/me")
+        async def mobile_me(request: Request) -> dict:
+            """Who this browser is: the operator, or a phone and the one session it joined (the phone app opens that
+            session; it never asks for the active session or the session list)."""
+            p = principal(request)
+            status = None
+            if p.session_id is not None:
+                try:
+                    status = store.get(p.session_id).status
+                except SessionNotFound:
+                    status = "gone"
+            return {"role": p.role, "device_id": p.device_id, "label": p.label, "session_id": p.session_id,
+                    "session_status": status, "expires_at": p.expires_at}
+
+        @app.post("/api/mobile/leave", status_code=204)
+        async def mobile_leave(request: Request) -> Response:
+            """A phone ends its own connection (it has to scan a QR code again to come back)."""
+            p = principal(request)
+            if p.device_id is not None:
+                devices.revoke(p.device_id)
+            return Response(status_code=204)
 
         @app.get("/api/devices")
         async def list_devices() -> dict:
-            return {"devices": devices.list()}
+            return {"devices": devices.listing()}
 
         @app.delete("/api/devices/{device_id}", status_code=204)
         async def revoke_device(device_id: str = Path(pattern=r"^[a-f0-9]{12}$")) -> Response:
+            """Operator: disconnect a phone. Its token stops working at once; its event stream and microphone end."""
             if not devices.revoke(device_id):
                 return JSONResponse({"detail": "device_not_found"}, status_code=404)  # type: ignore[return-value]
             return Response(status_code=204)
@@ -553,13 +635,20 @@ def add_shared_routes(app: FastAPI, service: ConversationService, usermodel: Use
         if streams["open"] >= MAX_STREAMS:
             return JSONResponse({"detail": "too_many_streams"}, status_code=429)
 
+        who = principal(request)
+
         async def gen():
             streams["open"] += 1
+            if devices is not None:
+                devices.stream_opened(who)
             last = since
             deadline = asyncio.get_running_loop().time() + STREAM_MAX_S
             try:
                 while asyncio.get_running_loop().time() < deadline:
                     if await request.is_disconnected():
+                        return
+                    if devices is not None and not devices.still_valid(who):
+                        yield "event: revoked\ndata: {}\n\n"  # disconnected on the dashboard or expired
                         return
                     try:
                         session = store.get(session_id)  # the cached object (reloaded if it was evicted)
@@ -577,6 +666,8 @@ def add_shared_routes(app: FastAPI, service: ConversationService, usermodel: Use
                 return
             finally:
                 streams["open"] -= 1
+                if devices is not None:
+                    devices.stream_closed(who)
 
         return StreamingResponse(gen(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})

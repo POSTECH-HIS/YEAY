@@ -104,6 +104,7 @@ class SessionOut(BaseModel):
     generating: bool = False  # a recommendation round is running in the background (live voice)
     version: int = 0  # change counter (event stream)
     voice: dict | None = None  # shared session: attached voice session + speaker enrollment (chat/voice_bridge.py)
+    mobile: list[dict] | None = None  # operator view: phones connected to this session (chat/devices.py)
     traces: list[dict] | None = None  # debug only: last recommendation rounds (retrieval, candidates, ranking)
 
 

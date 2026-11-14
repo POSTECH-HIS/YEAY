@@ -11,7 +11,9 @@ Tables
   recommendations every suggestion ever shown, with its evidence (provenance) and the User Model revisions the round
                   used, so a past suggestion can still be explained after the model changes; status shown | replaced
   session_events  lifecycle log (created, ended, archived, resumed, recording started/stopped, ...)
-  devices         paired devices (phones): only a SHA-256 hash of the device token is stored; revocable
+  devices         connected phones: only a SHA-256 hash of the device token is stored; role (mobile), the one session
+                  the phone is bound to, when its access expires; revocable
+  join_tokens     single-use QR join tokens / fallback codes (hashes only) for one session, short-lived
   app_state       key/value: the active session id
 Writes happen before the change is announced to clients (persistence before acknowledgement).
 """
@@ -24,7 +26,7 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2  # 2: device role / session / expiry, join_tokens (additive migration from 1)
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY, trace_id TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
@@ -47,8 +49,13 @@ CREATE TABLE IF NOT EXISTS session_events (
 );
 CREATE TABLE IF NOT EXISTS devices (
     id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, label TEXT NOT NULL, created_at TEXT NOT NULL,
-    last_seen TEXT, revoked_at TEXT
+    last_seen TEXT, revoked_at TEXT, role TEXT NOT NULL DEFAULT 'mobile', session_id TEXT, expires_at REAL
 );
+CREATE TABLE IF NOT EXISTS join_tokens (
+    token_hash TEXT PRIMARY KEY, code_hash TEXT NOT NULL, session_id TEXT NOT NULL, created_at TEXT NOT NULL,
+    expires_at REAL NOT NULL, used_at TEXT, device_id TEXT, revoked_at TEXT
+);
+CREATE INDEX IF NOT EXISTS join_tokens_code ON join_tokens (code_hash);
 CREATE TABLE IF NOT EXISTS app_state (key TEXT PRIMARY KEY, value TEXT);
 """
 
@@ -78,7 +85,17 @@ class SessionDB:
         self._con.execute("PRAGMA synchronous=NORMAL")
         self._con.execute("PRAGMA foreign_keys=ON")
         self._con.executescript(SCHEMA)
+        self._migrate()
         self._con.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+
+    def _migrate(self) -> None:
+        """Version 1 -> 2: devices get role / session_id / expires_at. Devices paired before roles existed become
+        mobile devices bound to no session: they keep no access until the phone scans a QR code again (nothing is
+        deleted)."""
+        cols = {r["name"] for r in self._con.execute("PRAGMA table_info(devices)")}
+        for name, ddl in (("role", "TEXT NOT NULL DEFAULT 'mobile'"), ("session_id", "TEXT"), ("expires_at", "REAL")):
+            if name not in cols:
+                self._con.execute(f"ALTER TABLE devices ADD COLUMN {name} {ddl}")
 
     def close(self) -> None:
         with self._lock:
@@ -155,8 +172,10 @@ class SessionDB:
             con.execute("BEGIN")
             try:
                 n = con.execute("DELETE FROM sessions WHERE id=?", (session_id,)).rowcount
-                for table in ("turns", "recommendations", "session_events"):
+                for table in ("turns", "recommendations", "session_events", "join_tokens"):
                     con.execute(f"DELETE FROM {table} WHERE session_id=?", (session_id,))
+                # phones bound to the erased session lose their access (the rows stay as a record, revoked)
+                con.execute("UPDATE devices SET revoked_at=? WHERE session_id=? AND revoked_at IS NULL", (now_iso(), session_id))
                 if self._get_state(con, "active_session") == session_id:
                     con.execute("DELETE FROM app_state WHERE key='active_session'")
                 con.execute("COMMIT")
@@ -196,10 +215,12 @@ class SessionDB:
 
     # ---------------------------------------------------------------- devices
 
-    def add_device(self, device_id: str, token: str, label: str) -> None:
+    def add_device(self, device_id: str, token: str, label: str, role: str = "mobile", session_id: str | None = None,
+                   expires_at: float | None = None) -> None:
         with self._lock:
-            self._con.execute("INSERT INTO devices (id, token_hash, label, created_at) VALUES (?, ?, ?, ?)",
-                              (device_id, token_hash(token), label, now_iso()))
+            self._con.execute("INSERT INTO devices (id, token_hash, label, created_at, role, session_id, expires_at)"
+                              " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                              (device_id, token_hash(token), label, now_iso(), role, session_id, expires_at))
 
     def device_by_token(self, token: str) -> dict | None:
         with self._lock:
@@ -207,19 +228,78 @@ class SessionDB:
                                     (token_hash(token),)).fetchone()
             return dict(row) if row else None
 
+    def device(self, device_id: str) -> dict | None:
+        with self._lock:
+            row = self._con.execute("SELECT id, label, created_at, last_seen, revoked_at, role, session_id, expires_at"
+                                    " FROM devices WHERE id=?", (device_id,)).fetchone()
+            return dict(row) if row else None
+
     def touch_device(self, device_id: str) -> None:
         with self._lock:
             self._con.execute("UPDATE devices SET last_seen=? WHERE id=?", (now_iso(), device_id))
 
-    def devices(self) -> list[dict]:
+    def devices(self, session_id: str | None = None) -> list[dict]:
+        where, args = ("WHERE session_id=?", (session_id,)) if session_id else ("", ())
         with self._lock:
             return [dict(r) for r in self._con.execute(
-                "SELECT id, label, created_at, last_seen, revoked_at FROM devices ORDER BY created_at DESC").fetchall()]
+                f"SELECT id, label, created_at, last_seen, revoked_at, role, session_id, expires_at FROM devices {where}"
+                f" ORDER BY created_at DESC", args).fetchall()]
 
     def revoke_device(self, device_id: str) -> bool:
         with self._lock:
             return self._con.execute("UPDATE devices SET revoked_at=? WHERE id=? AND revoked_at IS NULL",
                                      (now_iso(), device_id)).rowcount > 0
+
+    # ---------------------------------------------------------------- join tokens (QR code / fallback code)
+
+    def add_join_token(self, token: str, code: str, session_id: str, expires_at: float) -> None:
+        """A new QR code for a session replaces that session's earlier unused ones (they stop working at once)."""
+        with self._lock:
+            con = self._con
+            con.execute("BEGIN")
+            try:
+                con.execute("UPDATE join_tokens SET revoked_at=? WHERE session_id=? AND used_at IS NULL AND revoked_at IS NULL",
+                            (now_iso(), session_id))
+                con.execute("INSERT INTO join_tokens (token_hash, code_hash, session_id, created_at, expires_at)"
+                            " VALUES (?, ?, ?, ?, ?)", (token_hash(token), token_hash("code:" + code), session_id, now_iso(), expires_at))
+                con.execute("COMMIT")
+            except BaseException:
+                con.execute("ROLLBACK")
+                raise
+
+    def join_token(self, *, token: str | None = None, code: str | None = None) -> dict | None:
+        with self._lock:
+            if token is not None:
+                row = self._con.execute("SELECT * FROM join_tokens WHERE token_hash=?", (token_hash(token),)).fetchone()
+            else:  # a code is only looked up among live join tokens (codes repeat over time)
+                row = self._con.execute("SELECT * FROM join_tokens WHERE code_hash=? AND used_at IS NULL AND revoked_at IS NULL"
+                                        " ORDER BY created_at DESC LIMIT 1", (token_hash(f"code:{code}"),)).fetchone()
+            return dict(row) if row else None
+
+    def use_join_token(self, token_hash_value: str, device_id: str, device_token: str, label: str, session_id: str,
+                       access_expires_at: float) -> bool:
+        """Atomically: marks the join token used (only if still unused) and creates the session-bound mobile device.
+        False when someone else used it first (no device is created)."""
+        with self._lock:
+            con = self._con
+            con.execute("BEGIN IMMEDIATE")
+            try:
+                n = con.execute("UPDATE join_tokens SET used_at=?, device_id=? WHERE token_hash=? AND used_at IS NULL"
+                                " AND revoked_at IS NULL", (now_iso(), device_id, token_hash_value)).rowcount
+                if n == 1:
+                    con.execute("INSERT INTO devices (id, token_hash, label, created_at, role, session_id, expires_at)"
+                                " VALUES (?, ?, ?, ?, 'mobile', ?, ?)",
+                                (device_id, token_hash(device_token), label, now_iso(), session_id, access_expires_at))
+                con.execute("COMMIT")
+            except BaseException:
+                con.execute("ROLLBACK")
+                raise
+            return n == 1
+
+    def revoke_join_tokens(self, session_id: str) -> None:
+        with self._lock:
+            self._con.execute("UPDATE join_tokens SET revoked_at=? WHERE session_id=? AND used_at IS NULL AND revoked_at IS NULL",
+                              (now_iso(), session_id))
 
 
 def dumps(x) -> str:

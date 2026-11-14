@@ -47,6 +47,19 @@ def _path(name: str, default: Path) -> Path:
     return path if path.is_absolute() else Path(os.path.normpath(BACKEND_DIR / path))
 
 
+def _base_url(value: str) -> str | None:
+    """MOBILE_BASE_URL: scheme://host[:port] (no path, query or fragment); empty = the dashboard's origin."""
+    from urllib.parse import urlsplit
+
+    value = value.strip().rstrip("/")
+    if not value:
+        return None
+    parts = urlsplit(value)
+    if parts.scheme not in ("http", "https") or not parts.netloc or parts.path or parts.query or parts.fragment:
+        raise ValueError("MOBILE_BASE_URL must look like https://host[:port]")
+    return value
+
+
 def _bool(name: str, default: bool) -> bool:
     return os.environ.get(name, str(default)).strip().lower() in {"1", "true", "yes", "on"}
 
@@ -119,6 +132,14 @@ class Settings:
     youtube_oauth_redirect_uri: str = "http://localhost:8000/api/oauth/youtube/callback"
     youtube_oauth_max_items: int = 1000  # per source (subscriptions, liked videos, playlist items)
 
+    # ---- Mobile join (QR code; chat/devices.py) ----
+    # Base URL the phone opens from the QR code. None = the dashboard's own origin (http://localhost:8000 through the
+    # SSH tunnel, which is also what the phone reaches with `adb reverse`). Microphones need a secure context:
+    # https://... or http://localhost.
+    mobile_base_url: str | None = None
+    mobile_join_ttl_s: int = 300  # a QR code / fallback code is valid this long, once
+    mobile_access_ttl_s: int = 12 * 3600  # a phone's session-bound access lasts this long (then scan again)
+
     @classmethod
     def from_env(cls) -> "Settings":
         load_env_file()
@@ -179,4 +200,7 @@ class Settings:
             youtube_oauth_client_file=_oauth_client_file(),
             youtube_oauth_redirect_uri=os.environ.get("YOUTUBE_OAUTH_REDIRECT_URI", "").strip() or d.youtube_oauth_redirect_uri,
             youtube_oauth_max_items=_int("YOUTUBE_OAUTH_MAX_ITEMS", d.youtube_oauth_max_items),
+            mobile_base_url=_base_url(os.environ.get("MOBILE_BASE_URL", "")),
+            mobile_join_ttl_s=_int("MOBILE_JOIN_TTL_S", d.mobile_join_ttl_s),
+            mobile_access_ttl_s=_int("MOBILE_ACCESS_TTL_S", d.mobile_access_ttl_s),
         )

@@ -507,21 +507,37 @@ def test_second_stop_waits_for_the_stop_already_running(tmp_path):
     assert sent[-1]["type"] == "session.stopped" and sent[-1]["reason"] == "max_session_duration"
 
 
-def test_paired_device_opens_the_voice_socket_until_revoked(tmp_path):
-    # a phone paired once with a pairing code uses its device token in session.start instead of the access token
+def test_joined_phone_opens_the_voice_socket_until_revoked(tmp_path):
+    # a phone that joined a session by QR code uses its device token in session.start instead of the access token;
+    # revoking it on the dashboard refuses new sockets and closes the open one at once
     voice = make_service(tmp_path, access_token="tok-123456")
     auth = {"Authorization": "Bearer tok-123456"}
     with make_client(tmp_path, voice) as client:
-        code = client.post("/api/devices/pairing", headers=auth).json()["code"]
-        paired = client.post("/api/devices/pair", json={"code": code, "label": "테스트 폰"}).json()
-        phone = paired["device_token"]
+        sid = client.post("/api/shared", headers=auth).json()["session_id"]
+        token = client.post(f"/api/shared/{sid}/join-token", headers=auth).json()["join_token"]
+        joined = client.post("/api/mobile/join", json={"token": token, "label": "테스트 폰"}).json()
+        phone = joined["device_token"]
         with client.websocket_connect("/api/voice/ws") as ws:
             ws.send_text(json.dumps({**START, "token": phone}))
             assert receive_until(ws, "session.ready")[0]["type"] == "session.ready"
         with client.websocket_connect("/api/voice/ws") as ws:
             ws.send_text(json.dumps({**START, "token": phone[:-2] + "xx"}))
             assert ws.receive_json()["code"] == "unauthorized"
-        assert client.delete(f"/api/devices/{paired['device_id']}", headers=auth).status_code == 204
         with client.websocket_connect("/api/voice/ws") as ws:
             ws.send_text(json.dumps({**START, "token": phone}))
+            receive_until(ws, "session.ready")
+            assert client.delete(f"/api/devices/{joined['device_id']}", headers=auth).status_code == 204
+            event, _ = receive_until(ws, "session.error")
+            assert event["code"] == "revoked" and event["fatal"] is True
+        with client.websocket_connect("/api/voice/ws") as ws:
+            ws.send_text(json.dumps({**START, "token": phone}))
+            assert ws.receive_json()["code"] == "unauthorized"
+
+
+def test_phone_joined_before_roles_cannot_open_the_voice_socket(tmp_path):
+    voice = make_service(tmp_path, access_token="tok-123456")
+    with make_client(tmp_path, voice) as client:
+        client.app.state.devices.db.add_device("aaaaaaaaaaaa", "legacy-phone-token-0123456789", "옛 폰", session_id=None)
+        with client.websocket_connect("/api/voice/ws") as ws:
+            ws.send_text(json.dumps({**START, "token": "legacy-phone-token-0123456789"}))
             assert ws.receive_json()["code"] == "unauthorized"

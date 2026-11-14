@@ -4,6 +4,9 @@ Access model: same as the rest of this branch's API — the server binds to loop
 SSH tunnel; there is no login. Because browsers do not apply CORS to WebSockets, the handshake additionally
 requires a same-origin (or configured CORS origin) Origin header, so a random web page open in the same
 browser cannot drive the endpoint. No credentials or audio ever appear in the URL or logs.
+
+Roles: the operator's access token, or a phone's session-bound device token (chat/devices.py). A phone that joined
+before roles existed (no session) is refused. Revoking a phone on the dashboard closes its open socket at once.
 """
 
 import asyncio
@@ -16,6 +19,7 @@ from fastapi import FastAPI, Request, WebSocket
 from pydantic import ValidationError
 from starlette.websockets import WebSocketDisconnect, WebSocketState
 
+from ..chat.devices import DeviceRegistry
 from ..config import Settings
 from .protocol import MAX_TEXT_MESSAGE_CHARS, PROTOCOL_VERSION, SessionConfig, SessionStart, SessionStop, utc_now_iso
 from .service import LiveVoiceService, TooManySessions
@@ -40,7 +44,23 @@ async def _reject(ws: WebSocket, code: str, message: str, close_code: int) -> No
     await ws.close(code=close_code)
 
 
-def add_voice_routes(app: FastAPI, voice: LiveVoiceService, settings: Settings) -> None:
+def add_voice_routes(app: FastAPI, voice: LiveVoiceService, settings: Settings, devices: DeviceRegistry | None = None) -> None:
+    sockets: dict[str, set[WebSocket]] = {}  # device id -> its open voice sockets (closed when the device is revoked)
+
+    def close_device_sockets(device_id: str) -> None:
+        for ws in list(sockets.pop(device_id, ())):
+            asyncio.get_running_loop().create_task(_close_revoked(ws))
+
+    async def _close_revoked(ws: WebSocket) -> None:
+        if ws.application_state == WebSocketState.CONNECTED:
+            try:
+                await _reject(ws, "revoked", "이 휴대폰의 연결이 해제되었어요. QR 코드를 다시 스캔해 주세요.", 1008)
+            except (RuntimeError, WebSocketDisconnect):
+                pass
+
+    if devices is not None:
+        devices.on_revoke.append(close_device_sockets)
+
     @app.get("/api/voice/status")
     async def voice_status() -> dict:
         return voice.status()
@@ -68,18 +88,23 @@ def add_voice_routes(app: FastAPI, voice: LiveVoiceService, settings: Settings) 
             return
         except WebSocketDisconnect:
             return
-        devices = getattr(ws.app.state, "devices", None)  # a paired phone's device token also opens the microphone
-        if settings.access_token and not (hmac.compare_digest((start.token or "").encode(), settings.access_token.encode())
-                                          or (devices is not None and devices.verify(start.token or "") is not None)):
-            log.warning("voice websocket rejected: missing or wrong access token")
-            await _reject(ws, "unauthorized", "접근 토큰이 필요해요.", 1008)
-            return
+        device_id = None
+        if settings.access_token and not hmac.compare_digest((start.token or "").encode(), settings.access_token.encode()):
+            # not the operator: a phone's device token, bound to a session (it can attach the stream only to that one)
+            p = devices.verify(start.token or "") if devices is not None else None
+            if p is None or p.session_id is None:
+                log.warning("voice websocket rejected: missing or wrong token")
+                await _reject(ws, "unauthorized", "접근 권한이 없어요. QR 코드를 다시 스캔해 주세요.", 1008)
+                return
+            device_id = p.device_id
         try:
             session = voice.open_session(start, ws.send_json)
         except TooManySessions:
             await _reject(ws, "too_many_sessions", "동시에 열 수 있는 음성 세션 수를 넘었어요.", 1013)
             return
         log.info("voice session opened (%d active)", len(voice.sessions))
+        if device_id is not None:
+            sockets.setdefault(device_id, set()).add(ws)
 
         # 2) stream
         try:
@@ -116,6 +141,8 @@ def add_voice_routes(app: FastAPI, voice: LiveVoiceService, settings: Settings) 
             log.error("voice session failed: %s", type(exc).__name__)
             await voice.cleanup(session, "server_error")
         finally:
+            if device_id is not None:
+                sockets.get(device_id, set()).discard(ws)
             if session.stop_reason is None:  # handler cancelled: still release and commit
                 voice.cleanup(session, "cancelled")
             voice.close_session(session)
