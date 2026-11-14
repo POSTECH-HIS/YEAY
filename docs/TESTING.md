@@ -40,7 +40,7 @@ cd ../frontend && npm test && npx tsc -b && npm run lint && npm run build && npm
 | Frontend (`npm test`) | 42 | routes (no session in the URL), cards, stable card order, phone guide line, topic radar, demo steps, SSE parsing, reconnect, phone presentation policy, bounded transcript, auth (token gate), user-model view, mic capture, PCM, voice client |
 | Golden replay | 13 model exchanges, 23 sections | recommendation path end to end with real model outputs |
 
-## 3. Results of the 2026-11-14 QR mobile join + roles (branch `feature/qr-join`)
+## 3. Results of the 2026-11-14 QR mobile join + roles (branch `feat/term-refactor`, commits `838ac13`–`3667de9`)
 
 | Check | Result | Label |
 |---|---|---|

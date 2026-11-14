@@ -60,5 +60,6 @@ topicflow/
 └── tools/           Takeout 추출기 (참가자 본인 컴퓨터에서 실행)
 ```
 
-이 저장소의 예전 연구용 기능(대화 단서 엔진, Cue/Evolution Explorer, Live Voice Lab 등)은 브랜치
-`research/topicflow-full`(태그 `archive/research-full-2026-11-13`)에 그대로 보존되어 있습니다.
+이 저장소의 예전 연구용 기능(대화 단서 엔진, Cue/Evolution Explorer, Live Voice Lab 등)은 태그
+`archive/research-full-2026-11-13`에 그대로 보존되어 있습니다(예전 기능 브랜치들의 마지막 커밋: 태그 `archive/feat-*-2026-11-14`).
+브랜치는 `main`(안정)과 `feat/term-refactor`(작업 중) 두 개만 씁니다.

@@ -3,8 +3,8 @@
 CSED404 term project "YEAY": YouTube-derived interests of two people + their live face-to-face conversation (one phone
 microphone, Korean first) → personalized topic suggestions, with a laptop operator/demo screen. Code lives in
 `topicflow/`; this file is at the git root (`~/projects/termproj`). The earlier research prototype (cue engine,
-explorers, labs) is preserved on branch `research/topicflow-full` (tag `archive/research-full-2026-11-13`); do not
-bring its features back into this line unless the user asks.
+explorers, labs) is preserved as tag `archive/research-full-2026-11-13` (old feature-branch tips: tags
+`archive/feat-*-2026-11-14`); do not bring its features back into this line unless the user asks.
 
 ## Start of every session
 
@@ -37,7 +37,8 @@ bring its features back into this line unless the user asks.
 
 ## Git workflow
 
-- `main` = stable; short-lived `feature/<name>` branches off `main`, merged through pull requests (no `develop`).
+- `main` = stable; `feat/term-refactor` = the one integration/work branch, merged into `main` by pull request when
+  verified (no `develop`, no long-lived feature branches; features are modules, not branches).
 - Commit after each coherent, tested milestone; small, separated commits with prefixes
   `feat|fix|refactor|test|docs|perf|security|chore` (optional scope: `feat(voice): ...`).
 - Before every commit: `git status`, stage explicit paths only, review `git diff --cached`, run relevant tests and
