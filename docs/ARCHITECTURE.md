@@ -53,8 +53,9 @@ flowchart LR
 |---|---|---|
 | `main.py` | App assembly: services → lifespan → middleware → routes; serves the built web app on the same origin | `create_app()` |
 | `config.py` | All settings from `backend/.env` (`.env.example` lists every key) | `Settings.from_env()` |
-| `middleware.py` | Body size limits; access token (`Authorization: Bearer`) with the phone-pass exception | `AccessTokenMiddleware` |
-| `chat/` | **Session management + persistence**: durable A/B sessions (active session, lifecycle, history), participant data binding, event stream, voice→session bridge, device pairing | `routes.py` (`/api/shared*`, `/api/devices*`), `service.py` (`ConversationService`), `session_store.py` (cache over the DB), `db.py` (SQLite), `devices.py`, `participants.py`, `voice_bridge.py` |
+| `middleware.py` | Body size limits; bearer token → principal (operator / mobile) and the mobile route policy | `AccessTokenMiddleware` |
+| `access.py` | **Roles**: the allowlist of routes a MOBILE_PARTICIPANT may call (own session only, phone view forced); deny by default | `mobile_decision`, `force_phone_view` |
+| `chat/` | **Session management + persistence**: durable A/B sessions (active session, lifecycle, history), participant data binding, event stream, voice→session bridge, QR mobile join + devices | `routes.py` (`/api/shared*`, `/api/mobile/*`, `/api/devices*`), `service.py` (`ConversationService`), `session_store.py` (cache over the DB), `db.py` (SQLite), `devices.py`, `participants.py`, `voice_bridge.py` |
 | `topics/` | **Recommendation + evidence**: conversation context, interest retrieval per participant, trigger policy, LLM prompt (rec-v3), ranking, deterministic explanations, provenance | `recommender.py`, `retrieval.py`, `rank.py`, `trigger.py`, `context.py`, `provenance.py`, `flow.py` |
 | `usermodel/` | **Interest profile**: evidence → interests (LLM extraction + deterministic conf-v1 confidence), the person's validation (맞아요 / 아니에요 / 잘 모르겠어요), revisions, editing, DEMO personas | `service.py`, `pipeline.py`, `confidence.py`, `taxonomy.py`, `demo.py` |
 | `profile/` | Profile slots on disk (private dirs, 0700/0600) | `store.py`, `routes.py` (`/api/profiles*`) |
@@ -71,8 +72,8 @@ process for all sessions; the backend venv never imports NeMo.
 | Area | Routes |
 |---|---|
 | Health | `GET /api/health` (public) |
-| Sessions | `GET /api/shared` (history) · `GET /api/shared/active` · `POST /api/shared` (the explicit "새 세션") · `GET /api/shared/{id}` · `POST …/resume` · `POST …/end` · `POST …/archive` · `DELETE /api/shared/{id}?confirm=erase` · `GET …/history` (transcript, recommendations, events) · `GET /api/shared/options` · `PUT …/participants/{A|B}` · `POST …/voice` · `POST/DELETE …/enroll` · `POST …/personalization` · `POST …/turns` (DEMO script) · `POST …/refresh` · `POST …/explain` · `GET …/evidence/{suggestion_id}` · `GET …/explanation/{suggestion_id}` (Interest Map) · `GET …/events?since=` |
-| Devices | `POST /api/devices/pairing` (code) · `POST /api/devices/pair` (public, rate-limited) · `GET /api/devices` · `DELETE /api/devices/{id}` |
+| Sessions | `GET /api/shared` (history) · `GET /api/shared/active` · `POST /api/shared` (the explicit "새 세션") · `GET /api/shared/{id}` · `POST …/resume` · `POST …/end` · `POST …/archive` · `DELETE /api/shared/{id}?confirm=erase` · `GET …/history` (transcript, recommendations, events) · `GET /api/shared/options` · `PUT …/participants/{A|B}` · `POST …/voice` · `POST/DELETE …/enroll` · `POST …/personalization` · `POST …/turns` (DEMO script) · `POST …/refresh` · `POST …/explain` · `GET …/evidence/{suggestion_id}` · `GET …/explanation/{suggestion_id}` (Interest Map) · `GET …/events?since=` · `POST/DELETE …/join-token` (QR) |
+| Mobile join, devices | `POST /api/mobile/join` (public, rate-limited: QR token or fallback code) · `GET /api/mobile/me` · `POST /api/mobile/leave` · `GET /api/devices` · `DELETE /api/devices/{id}` |
 | Voice | `GET /api/voice/status` · `WS /api/voice/ws` |
 | Interest profiles | `GET/POST /api/profiles`, `PATCH/DELETE /api/profiles/{id}`, `POST /api/profiles/{id}/activate`, `GET /api/profile` · `GET/DELETE /api/usermodel`, `POST /api/usermodel/import`, `POST /api/usermodel/rebuild`, interests CRUD + evidence, `GET /api/usermodel/edits` |
 | YouTube OAuth | `GET /api/oauth/youtube/config`, `GET …/status`, `POST …/start`, `GET …/callback` (public; single-use state), `POST …/{slot}/sync`, `DELETE …/{slot}` |
@@ -84,8 +85,8 @@ session" (that is the server's active session, so a reload cannot lose it):
 
 | App | Who | Screens | Files |
 |---|---|---|---|
-| `#phone…` | both participants, one phone between them (mobile-first, bottom tab bar, safe areas) | pairing (once) → **대화** (active session: start/pause, voice enrollment, guide line, current topic, ≤ 3 stable cards, "왜?" sheet) · **기록** · **프로필** (validation, YouTube connection) | `components/term/PhoneApp.tsx`, `ProfileValidation.tsx`, `SessionHistory.tsx`, `hooks/useLiveVoice.ts`, `voice/transcript.ts`, `term/presentation.ts` |
-| `#operator…` (default) | operator / presenter on the MacBook | **진행** (overview + live) · **추천 설명** (Interest Map) · **기록** · **프로필** · **기기** (pairing) | `components/term/Dashboard.tsx`, `InterestMap.tsx`, `Visuals.tsx` (topic flow), `SessionHistory.tsx`, `UserModelView.tsx`, `YouTubeConnect.tsx`, `term/demoScript.ts` |
+| `#phone…` (and `#join=<token>`) | both participants, one phone between them (mobile-first, bottom tab bar, safe areas) | QR join (token leaves the URL at once) → **대화** (the joined session: start/pause, voice enrollment, guide line, current topic, ≤ 3 stable cards, "왜?" sheet) · **기록** (that session). A browser holding only a device token never renders the dashboard | `components/term/PhoneApp.tsx`, `SessionHistory.tsx`, `hooks/useMobileSession.ts`, `hooks/useLiveVoice.ts`, `voice/transcript.ts`, `term/presentation.ts` |
+| `#operator…` (default) | operator / presenter on the MacBook | **진행** (overview + **📱 휴대폰 연결** QR modal + connected phones + live) · **추천 설명** (Interest Map) · **기록** · **프로필** (validation, YouTube connection) · **기기** (all phones, revoke) | `components/term/Dashboard.tsx`, `MobileConnect.tsx` (QR: `term/qr.ts`, qrcode-generator 2.0.4), `InterestMap.tsx`, `Visuals.tsx` (topic flow), `SessionHistory.tsx`, `UserModelView.tsx`, `YouTubeConnect.tsx`, `term/demoScript.ts` |
 
 Shared: `api/client.ts` (typed API mirroring `chat/schemas.py`), `api/auth.ts` (access token or device token, 401
 notification), `hooks/useActiveSession.ts` (which session to show; never creates one), `hooks/useSharedSession.ts`
@@ -137,7 +138,12 @@ guide line, labels; unit-tested).
   A↔B connections and the prompt. Every rebuild or edit bumps the model `revision`; each round stores the revisions
   it used, and each suggestion's provenance stores the answer at that time, so past suggestions stay explainable.
 * **Viewer**: `phone` (the shared phone: a person's private, non-shareable real interests are not named; DEMO always
-  shown) or `operator` (the dashboard: everything).
+  shown) or `operator` (the dashboard: everything). A mobile principal always gets `phone` (asking for `operator` → 403).
+* **Mobile join** (`chat/devices.py`): the dashboard issues a join token for one open session (`POST …/join-token`) and
+  shows it as a QR code `<MOBILE_BASE_URL or dashboard origin>/#join=<token>`; the phone posts it to
+  `/api/mobile/join` once and keeps a device token bound to that session. Issuing a token never changes the active
+  session; joining, reloading, reconnecting never create one. The session snapshot (operator view) lists the
+  session's phones with online state (an open event stream), so the dashboard sees a join at once.
 * **Privacy**: no raw audio is stored; committed transcripts and recommendations are stored only in the private
   session database and can be erased per session; speaker embeddings stay in the worker's memory per voice session;
   logs carry codes and counts, never conversation text, interest names or tokens. YouTube tokens and data are stored
@@ -147,12 +153,20 @@ guide line, labels; unit-tested).
 
 * Every service binds to `127.0.0.1`; access only through SSH local forwarding (laptop) or `adb reverse` / an SSH app
   (phone). There is no user authentication beyond the access token and paired device tokens.
-* `TOPICFLOW_ACCESS_TOKEN` (the laptop) or a paired device token (a phone) guards all `/api` routes except
-  `/api/health`, the OAuth callback (single-use state) and `POST /api/devices/pair`. The voice WebSocket takes the token
-  inside `session.start`, never in the URL.
-* **Device pairing** (`chat/devices.py`): the dashboard makes a single-use 6-digit code (valid 10 min, memory only);
-  the phone exchanges it once for a random 32-byte device token (kept in the phone's browser; only its SHA-256 is
-  stored). Revocable on the dashboard (takes effect at once). 20 wrong codes per minute → 429.
+* **Roles**: `TOPICFLOW_ACCESS_TOKEN` = OPERATOR (every route). A phone's device token = MOBILE_PARTICIPANT, bound to
+  one session: `app/access.py` allows only its own session's state / event stream / history, attaching its voice
+  session, voice enrollment, explain focus, voice status, `/api/mobile/me|leave`; everything else is 403 (deny by
+  default, checked in the middleware for every request; a test walks every route). Public: `/api/health`, the OAuth
+  callback (single-use state), `POST /api/mobile/join`. The voice WebSocket takes the token inside `session.start`
+  (never in the URL) and refuses phones without a session. Without an access token there are no roles (and no QR join).
+* **QR join tokens**: 32 random bytes, single use (atomic UPDATE … WHERE used_at IS NULL), valid `MOBILE_JOIN_TTL_S`
+  (300 s), stored as SHA-256 only (`join_tokens`), one live token per session (a new QR or closing the modal cancels
+  the previous one); in the URL fragment, so it never reaches server logs or a Referer, and the phone removes it from
+  the address before using it. A 6-digit fallback code belongs to the same token. 20 wrong attempts per minute → 429.
+* **Device tokens**: 32 random bytes, SHA-256 only in `devices` (role, session, expiry `MOBILE_ACCESS_TTL_S` = 12 h).
+  Revoking (dashboard, or the phone itself) works at once: API 401, the phone's event stream ends (`event: revoked`),
+  its voice socket is closed. Erasing a session revokes its phones. Devices paired before roles (schema 1) have no
+  session and must scan again (migration adds columns; nothing deleted).
 * Resource limits: request body 16 KB (profile import 5 MB), audio frame 1 s, inbound audio queue 5 s, 4 voice
   sessions × 2 h, 16 event streams, bounded LLM concurrency and timeouts, bounded traces.
 
@@ -187,7 +201,10 @@ guide line, labels; unit-tested).
 | Google OAuth (youtube.readonly, PKCE, server-side secret), testing mode | watch history is not available through the API; Takeout import covers it |
 | 2026-11-13: research features removed from this line; preserved on `research/topicflow-full` + tag `archive/research-full-2026-11-13` | the term project needs only the term app; shared code must not keep unused features alive |
 | 2026-11-13 (supersedes "sessions and transcripts memory-only"): sessions, committed transcripts and recommendations are stored in a private SQLite database; one server-side active session; new sessions only on explicit request | reloads, reconnects and restarts lost sessions and made the system look unreliable; history and explanations of past suggestions need stored evidence (user request). Audio and speaker embeddings are still never stored |
-| 2026-11-13 (supersedes per-session phone passes): a phone is paired once and keeps a revocable device token with the same API access as the access token; the shared phone has no "나는 A/B" | one phone serves both people and needs profiles, history and the microphone, not one session; access is local-only anyway |
+| ~~2026-11-13: a phone is paired once and keeps a revocable device token with the same API access as the access token~~ (superseded 2026-11-14) | — |
+| 2026-11-14 (supersedes the 6-digit pairing with full access): phones join **one session** by QR code (single-use 5-min join token, hashed) and get a session-bound MOBILE_PARTICIPANT role enforced server-side by a route allowlist; profile validation / YouTube connection move to the dashboard's onboarding (프로필 tab); the shared phone still has no "나는 A/B" | user request: typing URLs on the phone was awkward and the phone could reach operator pages and APIs; hiding menus is not access control |
+| 2026-11-14: QR address = the dashboard origin (`http://localhost:8000` via SSH tunnel; phone via `adb reverse`), overridable with `MOBILE_BASE_URL`; no LAN binding, reverse proxy or tunnel by default | microphones need a secure context (https or localhost); LAN/tunnel exposure needs explicit approval (CLAUDE.md); no paid service |
+| 2026-11-14: QR rendering with `qrcode-generator` 2.0.4 (MIT, no dependencies) drawn as one SVG path in React | small, maintained, no innerHTML; decoded back to the exact URL with OpenCV in a check |
 | 2026-11-13: tri-state validation per interest; rejected interests are excluded before retrieval; recommendations record model revisions | the person corrects the AI's inference; "잘 모르겠어요" must not be read as yes or no; past suggestions must stay explainable after edits |
 | 2026-11-13: the Interest Map is shown on the dashboard on demand ("왜?"), built only from stored provenance | the phone stays focused on the conversation; no LLM-invented relations are drawn |
 | 2026-11-13: documentation reduced to README, ARCHITECTURE, SETUP, DEMO, TESTING | user decision; earlier research docs are on the archive branch |

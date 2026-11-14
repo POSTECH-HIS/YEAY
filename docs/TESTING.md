@@ -35,12 +35,24 @@ cd ../frontend && npm test && npx tsc -b && npm run lint && npm run build && npm
 
 | Suite | Count | Covers |
 |---|---|---|
-| Backend unit (`pytest`) | 202 | sessions (active session, explicit new session, resume/end/archive/erase, history, restart restore from the database, monotonic version, read-only ended sessions), device pairing + revocation, access token, limits, CORS, removed endpoints are gone + exact API surface, interest validation (stored, survives restart, rejected never in the prompt, model revision recorded), recommendation pipeline (prompt, retrieval per participant, ranking, provenance, trigger policy, personalization on/off), voice protocol/session/VAD/STT scheduler, diarization attribution + revisions, voice→session bridge (enrollment, U, revisions, slow rounds), User Model, profiles, OAuth (mocked Google), Takeout extractor |
+| Backend unit (`pytest`) | 219 | sessions (active session, explicit new session, resume/end/archive/erase, history, restart restore from the database, monotonic version, read-only ended sessions), QR mobile join (expiry, reuse, invalid, rate limit, restart, schema-1 migration) + roles (every route walked for a mobile token, other session, operator view/stream refused) + revocation (API, event stream, voice socket), access token, limits, CORS, removed endpoints are gone + exact API surface, interest validation (stored, survives restart, rejected never in the prompt, model revision recorded), recommendation pipeline (prompt, retrieval per participant, ranking, provenance, trigger policy, personalization on/off), voice protocol/session/VAD/STT scheduler, diarization attribution + revisions, voice→session bridge (enrollment, U, revisions, slow rounds), User Model, profiles, OAuth (mocked Google), Takeout extractor |
 | Backend integration (`-m integration`) | 18 | 9 real Ollama (Korean multi-turn, topic shift, short context, repetition, prompt injection, LLM down, User Model build, personalization on/off) + 9 GPU (STT fixtures, diarization, a voice session closed before any audio) |
 | Frontend (`npm test`) | 42 | routes (no session in the URL), cards, stable card order, phone guide line, topic radar, demo steps, SSE parsing, reconnect, phone presentation policy, bounded transcript, auth (token gate), user-model view, mic capture, PCM, voice client |
 | Golden replay | 13 model exchanges, 23 sections | recommendation path end to end with real model outputs |
 
-## 3. Results of the 2026-11-13 persistence / UX refactor (branch `feature/term-cleanup`, commits `83eb4d7`, `16aa1d2`)
+## 3. Results of the 2026-11-14 QR mobile join + roles (branch `feature/qr-join`)
+
+| Check | Result | Label |
+|---|---|---|
+| Backend unit | 219 passed (18 new in `test_mobile_join.py`, 2 in `test_voice.py`; old pairing tests replaced) | automated |
+| Frontend | 49 tests (7 new: join hash, QR address, secure context, roles, phone routes, countdown, QR matrix finder patterns); `tsc -b` clean; lint 1 pre-existing warning; build JS 338.0 kB (gzip 106.8 kB; +qrcode-generator 2.0.4); `npm audit` 0 | automated |
+| QR symbol decodes | matrix for `http://localhost:8000/#join=<43-char token>` decoded by OpenCV 4.10 `QRCodeDetector` (scratch venv) to the exact URL | automated, one-off |
+| Real stack (test server `:8001`, own `SESSION_DB_PATH`, test-only access token, STT on CPU, diarization off, `MOBILE_JOIN_TTL_S=8`) | 21/21: QR issued without changing the active session; joined the scanned session; used / invalid / expired (410) QR refused; 8 operator APIs 403 for the phone; phone view only; operator stream 403; phone stream online on the dashboard; a new turn reached the phone stream; voice socket opened with the phone token; revoke closed the voice socket (`revoked`) and ended the event stream at once, token 401; fallback code joined; after a **real restart** the phone token restored the same session with the full transcript, active session unchanged, no session created | real stack, scripted |
+| Golden replay (recorded on `841da17` in a temporary worktree, replayed on this branch) | 0 misses (13 prompts byte-identical), 0 unused answers, 21/21 sections identical after ignoring the added field `mobile` | real model outputs, deterministic replay |
+| Test server logs | no tokens or transcript text; DB file 0600 | real stack |
+| Scanning with a real phone camera, phone browser UI, QR readability on a projector | **not verified** (no phone on this server) | — |
+
+## 4. Results of the 2026-11-13 persistence / UX refactor (branch `feature/term-cleanup`, commits `83eb4d7`, `16aa1d2`)
 
 | Check | Result | Label |
 |---|---|---|
@@ -64,7 +76,7 @@ What is kept and what restarts:
 | Backend restart | same (database); version continues | microphone, voice enrollment (embeddings are memory-only by design) |
 | "새 세션" | previous session ended and kept as history | the conversation (new session) |
 
-## 4. Results of the 2026-11-13 cleanup (branch `feature/term-cleanup`)
+## 5. Results of the 2026-11-13 cleanup (branch `feature/term-cleanup`)
 
 Environment: RTX 3090 server; STT faster-whisper large-v3-turbo fp16 on GPU 1; Streaming Sortformer v2.1 + TitaNet
 on GPU 2; system Ollama `qwen2.5:7b-instruct` (prompt `rec-v3`) on GPU 0, shared with other jobs.
@@ -98,7 +110,7 @@ pre-cleanup code, files 1–4, published in the archived evaluation notes):
 * Cards shown in these runs were conversation-only (the read-speech content — news, real estate — does not touch the
   DEMO personas' interests), as in earlier runs.
 
-## 5. Earlier measurements still valid (unchanged code paths)
+## 6. Earlier measurements still valid (unchanged code paths)
 
 | What | Result | Date |
 |---|---|---|
@@ -108,7 +120,7 @@ pre-cleanup code, files 1–4, published in the archived evaluation notes):
 | Term app voice path, files 1–4 | named single-speaker turns 74/74, overlap turns marked U 8/8, enrollment worked in both orders | 2026-11-13 (pre-cleanup) |
 | Typed check with a real Takeout profile | "요즘은 일본 노래를 자주 들어요" → "J-POP 아티스트" from A's J-POP interest (exact match, evidence endpoint returned 8 records) | 2026-11-13 (pre-cleanup) |
 
-## 6. Functional checklist (term project)
+## 7. Functional checklist (term project)
 
 | Function | Status |
 |---|---|
@@ -121,14 +133,15 @@ pre-cleanup code, files 1–4, published in the archived evaluation notes):
 | Conversation context / current topic | real stack (integration, `term_eval`) |
 | Personalized recommendations | real stack (integration personalization on/off; golden replay with DEMO personas) |
 | Phone ↔ laptop state sync (event stream) | automated (`test_shared` streams) |
-| Device pairing (code → device token, revocation, survives restart) | automated + real stack (incl. voice socket); phone browser **not verified** |
+| QR mobile join (single-use 5-min token → session-bound device token, revocation, survives restart) | automated + real stack (incl. voice socket and event stream); phone camera / browser **not verified** |
+| Mobile role limited server-side (allowlist, own session, phone view) | automated (every route) + real stack |
 | Session persistence / restore after reload and backend restart | automated + real stack (real restart) |
 | User Model validation stored, rejected excluded, revisions recorded | automated (incl. restart); real Google data **not verified** |
 | Interest Map explanation from stored data | automated (API data); visual check in a browser **not verified** |
 | No manual speaker selection anywhere | automated (API: no per-person viewer; typed turns only from the DEMO script); UI by code review |
 | Mobile layout | **not verified** (no headless browser on this server; check by hand on the phone) |
 
-## 7. Known issues
+## 8. Known issues
 
 * `pip-audit`: `certifi` and `filelock` pins have known advisories (fixes available); bump `requirements.lock` and
   re-run the suites.
@@ -142,6 +155,9 @@ pre-cleanup code, files 1–4, published in the archived evaluation notes):
 * Speaker attribution on natural speech from one phone microphone (distance, noise, similar voices) is not measured;
   fast turn-taking and overlap become U by design.
 * OAuth apps in testing mode: refresh tokens expire after 7 days.
+* QR address defaults to `http://localhost:8000`: the phone needs `adb reverse` (Android USB) or an SSH app. A LAN/HTTPS
+  setup (`MOBILE_BASE_URL`) needs approval and a certificate the phone trusts; not set up.
+* A phone stays bound to the session it scanned: after "새 세션" on the dashboard it must scan the new QR.
 * `term_eval` creates a session ("새 세션"), which ends the server's active session: run it against a test server with
   its own `SESSION_DB_PATH`.
 * Old `backend/.env` files may still contain removed keys (`CUE_*`, `EXPLORE_*`, `YOUTUBE_SEARCH_*`,
