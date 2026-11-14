@@ -148,18 +148,6 @@ export interface EvidenceRecord {
   signals: { tags: string[]; topic_categories: string[] }
 }
 
-export interface SuggestionEvidence {
-  suggestion_id: string
-  participant?: Speaker
-  data_source?: DataSourceKind
-  interest: string | null
-  confidence?: number | null
-  evidence_total?: number
-  records: EvidenceRecord[]
-  note: string
-  redacted?: boolean
-}
-
 export interface RecommendationInfo {
   status: 'ok' | 'skipped' | 'error'
   based_on_turn_count: number
@@ -542,7 +530,6 @@ export const api = {
   sharedEnd: (id: string) => request<SharedSession>('POST', `/shared/${encodeURIComponent(id)}/end`),
   sharedArchive: (id: string) => request<SharedSession>('POST', `/shared/${encodeURIComponent(id)}/archive`),
   sharedErase: (id: string) => request<void>('DELETE', `/shared/${encodeURIComponent(id)}?confirm=erase`),
-  sharedGet: (id: string, viewer: Viewer) => request<SharedSession>('GET', `/shared/${encodeURIComponent(id)}?viewer=${viewer}`),
   sharedRecord: (id: string, viewer: Viewer) => request<SessionRecord>('GET', `/shared/${encodeURIComponent(id)}/history?viewer=${viewer}`),
   sharedExplain: (id: string, suggestionId: string | null, viewer: Viewer) =>
     request<SharedSession>('POST', `/shared/${encodeURIComponent(id)}/explain?viewer=${viewer}`, { suggestion_id: suggestionId }),
@@ -566,8 +553,6 @@ export const api = {
   sharedTurn: (id: string, speaker: Speaker, text: string, source: TurnSource, viewer: Viewer) =>
     request<SharedSession>('POST', `/shared/${encodeURIComponent(id)}/turns?viewer=${viewer}`, { speaker, text, source }),
   sharedRefresh: (id: string, viewer: Viewer) => request<SharedSession>('POST', `/shared/${encodeURIComponent(id)}/refresh?viewer=${viewer}`),
-  sharedEvidence: (id: string, suggestionId: string, viewer: Viewer) =>
-    request<SuggestionEvidence>('GET', `/shared/${encodeURIComponent(id)}/evidence/${encodeURIComponent(suggestionId)}?viewer=${viewer}`),
 
   // YouTube account connection (OAuth, youtube.readonly); secrets and tokens stay on the server
   youtubeConfig: () => request<YouTubeConfig>('GET', '/oauth/youtube/config'),
