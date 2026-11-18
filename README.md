@@ -11,8 +11,8 @@ CSED404 Mobile & Ubiquitous Computing 텀프로젝트입니다.
 
 | 영역 | 내용 |
 |---|---|
-| YouTube 연동 | Google OAuth 2.0(`youtube.readonly`)으로 참가자 A·B 각자 계정 연결 → 구독 채널·좋아요 영상·내 재생목록 수집 → 로컬 LLM으로 관심사 추론(근거 기록·신뢰도). Takeout 가져오기, 시연용 DEMO 데이터는 실제 데이터와 구분 표시 |
-| 관심사 확인 | 각자 추론된 관심사마다 **맞아요 / 아니에요 / 잘 모르겠어요** — 저장되고 언제든 바꿀 수 있으며, "아니에요"는 추천에 쓰지 않음. 추천마다 사용한 프로필 버전 기록 |
+| YouTube 관심사 | 각자의 **Google Takeout 시청 기록**(주 데이터) + Google OAuth 2.0(`youtube.readonly`) 계정 연결(구독·좋아요·내 재생목록, 보조) → 팀원의 **Interest Profiler**(채널·영상·YouTube Music 아티스트를 본 날 수로 집계, 로컬 `qwen3:8b`로 추론, 같은 대상 합치기, 문화권 묶음)로 관심사 프로필 생성. 관심사마다 실제 근거 기록(본 날 수·횟수·링크)과 근거 등급. 시연용 DEMO 데이터는 실제 데이터와 구분 표시 |
+| 관심사 확인 | 각자 추론된 관심사마다 **맞아요 / 아니에요 / 잘 모르겠어요** (+ **숨기기**) — 저장되고 언제든 바꿀 수 있으며, "아니에요"·숨긴 관심사는 추천에 쓰지 않음. 분석·수정마다 새 프로필 버전(이전 버전 보존), 추천마다 사용한 버전 기록 |
 | 실시간 대화 | 휴대폰 마이크 → 실시간 STT(faster-whisper) → 자동 화자 분리(Streaming Sortformer) → A / B / 확인 불가(U) |
 | 추천 | 대화 맥락 기반 + 두 사람의 관심사 중 지금 대화와 연결되는 것만 사용, 카드마다 근거(대화 발화·관심사·출처) 추적, 실시간 갱신 |
 | 휴대폰 `#phone` | 대시보드의 **QR 코드를 스캔**해 그 세션 하나에만 참여 → **대화**(시작/일시정지, 현재 주제, 추천 카드 최대 3개와 "왜?") · **기록**(그 세션). 운영자 화면·다른 세션·프로필은 서버가 막음 |
@@ -52,14 +52,14 @@ adb reverse tcp:8000 tcp:8000                        # → 대시보드 '📱 �
 
 ```
 topicflow/
-├── backend/app/     FastAPI: chat(공유 세션) · topics(추천·근거) · usermodel·profile(관심사) · youtube(OAuth) · voice(음성)
+├── backend/app/     FastAPI: chat(공유 세션) · topics(추천·근거) · profiler(관심사 추론) · usermodel·profile(관심사 프로필) · youtube(OAuth) · voice(음성)
 ├── backend/diar/    화자 분리 워커 (backend/.venv-diar)
 ├── backend/tests/   단위 테스트 + 통합 테스트(-m integration: 실제 모델·GPU)
 ├── frontend/src/    React 19 + Vite + TypeScript (#phone, #operator, #profile)
-├── scripts/         추천용 개인 LLM 실행, 평가 음성 내려받기, 음성 벤치마크, 추천 골든 회귀 테스트
-└── tools/           Takeout 추출기 (참가자 본인 컴퓨터에서 실행)
+└── scripts/         개인 LLM 실행, 평가 음성 내려받기, 음성 벤치마크, 추천 골든 회귀 테스트
 ```
 
 이 저장소의 예전 연구용 기능(대화 단서 엔진, Cue/Evolution Explorer, Live Voice Lab 등)은 태그
 `archive/research-full-2026-11-13`에 그대로 보존되어 있습니다(예전 기능 브랜치들의 마지막 커밋: 태그 `archive/feat-*-2026-11-14`).
-브랜치는 `main`(안정)과 `feat/term-refactor`(작업 중) 두 개만 씁니다.
+브랜치는 `main`(안정)과 `feat/term-refactor`(작업 중) 두 개만 씁니다. 팀원 브랜치 `feat/interest-profiler`의 관심사 추론 엔진은
+`backend/app/profiler/`로 옮겨 기존 YouTube 관심사 구현을 대체했습니다(2026-11-18).

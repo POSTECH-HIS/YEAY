@@ -25,7 +25,8 @@ flowchart LR
     SESSION["active session<br/>turns · suggestions · version"]
     DB[("SQLite topicflow.db<br/>sessions · transcript · recommendations<br/>+ evidence · devices")]
     REC["recommendation round<br/>retrieval → 1 LLM call → rank → provenance"]
-    UM["interest profiles<br/>OAuth / Takeout / DEMO"]
+    UM["interest profiles (app/profiler → usermodel)<br/>Takeout watch history + OAuth records / DEMO"]
+    PLLM["Ollama qwen3:8b<br/>(profile builds; private :11435)"]
   end
   LLM["Ollama qwen2.5:7b-instruct<br/>(system :11434 or private :11435)"]
   GOOGLE["Google OAuth + YouTube Data API<br/>(youtube.readonly; account data only)"]
@@ -35,6 +36,8 @@ flowchart LR
   SESSION <--> DB
   UM --> REC
   GOOGLE --> UM
+  TAKEOUT["Google Takeout watch history<br/>(uploaded .zip / .html; file deleted after parsing)"] --> UM
+  UM <--> PLLM
   SESSION -- "text/event-stream" --> PUI
   SESSION -- "text/event-stream" --> OUI
 ```
@@ -57,9 +60,10 @@ flowchart LR
 | `access.py` | **Roles**: the allowlist of routes a MOBILE_PARTICIPANT may call (own session only, phone view forced); deny by default | `mobile_decision`, `force_phone_view` |
 | `chat/` | **Session management + persistence**: durable A/B sessions (active session, lifecycle, history), participant data binding, event stream, voice→session bridge, QR mobile join + devices | `routes.py` (`/api/shared*`, `/api/mobile/*`, `/api/devices*`), `service.py` (`ConversationService`), `session_store.py` (cache over the DB), `db.py` (SQLite), `devices.py`, `participants.py`, `voice_bridge.py` |
 | `topics/` | **Recommendation + evidence**: conversation context, interest retrieval per participant, trigger policy, LLM prompt (rec-v3), ranking, deterministic explanations, provenance | `recommender.py`, `retrieval.py`, `rank.py`, `trigger.py`, `context.py`, `provenance.py`, `flow.py` |
-| `usermodel/` | **Interest profile**: evidence → interests (LLM extraction + deterministic conf-v1 confidence), the person's validation (맞아요 / 아니에요 / 잘 모르겠어요), revisions, editing, DEMO personas | `service.py`, `pipeline.py`, `confidence.py`, `taxonomy.py`, `demo.py` |
+| `profiler/` | **Interest inference engine**, ported from the teammate branch `feat/interest-profiler` (e3bbdc2): Takeout watch-history parsing (streamed, KO/EN), analysis-period filter, aggregation (YouTube by channel/video, YouTube Music by artist, ranked by active days), ID-grounded local-LLM inference (chunked candidates → code consolidation → per-interest category/description), identity merge (아이유 = IU), Cultural Affinities roll-up; **adapter** to the normalized User Model (the API contract) | `takeout.py`, `upload.py`, `filtering.py`, `aggregate.py`, `inputs.py`, `prompts.py`, `pipeline.py`, `consolidate.py`, `identity.py`, `culture.py`, `llm.py` (Ollama only), `adapter.py` |
+| `usermodel/` | **Interest profile** (the normalized contract the recommender reads): schemas, the person's validation (맞아요 / 아니에요 / 잘 모르겠어요, 숨기기), versioned per-slot store (migration from schema 1), inputs (stored watch events, account records), background builds through `profiler/`, editing, DEMO personas | `schemas.py`, `service.py`, `store.py`, `confidence.py`, `taxonomy.py`, `sources.py` (API responses), `demo.py` |
 | `profile/` | Profile slots on disk (private dirs, 0700/0600) | `store.py`, `routes.py` (`/api/profiles*`) |
-| `youtube/` | **YouTube ingestion**: OAuth 2.0 Authorization Code + PKCE, token store, collection of subscriptions / liked videos / own playlists | `oauth.py`, `collect.py`, `routes.py` (`/api/oauth/youtube/*`) |
+| `youtube/` | **YouTube account connection**: OAuth 2.0 Authorization Code + PKCE (youtube.readonly only), token store, collection of subscriptions / liked videos / own playlists into the slot's account records, disconnect (+ erase) | `oauth.py`, `collect.py`, `routes.py` (`/api/oauth/youtube/*`) |
 | `voice/` | **Audio streaming / STT / diarization**: protocol, WebSocket session, VAD, STT scheduler, diarization client, utterance bus; check tools | `routes.py` (`/api/voice/*`), `session.py`, `stt.py`, `scheduler.py`, `vad.py`, `diarization.py`, `bus.py`; tools `term_eval.py`, `diar_eval.py`, `diagnose.py` |
 | `ollama_client.py` | Local LLM client: bounded concurrency, timeouts, JSON-schema output | `OllamaClient` |
 | `text.py` | Shared text normalization and prompt sanitizing | |
@@ -75,8 +79,8 @@ process for all sessions; the backend venv never imports NeMo.
 | Sessions | `GET /api/shared` (history) · `GET /api/shared/active` · `POST /api/shared` (the explicit "새 세션") · `GET /api/shared/{id}` · `POST …/resume` · `POST …/end` · `POST …/archive` · `DELETE /api/shared/{id}?confirm=erase` · `GET …/history` (transcript, recommendations, events) · `GET /api/shared/options` · `PUT …/participants/{A|B}` · `POST …/voice` · `POST/DELETE …/enroll` · `POST …/personalization` · `POST …/turns` (DEMO script) · `POST …/refresh` · `POST …/explain` · `GET …/evidence/{suggestion_id}` · `GET …/explanation/{suggestion_id}` (Interest Map) · `GET …/events?since=` · `POST/DELETE …/join-token` (QR) |
 | Mobile join, devices | `POST /api/mobile/join` (public, rate-limited: QR token or fallback code) · `GET /api/mobile/me` · `POST /api/mobile/leave` · `GET /api/devices` · `DELETE /api/devices/{id}` |
 | Voice | `GET /api/voice/status` · `WS /api/voice/ws` |
-| Interest profiles | `GET/POST /api/profiles`, `PATCH/DELETE /api/profiles/{id}`, `POST /api/profiles/{id}/activate`, `GET /api/profile` · `GET/DELETE /api/usermodel`, `POST /api/usermodel/import`, `POST /api/usermodel/rebuild`, interests CRUD + evidence, `GET /api/usermodel/edits` |
-| YouTube OAuth | `GET /api/oauth/youtube/config`, `GET …/status`, `POST …/start`, `GET …/callback` (public; single-use state), `POST …/{slot}/sync`, `DELETE …/{slot}` |
+| Interest profiles | `GET/POST /api/profiles`, `PATCH/DELETE /api/profiles/{id}`, `POST /api/profiles/{id}/activate`, `GET /api/profile` · `GET/DELETE /api/usermodel`, `POST/DELETE /api/usermodel/takeout` (raw body: Takeout .zip or watch-history .html, streamed; delete = stored watch events only), `POST /api/usermodel/rebuild`, interests CRUD + evidence, `GET /api/usermodel/edits`, `GET /api/usermodel/versions`, `GET …/versions/{revision}` |
+| YouTube OAuth | `GET /api/oauth/youtube/config`, `GET …/status`, `POST …/start`, `GET …/callback` (public; single-use state), `POST …/{slot}/sync`, `DELETE …/{slot}[?erase=true]` |
 
 ## 3. Frontend (`topicflow/frontend/src/`)
 
@@ -128,14 +132,32 @@ guide line, labels; unit-tested).
   recommendation history with evidence and the User Model revisions used, the event `version` (monotonic), paired
   devices, participants' bindings. **What restarts**: the microphone stream (press "대화 이어가기") and the voice
   enrollment (speaker embeddings are memory-only by design, so A/B voices are registered again per voice session).
+* **Interest profile build** (`profiler/` + `usermodel/service.py`): inputs are kept per slot — the Takeout watch history as
+  minimal events of the analysis period (`watch_event`: title, video id, channel name/url, time, YouTube/Music; ads,
+  removed videos and out-of-period entries are dropped; the uploaded file is deleted right after parsing) and the
+  account records (`account_record`, OAuth). A build runs in a worker thread on the local model (`PROFILE_MODEL`,
+  default qwen3:8b), one build at a time, cancellable between model calls; model answers are cached per slot (0600,
+  key = model + schema + whole prompt). The adapter (`profiler/adapter.py`) maps the result to the normalized
+  `UserModel`: interest id = hash of the normalized name (answers carry over; also through an alias when the profiler
+  renames 'IU' → '아이유'), the five top categories = the app's five, `confidence_label` low/medium/high → rank value
+  0.3/0.6/0.8 (`prof-v1`; low is below the 0.35 threshold, so only used after 맞아요; 맞아요 → 0.9), evidence = stored
+  records (channel / video / artist aggregates with active days, plays, URL, collection time; or the account record).
+  Sensitive names (`taxonomy.sensitive_reason`) and names the person deleted are dropped there as well.
+* **Versions** (`usermodel/store.py`, schema 2): every build and every edit is a new revision with a snapshot in
+  `model_version`; earlier versions are never overwritten. Evidence rows are upserted (never pruned by a rebuild), so
+  a past suggestion can still be explained with the revision it used. Slots of schema 1 migrate on first open
+  (additive; OAuth evidence copied to `account_record`; the current model kept as a "migrated" version; the file is
+  copied once to `user_model.v1.bak` first). A model of the retired pipeline stays usable until a Takeout upload.
 * **Participant data** (`chat/participants.py`): each of A/B is bound to `none`, a profile slot (`live` = connected via
-  OAuth, `cached` = previously connected, `imported` = Takeout/API file) or a `demo` persona
+  OAuth, `cached` = previously connected, `imported` = Takeout watch history only) or a `demo` persona
   (`usermodel/demo_personas.json`, synthetic, always labelled DEMO). A participant without data contributes
   nothing; there is no fallback to someone else's profile.
 * **Validated User Model**: per interest the person answers 맞아요 (`confirmed`, confidence floor), 아니에요
   (`rejected`) or 잘 모르겠어요 (`unsure`, stays as inferred); answers are stored with the profile, carried across
-  rebuilds and can be changed (`clear`). Rejected interests are removed from each person's model before retrieval,
-  A↔B connections and the prompt. Every rebuild or edit bumps the model `revision`; each round stores the revisions
+  rebuilds and can be changed (`clear`). 숨기기 (`status: disabled`) = correct but not to be used. Rejected interests are
+  removed from each person's model before retrieval, A↔B connections and the prompt; hidden ones are skipped by
+  retrieval and connections; the names and spellings of both are also removed from other interests' related topics
+  and Cultural-Affinity members (`participants.validated`), so 'IU' hidden never reaches the prompt as a K-pop member. Every rebuild or edit bumps the model `revision`; each round stores the revisions
   it used, and each suggestion's provenance stores the answer at that time, so past suggestions stay explainable.
 * **Viewer**: `phone` (the shared phone: a person's private, non-shareable real interests are not named; DEMO always
   shown) or `operator` (the dashboard: everything). A mobile principal always gets `phone` (asking for `operator` → 403).
@@ -146,8 +168,11 @@ guide line, labels; unit-tested).
   session's phones with online state (an open event stream), so the dashboard sees a join at once.
 * **Privacy**: no raw audio is stored; committed transcripts and recommendations are stored only in the private
   session database and can be erased per session; speaker embeddings stay in the worker's memory per voice session;
-  logs carry codes and counts, never conversation text, interest names or tokens. YouTube tokens and data are stored
-  per profile slot in private files.
+  logs carry codes and counts, never conversation text, interest names, titles or tokens (profiler progress is mapped
+  to name-free stages). YouTube tokens and data are stored per profile slot in private files: the token file
+  (0600; plaintext — encryption with a key on the same server was judged to add little; the protection is the 0700
+  directory, git-ignored `data/`, no backups of it), the slot database and the model-output cache. Deleting a slot
+  revokes its token at Google first; "데이터 삭제" removes model, versions, watch events, account records and cache.
 
 ## 6. Security model
 
@@ -167,7 +192,14 @@ guide line, labels; unit-tested).
   Revoking (dashboard, or the phone itself) works at once: API 401, the phone's event stream ends (`event: revoked`),
   its voice socket is closed. Erasing a session revokes its phones. Devices paired before roles (schema 1) have no
   session and must scan again (migration adds columns; nothing deleted).
-* Resource limits: request body 16 KB (profile import 5 MB), audio frame 1 s, inbound audio queue 5 s, 4 voice
+* **YouTube OAuth**: Authorization Code + PKCE (S256), `state` 32 bytes single-use with a TTL (CSRF), exact redirect URI
+  for web clients (loopback for desktop clients), scope `youtube.readonly` only and no `include_granted_scopes`; a
+  token without that scope is refused. The client secret stays in `topicflow/data/` (git-ignored) and is never sent to
+  the browser; tokens never leave the server (status shows connected / channel / last sync only). The callback's
+  `?code=&state=` never reaches a log: uvicorn's access log is off and httpx request logging is silenced
+  (`python -m app`). Testing-mode apps: refresh tokens expire after 7 days (`reconnect_required`).
+* Resource limits: request body 16 KB (Takeout upload `TAKEOUT_MAX_UPLOAD_BYTES`, 256 MB, streamed to disk; zip
+  member ≤ 1 GB), audio frame 1 s, inbound audio queue 5 s, 4 voice
   sessions × 2 h, 16 event streams, bounded LLM concurrency and timeouts, bounded traces.
 
 ## 7. Before / after the 2026-11-13 cleanup
@@ -198,7 +230,7 @@ guide line, labels; unit-tested).
 | Participants bound explicitly (LIVE / CACHED / IMPORTED / DEMO / none); no fallback | the term brief requires both people's real data, clearly separated from synthetic data |
 | Shared state over `text/event-stream` (fetch) instead of a second WebSocket | works with the bearer header, auto-reconnects with `?since=<version>`; audio has its own socket |
 | Phones join with the 6-digit code (session-scoped pass), not the long token | typing the token on a phone is impractical; access is local-only anyway |
-| Google OAuth (youtube.readonly, PKCE, server-side secret), testing mode | watch history is not available through the API; Takeout import covers it |
+| ~~Google OAuth (youtube.readonly, PKCE, server-side secret), testing mode~~ (refined 2026-11-18, below) | — |
 | 2026-11-13: research features removed from this line; preserved as tag `archive/research-full-2026-11-13` (the branch was deleted 2026-11-14) | the term project needs only the term app; shared code must not keep unused features alive |
 | 2026-11-13 (supersedes "sessions and transcripts memory-only"): sessions, committed transcripts and recommendations are stored in a private SQLite database; one server-side active session; new sessions only on explicit request | reloads, reconnects and restarts lost sessions and made the system look unreliable; history and explanations of past suggestions need stored evidence (user request). Audio and speaker embeddings are still never stored |
 | ~~2026-11-13: a phone is paired once and keeps a revocable device token with the same API access as the access token~~ (superseded 2026-11-14) | — |
@@ -209,3 +241,11 @@ guide line, labels; unit-tested).
 | 2026-11-13: the Interest Map is shown on the dashboard on demand ("왜?"), built only from stored provenance | the phone stays focused on the conversation; no LLM-invented relations are drawn |
 | 2026-11-13: documentation reduced to README, ARCHITECTURE, SETUP, DEMO, TESTING | user decision; earlier research docs are on the archive branch |
 | 2026-11-14 (supersedes "short-lived `feature/<name>` branches"): branches are `main` + one integration branch `feat/term-refactor`, merged into `main` by PR when verified; features live as modules (`chat/` session + mobile join, `topics/` recommendation + evidence, `usermodel/`+`profile/`+`youtube/` user model, `voice/`+`diar/` conversation), not as branches. Audit: every earlier `origin/feat/*` branch is an ancestor of `feat/term-refactor` (one linear stack, 0 unique commits), so they were deleted on 2026-11-14 (remote + local) after tagging each tip `archive/feat-<name>-2026-11-14` (pushed) | user request: too many feature branches; branches are temporary work units |
+| 2026-11-18 (supersedes the label/group pipeline, the Takeout-extract JSON import and `tools/takeout_extract.py`): the teammate branch `feat/interest-profiler` (e3bbdc2, Yeeun Park) is the one interest-inference implementation, ported into `backend/app/profiler/` (not merged: its Streamlit app, Universe HTML, JSON export and job/worker processes are replaced by the existing API, dashboard and background build). The User Model schema stays the contract between profiles and recommendation (additive fields), so `topics/` is unchanged and the golden replay is byte-identical | user request: replace the YouTube implementation with the teammate's; its inference is tuned on real data (ID-grounded evidence, active days, identity merge, culture roll-up); one implementation only |
+| 2026-11-18: data source = **Google Takeout watch history (primary) + OAuth account records (supplementary)**, both into the same pipeline (account records as extra prompt sections, prompt note only when present, so Takeout-only prompts are the teammate's exactly); OAuth kept (youtube.readonly, PKCE) with disconnect + erase | user decision; the Data API cannot return watch history, the team's analysis is built on it |
+| 2026-11-18: the raw Takeout file is parsed on the server and deleted at once; only the minimal fields of the events inside the analysis period are stored (2026-07-13 … 10-13, team agreement, `PROFILE_PERIOD_*`) | the profiler needs video ids / channels / days; data minimization; the earlier "extract on the participant's computer" tool was a second parser |
+| 2026-11-18: profile builds use `qwen3:8b` (the model the prompts were tuned on) on the private Ollama instance; the recommender keeps `qwen2.5:7b-instruct`; the hosted providers of the original (OpenAI, Anthropic) were removed | user decision; YouTube titles are personal data and every model call stays on the server |
+| 2026-11-18: validation = 맞아요 / 아니에요 / 잘 모르겠어요 (unchanged) + the teammate's Hide as 숨기기 (`status: disabled`); usable = not rejected and not hidden; unanswered interests are used as inferred (label value, lower than a confirmed 0.9) | user decision; the teammate's Keep-only export would leave a session without personalization until both people finish |
+| 2026-11-18: confidence of profiler interests = their low / medium / high label mapped to fixed rank values (prof-v1), shown as words (근거 많음 / 보통 / 적음), never as a percentage | the label is not calibrated; one video seen once is never a strong interest (the profiler drops support < 2) |
+| 2026-11-18: every build and edit is a stored version (`model_version`); schema migration 1 → 2 is additive with a one-time file backup | re-generation must not overwrite earlier profiles; past recommendations must stay explainable |
+| 2026-11-18: the phone stays session-scoped: it shows each person's data source (LIVE / IMPORTED / CACHED / DEMO chip), the current topic and the personalized cards with "왜?", but no profile, evidence or validation screens (unlike the request's "Mobile" list); validation, evidence, versions and the YouTube connection are on the dashboard's 프로필 tab | the 2026-11-14 decision (server-enforced mobile role); showing one person's interests and evidence on the shared phone would expose them to the partner |

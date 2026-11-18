@@ -1,14 +1,14 @@
 # 설치와 설정 (SETUP)
 
-서버 설치, `.env` 설정, Google OAuth(YouTube 계정 연결), 노트북·휴대폰 연결 방법입니다. 시연 순서는 [`DEMO.md`](DEMO.md),
+서버 설치, `.env` 설정, 관심사 분석 모델, Google Takeout·OAuth(YouTube 데이터), 노트북·휴대폰 연결 방법입니다. 시연 순서는 [`DEMO.md`](DEMO.md),
 구조는 [`ARCHITECTURE.md`](ARCHITECTURE.md)를 보세요.
 
 ## 1. 필요한 것
 
 - Python 3.11, Node.js 20 이상
 - NVIDIA GPU 드라이버 (시스템 CUDA 툴킷은 필요 없음. CUDA 라이브러리는 pip 휠로 설치)
-- Ollama와 모델: `ollama pull qwen2.5:7b-instruct`
-- GPU 메모리: STT 약 2.4 GB, 화자 분리 약 1.3 GB, (선택) 추천용 개인 LLM 약 6 GB
+- Ollama와 모델: `ollama pull qwen2.5:7b-instruct` (대화 추천), `ollama pull qwen3:8b` (YouTube 관심사 분석)
+- GPU 메모리: STT 약 2.4 GB, 화자 분리 약 1.3 GB, (선택) 개인 LLM 인스턴스 약 6 GB
 
 ## 2. 설치
 
@@ -61,6 +61,24 @@ cd ~/projects/termproj/topicflow && scripts/run_llm.sh        # GPU 2, 127.0.0.1
 
 스크립트는 시작 전에 포트, ollama, 모델 파일, GPU 여유 메모리를 확인합니다.
 
+**관심사 분석(프로필 만들기)용 모델**: 팀원의 Interest Profiler 프롬프트가 `qwen3:8b`에 맞춰져 있어서 프로필 분석은 이 모델을
+씁니다(대화 추천은 그대로 `OLLAMA_MODEL`). 같은 스크립트로 띄웁니다. 한 사람 분석에 모델 호출이 수십~100여 번이라 GPU에
+다 올라가지 않으면(여유 6 GB 미만) 일부가 CPU에서 돌아 수십 분 걸립니다(측정값은 `TESTING.md`).
+
+```bash
+LLM_MODEL=qwen3:8b scripts/run_llm.sh                          # GPU 2, 127.0.0.1:11435
+# backend/.env: PROFILE_OLLAMA_BASE_URL=http://127.0.0.1:11435  (비우면 OLLAMA_BASE_URL을 씀)
+```
+
+| 키 | 기본값 | 뜻 |
+|---|---|---|
+| `PROFILE_MODEL` | `qwen3:8b` | 관심사 분석 모델 (로컬만. 외부 AI API는 쓰지 않음) |
+| `PROFILE_OLLAMA_BASE_URL` | (비움) | 분석 모델 주소. 비우면 `OLLAMA_BASE_URL` |
+| `PROFILE_PERIOD_START` / `PROFILE_PERIOD_END` | `2026-07-13` / `2026-10-13` | 분석할 시청 기록 기간(팀 합의, 한국 시간, 끝 날 포함). 바꾸면 Takeout을 다시 올려야 함 |
+| `TAKEOUT_MAX_UPLOAD_BYTES` | 268435456 (256 MB) | 올리는 Takeout 파일 최대 크기 |
+
+예전 키 `PROFILE_MAX_UPLOAD_BYTES`는 더 이상 쓰지 않습니다(있어도 무시).
+
 ## 5. Google OAuth (YouTube 계정 연결)
 
 프로젝트 `postech-404-yeay`의 Google Cloud Console에서 합니다. 클라이언트 JSON은 `topicflow/data/`에 두면 서버가 자동으로
@@ -75,8 +93,24 @@ cd ~/projects/termproj/topicflow && scripts/run_llm.sh        # GPU 2, 127.0.0.1
    URI"에 위 주소를 정확히 넣은 뒤 그 JSON으로 교체하세요 (`data/`에 하나만 두거나 `YOUTUBE_OAUTH_CLIENT_FILE`로 지정).
 6. 알아 둘 점: 테스트 상태 앱은 로그인 때 "Google에서 확인하지 않은 앱" 경고가 나옵니다(**계속** 선택). **새로고침 토큰이
    7일 후 만료**되어 그 뒤엔 다시 연결해야 합니다. 기본 할당량은 하루 10,000 단위, 한 사람 전체 읽기에 약 70 단위.
-7. 시청 기록은 YouTube API로 읽을 수 없습니다. 필요하면 **관심사 프로필**(대시보드 **프로필** 탭) 화면에서 같은 프로필에 Takeout 추출
-   파일을 추가로 가져옵니다 (`tools/takeout_extract.py`를 **본인 컴퓨터에서** 실행해 최소 정보만 추출).
+7. 계정 연결로 읽는 것은 **구독 채널·좋아요 영상·내 재생목록**뿐입니다(읽기 전용 권한 하나). 시청 기록·검색 기록·나중에 볼
+   동영상은 YouTube API로 읽을 수 없습니다. 그래서 관심사의 **주 데이터는 Google Takeout 시청 기록**이고(5-1절), 계정 연결은
+   보조 데이터로 같은 분석에 함께 들어갑니다. 토큰은 서버의 프로필 폴더에만(0600) 저장되고 화면·로그에 나오지 않습니다.
+   **연결 해제**는 Google의 권한도 취소하고 토큰을 지웁니다. **해제하고 기록 삭제**는 계정으로 읽은 기록까지 지웁니다.
+
+## 5-1. Google Takeout 시청 기록 (관심사의 주 데이터)
+
+참가자가 **본인 PC**에서 받아 대시보드 **프로필** 탭에 올립니다(화면에 같은 안내가 있습니다).
+
+1. `takeout.google.com`에 본인 계정으로 로그인 → **모두 선택 해제** → **YouTube 및 YouTube Music**만 체크.
+2. **포함된 모든 YouTube 데이터** → **기록**만 체크. 형식이 **HTML**인지 확인(JSON은 읽을 수 없음).
+3. **내보내기 생성**(이메일 링크, 1회, .zip). 분석 기간(`PROFILE_PERIOD_*`)에 쓴 계정이어야 하고 시청 기록이 켜져 있어야 합니다.
+4. 받은 zip을 **풀지 말고** 올립니다(풀렸다면 `시청 기록.html` / `watch-history.html`).
+
+서버는 zip에서 시청 기록 파일만 읽고, 업로드 파일은 파싱이 끝나면 바로 지웁니다. **분석 기간 안의 기록**의 최소 정보(영상
+제목·영상 ID·채널 이름/주소·시각·YouTube/Music 구분)만 프로필 DB에 저장하고, 광고·삭제된 영상·기간 밖 기록은 버립니다.
+"저장된 시청 기록 삭제"로 이 기록만 지울 수 있습니다(관심사와 답은 남음). 예전 `tools/takeout_extract.py` 추출 JSON은 더 이상
+받지 않습니다.
 
 ## 6. 실행
 
