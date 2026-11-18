@@ -83,6 +83,9 @@ function Overview({ s, sh, health, options, onNew, onEnd, creating }: {
             <h3>참가자 {sp} <span className={`chip ${p?.kind === 'demo' ? 'chip--demo' : p?.kind === 'live' ? 'chip--live' : ''}`}>{p ? SOURCE_LABEL[p.kind] : '—'}</span></h3>
             <SourcePicker speaker={sp} options={options} value={p ? `${p.kind}|${p.ref ?? ''}` : 'none|'} disabled={sh.busy} onPick={(k, r) => void sh.bind(sp, k, r)} />
             <p className="op-small">{p?.label ?? '데이터 없음'} · 관심사 {p?.interest_count ?? 0}개{prof ? ` · 본인 확인 ${prof.validated_count}/${prof.interest_count} · 버전 ${prof.revision ?? '—'}` : ''}</p>
+            {prof?.legacy && <p className="op-warn">예전 방식(2026-11-18 이전)으로 만든 프로필이에요. 프로필 탭에서 Takeout을 올리면 새로 분석해요.</p>}
+            {prof?.building && <p className="op-warn">이 프로필을 분석하는 중이에요. 서버를 나눠 써서 추천이 느려질 수 있어요.</p>}
+            {(!p || p.kind === 'none') && <p className="op-small">이 사람의 관심사 없이 대화만으로 추천해요.</p>}
             {p?.kind !== 'demo' && <YouTubeConnect compact slotId={p && p.kind !== 'none' ? p.ref : null} slotName={`참가자 ${sp}`} returnTo="#operator" />}
           </div>
         )

@@ -136,7 +136,7 @@ export interface SharedSession extends Session {
 export interface SharedOptions {
   kinds: Record<DataSourceKind, { available: boolean; note: string }>
   imported_disabled_reason: string | null
-  profiles: { id: string; name: string; kind: 'live' | 'cached' | 'imported'; has_model: boolean; interest_count: number; validated_count: number; revision: number | null }[]
+  profiles: { id: string; name: string; kind: 'live' | 'cached' | 'imported'; has_model: boolean; interest_count: number; validated_count: number; revision: number | null; engine?: string | null; legacy?: boolean; building?: boolean }[]
   demo: { key: string; label: string; description: string; interest_count: number }[]
 }
 
@@ -295,6 +295,7 @@ export interface UserInterest {
   source?: string | null
   description?: string | null
   rationale?: string | null
+  quality?: Record<string, unknown>
 }
 
 export interface Evidence {
@@ -367,6 +368,7 @@ export interface UserModel {
     watch_events?: number
     account_records?: number
     llm_calls?: number
+    llm_calls_by_stage?: Record<string, number>
   }
   interests: UserInterest[]
   rejected: string[]
@@ -391,6 +393,7 @@ export interface UserModelState {
   legacy_model: boolean
   inputs: { takeout: TakeoutSummary | null; account_records: number }
   engine: { name: string; model: string | null; period: string[] | null }
+  live_conversation?: boolean
   min_confidence: number
   takeout?: TakeoutSummary
 }
@@ -671,6 +674,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   empty_upload: '빈 파일이에요.',
   no_records: '파일에 읽을 수 있는 기록이 없어요.',
   too_many_records: '기록이 너무 많아요(최대 30,000개).',
+  live_conversation: '지금 대화를 녹음 중이라 분석을 시작하지 않았어요. 분석은 대화 추천과 서버를 나눠 쓰므로 대화가 끝난 뒤에 해 주세요.',
   profile_not_found: '프로필을 찾을 수 없어요. 새로고침해 주세요.',
   too_many_profiles: '프로필은 최대 10개까지 만들 수 있어요.',
   interest_not_found: '관심사를 찾을 수 없어요. 새로고침해 주세요.',

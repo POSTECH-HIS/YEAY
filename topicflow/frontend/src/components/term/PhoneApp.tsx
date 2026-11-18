@@ -13,7 +13,7 @@ import { accessToken, api, deviceToken, errorMessage, type Health, type JoinOut,
 import { useMobileSession } from '../../hooks/useMobileSession'
 import { useLiveVoice } from '../../hooks/useLiveVoice'
 import { useSharedSession, type Connection } from '../../hooks/useSharedSession'
-import { cardView, deviceLabel, enrollmentDone, LIVE_STATUS_LABEL, phoneGuide, SOURCE_LABEL, speakerLabel, stableCards, termHash, type CardView, type TermRoute } from '../../term/model'
+import { cardView, deviceLabel, enrollmentDone, LIVE_STATUS_LABEL, phoneGuide, speakerLabel, stableCards, termHash, type CardView, type TermRoute } from '../../term/model'
 import { FLOW_LABEL, presentation } from '../../term/presentation'
 import { SessionDetail } from './SessionHistory'
 
@@ -203,11 +203,13 @@ function LiveConversation({ sessionId, health, label }: { sessionId: string; hea
       <header className="ph-top">
         <span className={`ph-dot ph-dot--${sh.connection}`} aria-hidden />
         <span className="ph-top__status" aria-live="polite">{LIVE_STATUS_LABEL[s.live_status]} · {CONN[sh.connection]}</span>
-        <span className="ph-top__parts">
-          {(['A', 'B'] as Speaker[]).map((sp) => {
-            const p = s.participants?.[sp]
-            return <span key={sp} className={`chip ${p?.kind === 'demo' ? 'chip--demo' : ''}`} title={p?.note}>{sp} {p ? SOURCE_LABEL[p.kind] : '—'}</span>
-          })}
+        <span className="ph-top__parts" aria-label="개인화 상태">
+          {s.condition === 'context_only' ? <span className="chip" title="관심사를 쓰지 않고 대화만으로 추천해요">대화만으로 추천</span>
+            : (['A', 'B'] as Speaker[]).map((sp) => {
+              const p = s.participants?.[sp]
+              const text = !p || p.kind === 'none' ? '관심사 없음' : p.kind === 'demo' ? 'DEMO' : '관심사 사용'
+              return <span key={sp} className={`chip ${p?.kind === 'demo' ? 'chip--demo' : p && p.kind !== 'none' ? 'chip--live' : ''}`} title={p?.note}>{sp} {text}</span>
+            })}
         </span>
         <button type="button" className="ph-icon" aria-label="세션 메뉴" aria-expanded={menu} onClick={() => setMenu((m) => !m)}>⋯</button>
       </header>

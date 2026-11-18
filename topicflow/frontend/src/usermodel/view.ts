@@ -111,3 +111,63 @@ export function recencyLabel(days: number | null): string {
 export function topicTrail(history: { topic: string; from_turn: number }[], n = 4): { topic: string; turn: number }[] {
   return history.slice(-n).map((h) => ({ topic: h.topic, turn: h.from_turn }))
 }
+
+// ---- profile workspace (2026-11-18 redesign) ----
+
+/** One of five states the person sees per interest. hidden = 숨기기 (status disabled), checked before the answer. */
+export type InterestState = 'unanswered' | 'confirmed' | 'unsure' | 'rejected' | 'hidden'
+
+export const STATE_LABEL: Record<InterestState, string> = {
+  unanswered: '미확인', confirmed: '맞아요', unsure: '잘 모르겠어요', rejected: '아니에요', hidden: '숨김',
+}
+export const STATE_ORDER: InterestState[] = ['unanswered', 'confirmed', 'unsure', 'rejected', 'hidden']
+
+export function interestState(i: UserInterest): InterestState {
+  if (i.status === 'disabled') return 'hidden'
+  return i.validation ?? 'unanswered'
+}
+
+/** Whether recommendations may use it now (mirrors the server: not rejected, not hidden, value >= threshold). */
+export function usableNow(i: UserInterest, min: number): boolean {
+  const s = interestState(i)
+  return s !== 'rejected' && s !== 'hidden' && i.confidence >= min
+}
+
+export function stateCounts(interests: UserInterest[]): Record<InterestState, number> {
+  const out: Record<InterestState, number> = { unanswered: 0, confirmed: 0, unsure: 0, rejected: 0, hidden: 0 }
+  for (const i of interests) out[interestState(i)] += 1
+  return out
+}
+
+/** 1..3 filled dots for the evidence label (legacy interests: from the value). */
+export function strengthDots(i: UserInterest): number {
+  const label = i.confidence_label ?? (i.confidence >= 0.65 ? 'high' : i.confidence >= 0.35 ? 'medium' : 'low')
+  return label === 'high' ? 3 : label === 'medium' ? 2 : 1
+}
+
+const FLAG_TEXT: Record<string, string> = {
+  thin: '본 날이 적어요(3일 미만)',
+  single_source: '한 채널에서만 나왔어요',
+  concentrated: '한 기록이 근거의 대부분이에요',
+}
+
+/** Plain-language reasons behind the label, from the server's quality facts (no numbers dressed as probabilities). */
+export function strengthReasons(i: UserInterest): string[] {
+  const q = i.quality as { sources?: number; support_days?: number; top_share?: number; flags?: string[]; label_before?: string } | undefined
+  if (!q || q.sources == null) return []
+  const out = [`출처 ${q.sources}곳 · 본 날 ${q.support_days}일`]
+  if (q.top_share != null && q.top_share < 1) out.push(`가장 큰 기록이 ${Math.round(q.top_share * 100)}%`)
+  for (const f of q.flags ?? []) if (FLAG_TEXT[f]) out.push(FLAG_TEXT[f])
+  if (q.label_before && i.confidence_label && q.label_before !== i.confidence_label) out.push('근거에 맞춰 등급을 낮췄어요')
+  return out
+}
+
+/** The profiler's coverage warnings (fixed English formats, app/profiler/filtering.py) in Korean. */
+export function coverageText(w: string): string {
+  let m = /^history starts (\S+), after study start (\S+)$/.exec(w)
+  if (m) return `기록이 ${m[1]}부터 있어요 (분석 기간 시작 ${m[2]})`
+  m = /^history ends (\S+), before study end (\S+)$/.exec(w)
+  if (m) return `기록이 ${m[1]}에서 끝나요 (분석 기간 끝 ${m[2]})`
+  if (w === 'no events in file') return '파일에 기록이 없어요'
+  return w
+}
