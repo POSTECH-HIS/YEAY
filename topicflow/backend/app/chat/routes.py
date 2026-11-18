@@ -274,6 +274,9 @@ def add_shared_routes(app: FastAPI, service: ConversationService, usermodel: Use
             kind, via = slot_kind(usermodel, slot["id"])
             validated = sum(1 for i in (model.interests if model else []) if i.validation)
             out.append({"id": slot["id"], "name": slot["name"], "kind": kind, "collected_via": via, "has_model": model is not None,
+                        # which inference built it: "profiler-v1", or None = the retired pipeline (shown as 예전 방식)
+                        "engine": model.build.engine if model else None, "legacy": model is not None and model.build.engine is None,
+                        "building": usermodel.job.status == "running" and usermodel.job.slot == slot["id"],
                         "interest_count": len(model.interests) if model else 0, "validated_count": validated,
                         "revision": model.revision if model else None})
         return out

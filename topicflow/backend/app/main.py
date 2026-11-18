@@ -99,6 +99,8 @@ def create_app(
     bridge = VoiceBridge(service)
     voice.bus.subscribe(bridge.on_final)
     voice.bus.subscribe_revisions(bridge.on_revision)
+    # profile builds never start while a microphone streams into a session (usermodel.service.LiveConversation)
+    usermodel.live_conversation = lambda: any(bridge.recording(sid, voice.sessions) for sid in list(bridge.by_shared))
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):

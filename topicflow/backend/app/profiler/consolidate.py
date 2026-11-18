@@ -13,6 +13,15 @@ category names). So the merge is done in code:
    (distinct evidence active days) and keep the top N
 Category is a majority vote; confidence comes from how often and how strongly
 the interest was supported, not from the model's self-report.
+
+Added in the app (2026-11-18, docs/ARCHITECTURE.md §8):
+- the other names a cluster absorbed are kept (`Consolidated.merged`) and become aliases, so each merge stays
+  explainable and the conversation can still match them;
+- category reservation: support ranks media far above everything else in a media-heavy history (real sample 1:
+  13 of 15 interests Entertainment & Media), so the top N would never contain a learning or lifestyle interest the
+  evidence does support. Each of the fixed top categories gets up to RESERVED_PER_TOP slots for its best clusters
+  (they still need MIN_SUPPORT), replacing the weakest clusters of the most represented category. N is unchanged,
+  so this costs no extra model calls.
 """
 from __future__ import annotations
 
@@ -20,10 +29,11 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 from .quality import GENERIC_WORDS, is_generic, name_words, norm_name
-from .schema import Evidence, LLMCandidate
+from .schema import TOP_OF, Evidence, LLMCandidate
 
 MAX_EVIDENCE = 8
 MIN_SUPPORT = 2  # one video watched on one day is not an interest
+RESERVED_PER_TOP = 2  # slots each top category may claim inside the top N (design value)
 
 
 @dataclass
@@ -79,10 +89,46 @@ def _support(ids: list[str], lookup: dict[str, Evidence]) -> int:
     return sum(lookup[i].active_days for i in ids)
 
 
+@dataclass
+class Consolidated:
+    name: str
+    category: str  # fine label, majority vote over the chunk candidates
+    evidence_ids: list[str]
+    confidence: str
+    support: int
+    mentions: int
+    merged: list[str] = field(default_factory=list)  # other candidate names merged into this one
+
+
 def consolidate(
     candidates: list[LLMCandidate], lookup: dict[str, Evidence], top_n: int = 20
 ) -> list[tuple[str, str, list[str], str]]:
     """Returns [(name, category, evidence_ids, confidence)], strongest first."""
+    return [(c.name, c.category, c.evidence_ids, c.confidence) for c in consolidate_detailed(candidates, lookup, top_n)]
+
+
+def _select(ranked: list[Consolidated], top_n: int) -> list[Consolidated]:
+    """Top N by support, then each top category claims up to RESERVED_PER_TOP slots for its best clusters,
+    replacing the weakest clusters of the most represented category."""
+    chosen = ranked[:top_n]
+    rest = ranked[top_n:]
+    top = lambda c: TOP_OF.get(c.category, "Entertainment & Media")  # noqa: E731
+    for cat in dict.fromkeys(top(c) for c in rest):
+        have = sum(top(c) == cat for c in chosen)
+        for cand in [c for c in rest if top(c) == cat][: max(0, RESERVED_PER_TOP - have)]:
+            counts = Counter(top(c) for c in chosen)
+            biggest = max(counts, key=lambda k: (counts[k], k != cat))
+            if counts[biggest] <= RESERVED_PER_TOP:
+                break  # nothing over-represented left to give up a slot
+            weakest = min((c for c in chosen if top(c) == biggest), key=lambda c: (c.support, c.mentions))
+            chosen.remove(weakest)
+            chosen.append(cand)
+    return sorted(chosen, key=lambda c: (-c.support, c.name))
+
+
+def consolidate_detailed(
+    candidates: list[LLMCandidate], lookup: dict[str, Evidence], top_n: int = 20
+) -> list[Consolidated]:
     clusters: list[Cluster] = []
     for c in candidates:
         if is_generic(c.name):
@@ -116,6 +162,8 @@ def consolidate(
             conf = "medium"
         else:
             conf = "low"
-        out.append((cl.name, cl.categories.most_common(1)[0][0], ids, conf, support))
-    out.sort(key=lambda x: (-x[4], x[0]))
-    return [(n, cat, ids, conf) for n, cat, ids, conf, _ in out[:top_n]]
+        name = cl.name
+        merged = [n for n in cl.names if norm_name(n) != norm_name(name)]
+        out.append(Consolidated(name, cl.categories.most_common(1)[0][0], ids, conf, support, cl.mentions, merged))
+    out.sort(key=lambda c: (-c.support, c.name))
+    return _select(out, top_n)

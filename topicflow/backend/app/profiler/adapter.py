@@ -142,6 +142,7 @@ def to_interest(pi: PInterest, evidence_ids: list[str], evidence: list[Evidence]
         support_days=pi.support_days, sub_category=(pi.sub_category or None) and pi.sub_category[:40],
         culture=(pi.culture or None) and pi.culture[:40], includes=_clip_list([names[m] for m in pi.member_ids if m in names], 20, 40),
         aliases=aliases, source=pi.source, description=pi.description[:500] or None, rationale=pi.rationale[:700] or None,
+        quality=dict(pi.quality),
         inferred_at=now, updated_at=now,
     )
 
@@ -173,7 +174,8 @@ def build_user_model(
                      weights_version=conf.PROFILER_WEIGHTS_VERSION, analyzed_items=sum(res.input_sizes.values()),
                      llm_chunks=res.llm_calls, dropped_unsupported=len(res.dropped_interests), engine=ENGINE,
                      period=[str(cfg.start), str(cfg.end)], input_items=dict(res.input_sizes), watch_events=len(events),
-                     account_records=len(accounts), llm_calls=res.llm_calls)
+                     account_records=len(accounts), llm_calls=res.llm_calls,
+                     llm_calls_by_stage=dict(res.calls_by_schema))
     interests: dict[str, Interest] = {}
     records: dict[str, Evidence] = {}
     for pi in res.interests:

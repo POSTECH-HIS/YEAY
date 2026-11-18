@@ -93,7 +93,9 @@ def test_pipeline_resolves_evidence_and_drops_hallucinated(tmp_path):
     assert (cook.category, cook.sub_category) == ("Lifestyle", "음식/요리")
     music = res.interests[1]  # named after its artist -> an artist interest, whatever the LLM said
     assert (music.category, music.sub_category, music.source) == ("Entertainment & Media", "음악", "youtube_music")
-    assert llm.calls == ["video", "music", "aliases", "culture"]  # only media interests: aliases + culture
+    # only media interests get a culture call; aliases are asked only when media interests come from both tracks
+    # (app change 2026-11-18: here the only media interest is the music one)
+    assert llm.calls == ["video", "music", "culture"]
     assert res.dropped_interests == ["유령 관심사", "CookCh 홈쿠킹", "주말 브런치"]
 
 
@@ -235,7 +237,7 @@ def test_chunked_pipeline_consolidates_in_code(tmp_path, monkeypatch):
                                          LLMCategory, LLMPersonKind, LLMPersonKind,  # person -> kind asked twice
                                          LLMDescription,
                                          LLMCategory, LLMDescription,
-                                         LLMAliases,  # media interest: other spellings, for merging
+                                         # no LLMAliases: one track only (app change 2026-11-18)
                                          LLMCulture]  # only the media interest (음악) gets a culture tag
     assert [i.name for i in res.interests] == ["CookCh 요리", "TravelCh 여행"]  # ranked by support days
     cook = res.interests[0]
@@ -245,7 +247,9 @@ def test_chunked_pipeline_consolidates_in_code(tmp_path, monkeypatch):
     assert [i.category for i in res.interests] == ["Entertainment & Media", "Lifestyle"]
     assert res.interests[0].culture == "K-pop"  # one K-pop item: no roll-up (needs 2)
     assert "(여행/장소)" in llm.calls[7][1]  # describe sees the corrected category
-    assert cook.description == "desc" and res.llm_calls == 10
+    # "desc" says nothing beyond the name: assess.py replaces it with an evidence summary (app change 2026-11-18)
+    assert cook.description.startswith("채널 기록 1개") and "description_echo" in cook.quality["flags"]
+    assert res.llm_calls == 9 and res.calls_by_schema["LLMAliases"] == 0
     res2 = infer_interests(EVENTS, llm, InputLimits(min_channel_days=3), cache_dir=tmp_path,
                            include_music=False, chunk_size=2)
     assert res2.llm_calls == 0 and res2.from_cache["youtube"] is True

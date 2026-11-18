@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable
@@ -23,7 +24,8 @@ from pydantic import BaseModel
 
 from . import culture as cult
 from . import identity
-from .consolidate import consolidate
+from .assess import assess_all
+from .consolidate import consolidate_detailed
 from .quality import grounding, is_generic
 from .schema import (
     PERSON_CATCH_ALL, PERSON_KIND_CATEGORY, Interest, LLMAliases, LLMCandidateList, LLMCategory, LLMCulture, LLMDescription,
@@ -33,6 +35,22 @@ from .models import WatchEvent
 
 
 
+class CountingLLM:
+    """Counts the model calls actually made (cache misses) per output schema: where the cost of a build goes."""
+
+    def __init__(self, llm: InterestLLM, counts: Counter):
+        self._llm, self.counts = llm, counts
+        self.model_id = llm.model_id
+
+    @property
+    def cache_id(self) -> str:
+        return getattr(self._llm, "cache_id", self._llm.model_id)
+
+    def infer(self, system, user, schema=LLMInterestList):
+        self.counts[schema.__name__] += 1
+        return self._llm.infer(system, user, schema=schema)
+
+
 @dataclass
 class InferenceResult:
     interests: list[Interest]
@@ -40,6 +58,7 @@ class InferenceResult:
     dropped_interests: list[str] = field(default_factory=list)  # names with no valid evidence
     input_sizes: dict[str, int] = field(default_factory=dict)  # source -> number of IDs sent
     llm_calls: int = 0  # calls actually made (cache misses)
+    calls_by_schema: Counter = field(default_factory=Counter)  # same, per output schema (stage)
 
 
 def _call_cached(
@@ -116,6 +135,7 @@ def infer_interests(
 ) -> InferenceResult:
     events = list(events)
     result = InferenceResult(interests=[])
+    llm = CountingLLM(llm, result.calls_by_schema)
 
     video_in = build_video_input(aggregate_channels(events), aggregate_videos(events), limits)
     video_system = prompts.VIDEO_SYSTEM
@@ -132,13 +152,18 @@ def infer_interests(
         if not prepared.lookup:
             result.from_cache[source] = False
             continue
-        raw, all_hit = _infer_track(llm, system, prepared, chunk_size, cache_dir, result, progress, source)
+        merged_names: dict[str, list[str]] = {}
+        raw, all_hit = _infer_track(llm, system, prepared, chunk_size, cache_dir, result, progress, source, merged_names)
         result.from_cache[source] = all_hit
         interests, dropped = resolve(raw, prepared, source, prefix)
+        # names consolidation merged into an interest stay as its aliases (explainable merge; conversation matches)
+        interests = [i.model_copy(update={"aliases": list(dict.fromkeys([*i.aliases, *merged_names.get(i.name, [])]))})
+                     if merged_names.get(i.name) else i for i in interests]
         result.interests.extend(interests)
         result.dropped_interests.extend(dropped)
     result.interests = _merge_identities(llm, result.interests, cache_dir, result, progress)
     result.interests = _add_cultures(llm, result.interests, cache_dir, result, progress)
+    result.interests = assess_all(result.interests)
     return result
 
 
@@ -155,9 +180,15 @@ def _merge_identities(llm, interests: list[Interest], cache_dir, result, progres
 
     scope = [i for i in interests if identity.needs_identity(i)]
     aliases = {}
-    for n, i in enumerate(scope, 1):
+    if len({i.source for i in scope}) <= 1:
+        # one track only (e.g. no YouTube Music): consolidation already merged same-track spellings, so the
+        # per-interest alias calls (cross-track spellings: '아이유' / 'IU') are skipped; core-name pairs remain
+        scope_for_aliases: list[Interest] = []
+    else:
+        scope_for_aliases = scope
+    for n, i in enumerate(scope_for_aliases, 1):
         if progress:
-            progress(f"identity: aliases {n}/{len(scope)}")
+            progress(f"identity: aliases {n}/{len(scope_for_aliases)}")
         aliases[i.id] = call(prompts.ALIAS_SYSTEM, prompts.alias_message(i.name, _short_lines(i)), LLMAliases).names
 
     def same(a: Interest, b: Interest) -> bool:
@@ -221,7 +252,7 @@ def _person_kind(call, name: str, ev_lines: list[str]) -> str:
     return k.kind
 
 
-def _infer_track(llm, system, prepared, chunk_size, cache_dir, result, progress, source):
+def _infer_track(llm, system, prepared, chunk_size, cache_dir, result, progress, source, merged_names=None):
     """Single call (hosted models), or for small-context local models:
     map (LLM candidates per chunk) -> consolidate (code) -> per interest: categorize, describe (LLM)."""
     parts = prepared.chunks(chunk_size)
@@ -253,7 +284,10 @@ def _infer_track(llm, system, prepared, chunk_size, cache_dir, result, progress,
             progress(f"{source}: part {n}/{len(parts)}")
         cands.extend(candidates(part))
 
-    merged = consolidate(cands, prepared.lookup)
+    detailed = consolidate_detailed(cands, prepared.lookup)
+    if merged_names is not None:
+        merged_names.update({c.name: c.merged for c in detailed if c.merged})
+    merged = [(c.name, c.category, c.evidence_ids, c.confidence) for c in detailed]
     if progress:
         progress(f"{source}: {len(cands)} candidates -> {len(merged)} interests")
 

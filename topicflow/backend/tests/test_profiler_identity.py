@@ -49,3 +49,38 @@ def test_same_person_different_roles_split_by_role():
 def test_non_media_untouched():
     items = [mk("y1", "요리", "음식/요리", cat="Lifestyle"), mk("y2", "요리", "음식/요리", cat="Lifestyle")]
     assert merge_identities(items, {}, yes) == items
+
+
+# ---------- app additions (2026-11-18): core-name pairs ----------
+
+from app.profiler.identity import core_key, decorated  # noqa: E402
+
+
+def _iv(id_, name, sub, days, source="youtube"):
+    from app.profiler.schema import Evidence, Interest
+    return Interest(id=id_, name=name, category="Entertainment & Media", sub_category=sub, source=source, description="d",
+                    rationale="r", confidence="medium", support_days=days,
+                    evidence=[Evidence(ref_id=f"e{id_}", kind="artist" if source == "youtube_music" else "channel",
+                                       label=name, plays=days, active_days=days)])
+
+
+def test_core_name_proposes_a_checked_pair_and_keeps_one_role():
+    from app.profiler.identity import candidate_pairs, merge_identities
+    cam = _iv("y1", "에스파 직캠", "예능/엔터테인먼트", 3)
+    art = _iv("m1", "aespa", "음악", 3, "youtube_music")
+    assert core_key("에스파 직캠") == "에스파" and decorated("에스파 직캠") and not decorated("aespa")
+    assert candidate_pairs([cam, art], {"m1": ["에스파"]}) == [("y1", "m1", False)]  # proposed, not exact
+    asked = []
+    out = merge_identities([cam, art], {"m1": ["에스파"]}, lambda a, b: asked.append((a.id, b.id)) or True)
+    assert asked == [("y1", "m1")] and len(out) == 1
+    assert out[0].name == "aespa" and "에스파 직캠" in out[0].aliases and "(" not in out[0].name  # no '(방송인)' split
+    kept = merge_identities([cam, art], {"m1": ["에스파"]}, lambda a, b: False)  # the model says different: kept apart
+    assert len(kept) == 2
+
+
+def test_core_name_does_not_pair_unrelated_or_generic_names():
+    from app.profiler.identity import candidate_pairs
+    assert core_key("직캠 모음") == ""  # nothing specific left
+    a, b = _iv("y1", "직캠 모음", "음악", 3), _iv("y2", "리센느 무대", "음악", 3)
+    c = _iv("y3", "르세라핌", "음악", 3)
+    assert candidate_pairs([a, b, c], {}) == []

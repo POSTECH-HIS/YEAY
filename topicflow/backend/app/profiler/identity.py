@@ -14,13 +14,19 @@ Two LLM steps, because an 8B model is unreliable at either alone:
 Same entity, different role (아이유 the singer vs 아이유 the actor) stays two
 interests, since a participant may care about one and not the other; both get
 the role in their name so they read as intentionally distinct.
+
+Added in the app (2026-11-18): pairs are also proposed by *core name* - the name without filler words
+(quality.GENERIC_WORDS: 직캠, 무대, 라이브, 영상, ...). The video track often names an entity with such a word
+('에스파 직캠') while the music track uses the plain name ('aespa', alias '에스파'): the exact-alias rule missed this
+on real data. A core-name pair is never merged without the same-entity check, and a decorated name joins the role
+of the plain name it belongs to (a fancam of a singer is not a separate '방송인' interest).
 """
 from __future__ import annotations
 
 import re
 from typing import Callable
 
-from .quality import is_generic, norm_name
+from .quality import GENERIC_WORDS, is_generic, name_words, norm_name
 from .schema import Interest
 
 # fine category -> role shown when one entity appears in several roles
@@ -42,9 +48,27 @@ def _key(s: str) -> str:
     return norm_name(s).replace("-", "").replace("·", "")
 
 
+# words that decorate an entity name in video titles / interest names (only used for core names, so the shared
+# GENERIC_WORDS - which drive genericity and grounding - stay as tuned)
+DECORATION = {"직캠", "직캠모음", "무대", "무대모음", "라이브", "뮤비", "mv", "노래", "노래모음", "커버", "모음", "영상", "클립",
+              "하이라이트", "공연", "fancam", "live", "stage", "cover", "performance", "official", "full", "ver"}
+
+
+def core_key(name: str) -> str:
+    """The name without filler / decoration words ('에스파 직캠' -> '에스파'); '' when nothing specific is left."""
+    words = [w for w in name_words(name) if w not in GENERIC_WORDS and w not in DECORATION]
+    core = "".join(words).replace("-", "").replace("·", "")
+    return core if len(core) >= 2 else ""
+
+
+def decorated(name: str) -> bool:
+    return bool(core_key(name)) and core_key(name) != _key(name)
+
+
 def candidate_pairs(interests: list[Interest], aliases: dict[str, list[str]]) -> list[tuple[str, str, bool]]:
     """(id_a, id_b, exact): pairs worth checking. exact = same name after normalization."""
     keys = {i.id: _key(i.name) for i in interests}
+    cores = {i.id: core_key(i.name) for i in interests}
     alias_keys = {
         i.id: {_key(a) for a in aliases.get(i.id, []) if a.strip() and not is_generic(a)} - {keys[i.id]}
         for i in interests
@@ -56,6 +80,11 @@ def candidate_pairs(interests: list[Interest], aliases: dict[str, list[str]]) ->
                 out.append((a.id, b.id, True))
             elif keys[b.id] in alias_keys[a.id] or keys[a.id] in alias_keys[b.id]:
                 out.append((a.id, b.id, False))
+            elif (cores[a.id] or cores[b.id]) and (
+                cores[a.id] in ({keys[b.id], cores[b.id]} | alias_keys[b.id]) - {""}
+                or cores[b.id] in ({keys[a.id], cores[a.id]} | alias_keys[a.id]) - {""}
+            ):
+                out.append((a.id, b.id, False))  # '에스파 직캠' ~ 'aespa' (alias '에스파'): still checked by the model
     return out
 
 
@@ -88,10 +117,15 @@ def merge_identities(
         if len(members) == 1:
             continue
         members.sort(key=lambda m: -m.support_days)
-        base = next((m.name for m in members if HANGUL.search(m.name)), members[0].name)
+        names = [m.name for m in members if not decorated(m.name)] or [m.name for m in members]  # plain names first
+        base = next((n for n in names if HANGUL.search(n)), names[0])
         roles: dict[str, list[Interest]] = {}
+        plain = [m for m in members if not decorated(m.name)]
+        main_role = ROLE_OF.get((plain or members)[0].sub_category, (plain or members)[0].sub_category)
         for m in members:
-            roles.setdefault(ROLE_OF.get(m.sub_category, m.sub_category), []).append(m)
+            # a decorated name ('에스파 직캠') belongs to the role of the plain name, not a role of its own
+            role = main_role if decorated(m.name) and plain else ROLE_OF.get(m.sub_category, m.sub_category)
+            roles.setdefault(role, []).append(m)
         all_names = [m.name for m in members]
         for role, rm in roles.items():
             name = f"{base} ({role})" if len(roles) > 1 else base

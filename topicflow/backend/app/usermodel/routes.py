@@ -16,7 +16,7 @@ from fastapi.responses import JSONResponse
 
 from ..profiler.upload import UploadError
 from .schemas import InterestCreate, InterestPatch
-from .service import Busy, NoEvidence, NoModel, NotFound, Rejected, UserModelService
+from .service import Busy, LiveConversation, NoEvidence, NoModel, NotFound, Rejected, UserModelService
 
 log = logging.getLogger("topicflow.usermodel")
 INTEREST_ID = Path(pattern=r"^i_[a-f0-9]{8}$")
@@ -26,6 +26,10 @@ TAKEOUT_PATH = "/api/usermodel/takeout"
 def add_usermodel_routes(app: FastAPI, service: UserModelService) -> None:
     def err(detail: str, code: int) -> JSONResponse:
         return JSONResponse({"detail": detail}, status_code=code)
+
+    @app.exception_handler(LiveConversation)
+    async def _live(_: Request, __: LiveConversation):
+        return err("live_conversation", 409)
 
     @app.exception_handler(Busy)
     async def _busy(_: Request, __: Busy):
@@ -58,8 +62,7 @@ def add_usermodel_routes(app: FastAPI, service: UserModelService) -> None:
     async def upload_takeout(request: Request):
         if not service.enabled:
             return disabled()
-        if service.job.status == "running":
-            raise Busy()
+        service._check_free()  # before reading a possibly large body
         try:
             slot = service.library.active_id() or service.library.create(f"프로필 {len(service.library.slots()) + 1}")["id"]
         except ValueError:

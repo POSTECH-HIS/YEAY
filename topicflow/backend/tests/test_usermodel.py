@@ -145,8 +145,14 @@ def test_takeout_upload_builds_a_grounded_profile(tmp_path):
                       source="youtube_music", description="d", rationale="r", confidence="medium", evidence=[], support_days=2)
     assert related_topics(taste, {}) == []  # a roll-up label is not split into '음악 장르' / '시대'
     # confidence: label + rank value, never self-reported numbers
-    assert names["러닝"].confidence_label == "high" and names["러닝"].confidence == 0.8
-    assert names["IU"].confidence_label == "medium" and names["IU"].support_days == 3
+    # confidence: what the evidence supports, capped conservatively (profiler assess.py), never self-reported numbers.
+    # 러닝 rests on one channel over 4 days: the model said high, the evidence supports low.
+    run = names["러닝"]
+    assert run.quality["label_before"] == "high" and run.confidence_label == "low" and run.confidence == 0.3
+    assert run.quality["sources"] == 1 and "single_source" in run.quality["flags"]
+    assert names["에스파"].quality["sources"] == 2 and names["에스파"].confidence_label == "high"  # video + music
+    assert names["IU"].confidence_label == "medium" and names["IU"].support_days == 3  # an artist: not single-source
+    assert sum(b.llm_calls_by_stage.values()) == b.llm_calls if (b := model.build) else False
     # sensitive inference dropped (only counted), hallucinated evidence id dropped
     assert "우울증" not in model.model_dump_json() and model.build.excluded_sensitive == 1
     assert "요트" not in names and model.build.dropped_unsupported >= 1
@@ -215,7 +221,7 @@ def test_rebuild_uses_the_cache_and_keeps_answers_hidden_and_removed(tmp_path):
     assert after["보드게임"].origin == "manual"
     # un-confirming returns to the label's value
     svc.patch_interest(run.interest_id, InterestPatch(validation="clear"))
-    assert by_name(svc.model())["러닝"].confidence == 0.8
+    assert by_name(svc.model())["러닝"].confidence == 0.3  # back to what its evidence supports
 
 
 def test_answers_follow_a_renamed_interest_through_its_alias(tmp_path):
@@ -468,3 +474,32 @@ def test_versions_survive_restart(tmp_path):
     fresh = UserModelService(ProfileLibrary(tmp_path), svc.engine)
     assert [v["revision"] for v in fresh.versions()] == [2, 1]
     assert isinstance(fresh.version(1), UserModel) and json.loads(fresh.model().model_dump_json())["revision"] == 2
+
+
+def test_no_build_starts_while_a_conversation_is_recorded(tmp_path):
+    client, um = make_client(tmp_path)
+    um.live_conversation = lambda: True
+    with client:
+        r = client.post("/api/usermodel/takeout", content=takeout_zip(), headers=AUTH)
+        assert r.status_code == 409 and r.json()["detail"] == "live_conversation"
+        assert client.get("/api/usermodel", headers=AUTH).json()["live_conversation"] is True
+        assert um.library.active_id() is None  # refused before anything was created or read to disk
+        um.live_conversation = lambda: False
+        assert client.post("/api/usermodel/takeout", content=takeout_zip(), headers=AUTH).status_code == 202
+        state = wait_done(client)
+        um.live_conversation = lambda: True
+        assert client.post("/api/usermodel/rebuild", headers=AUTH).json()["detail"] == "live_conversation"
+        assert state["model"]["build"]["llm_calls_by_stage"]  # where the build's model calls went
+
+
+def test_options_label_profiles_of_the_retired_pipeline(tmp_path):
+    client, um = make_client(tmp_path)
+    with client:
+        slot = client.post("/api/profiles", json={"name": "예전"}, headers=AUTH).json()["active_id"]
+        _v1_database(um.library.store(slot).dir)
+        new = client.post("/api/profiles", json={"name": "새"}, headers=AUTH).json()["active_id"]
+        client.post("/api/usermodel/takeout", content=takeout_zip(), headers=AUTH)
+        wait_done(client)
+        profiles = {p["id"]: p for p in client.get("/api/shared/options", headers=AUTH).json()["profiles"]}
+        assert profiles[slot]["legacy"] is True and profiles[slot]["engine"] is None
+        assert profiles[new]["legacy"] is False and profiles[new]["engine"] == "profiler-v1" and profiles[new]["building"] is False

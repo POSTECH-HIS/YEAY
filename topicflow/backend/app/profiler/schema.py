@@ -198,3 +198,4 @@ class Interest(BaseModel):
     evidence: list[Evidence]
     support_days: int  # sum of evidence active_days: deterministic strength signal
     dropped_evidence_ids: list[str] = Field(default_factory=list)  # IDs the LLM cited that don't exist
+    quality: dict = Field(default_factory=dict)  # assess.py: what the label rests on (sources, days, flags)

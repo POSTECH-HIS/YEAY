@@ -118,6 +118,9 @@ class Interest(BaseModel):
     source: str | None = None  # youtube | youtube_music | mixed (both tracks)
     description: str | None = Field(default=None, max_length=500)  # model-written, shown to the person only
     rationale: str | None = Field(default=None, max_length=700)  # model-written, shown to the person only
+    # what the label rests on (profiler assess.py): evidence_items, sources, support_days, top_share, grounded,
+    # generic, label_before, flags (thin / single_source / concentrated / description_echo)
+    quality: dict = Field(default_factory=dict)
 
 
 class SourceStatus(BaseModel):
@@ -145,6 +148,7 @@ class BuildInfo(BaseModel):
     watch_events: int = 0  # Takeout events in the period used for this build
     account_records: int = 0  # records of the YouTube account connection used for this build
     llm_calls: int = 0  # calls actually made (cache misses)
+    llm_calls_by_stage: dict[str, int] = Field(default_factory=dict)  # per output schema: where the build's cost goes
 
 
 class UserModel(BaseModel):

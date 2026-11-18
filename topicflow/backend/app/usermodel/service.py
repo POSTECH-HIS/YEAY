@@ -57,6 +57,12 @@ class Busy(Exception):
     pass
 
 
+class LiveConversation(Busy):
+    """A conversation is being recorded: a build would compete with live recommendations for the server (both local
+    models run partly on the CPU; measured: recommendation rounds hit their 60 s timeout during a build). A sync from
+    the account connection waits like for any other Busy; an upload / rebuild is refused until the conversation ends."""
+
+
 class NoModel(Exception):
     pass
 
@@ -140,6 +146,7 @@ class UserModelService:
         self._task: asyncio.Task | None = None
         self._cancel: threading.Event | None = None
         self._cache: dict[str, tuple[float, UserModel | None]] = {}  # slot -> (mtime, model)
+        self.live_conversation: Callable[[], bool] = lambda: False  # main.py: is any microphone streaming now?
 
     @property
     def enabled(self) -> bool:
@@ -195,6 +202,7 @@ class UserModelService:
                 "takeout": {**takeout, "stored_events": store.watch_event_count()} if takeout and store else None,
                 "account_records": len(store.account_records()) if store else 0,
             },
+            "live_conversation": self.live_conversation(),
             "engine": {"name": ENGINE, "model": self.engine.model if self.engine else None,
                        "period": [str(self.engine.period.start), str(self.engine.period.end)] if self.engine else None},
             "min_confidence": conf.MIN_CONFIDENCE_FOR_RECOMMENDATION,
@@ -227,6 +235,8 @@ class UserModelService:
     def _check_free(self) -> None:
         if self.job.status == "running":
             raise Busy()
+        if self.live_conversation():
+            raise LiveConversation()
 
     def _ensure_slot(self) -> str:
         if self.library.active_id() is None:
@@ -492,5 +502,5 @@ class UserModelService:
         self._cache.pop(slot, None)
 
 
-__all__ = ["Busy", "Job", "NoEvidence", "NoModel", "NotFound", "ProfileEngine", "Rejected", "UploadError",
+__all__ = ["Busy", "Job", "LiveConversation", "NoEvidence", "NoModel", "NotFound", "ProfileEngine", "Rejected", "UploadError",
            "UserModelService", "stage_of"]
