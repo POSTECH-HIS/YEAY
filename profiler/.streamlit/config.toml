@@ -1,0 +1,6 @@
+[server]
+# Takeout zips can include more than the watch history; only that file is kept.
+maxUploadSize = 1024  # MB
+
+[browser]
+gatherUsageStats = false
