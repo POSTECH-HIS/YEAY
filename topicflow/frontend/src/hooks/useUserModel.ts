@@ -1,15 +1,17 @@
-// The active profile slot's User Model: import, build-job polling, interest edits, evidence, slots, deletion.
+// The active profile slot's User Model: Takeout upload, build-job polling, interest edits, evidence, versions, slots,
+// deletion.
 
 import { useCallback, useEffect, useState } from 'react'
-import { api, errorMessage, type Evidence, type InterestCreate, type InterestPatch, type UserModelState } from '../api/client'
+import { api, errorMessage, type Evidence, type InterestCreate, type InterestPatch, type ModelVersion, type UserModelState } from '../api/client'
 
-const MAX_UPLOAD_BYTES = 5 * 1024 * 1024
+const MAX_UPLOAD_BYTES = 256 * 1024 * 1024 // server default TAKEOUT_MAX_UPLOAD_BYTES
 
 export function useUserModel(active: boolean) {
   const [state, setState] = useState<UserModelState | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [evidence, setEvidence] = useState<Record<string, Evidence[]>>({})
+  const [versions, setVersions] = useState<ModelVersion[] | null>(null)
 
   const load = useCallback(async () => {
     try {
@@ -49,17 +51,24 @@ export function useUserModel(active: boolean) {
     [load],
   )
 
-  const importFile = useCallback(
+  const uploadTakeout = useCallback(
     async (file: File) => {
       if (file.size > MAX_UPLOAD_BYTES) {
-        setError('파일이 너무 커요(최대 5MB). takeout_extract.py의 --since-days 또는 --max-watch 옵션으로 줄여 주세요.')
+        setError('파일이 너무 커요. Takeout에서 YouTube의 "기록"만 골라 다시 내보내 주세요.')
         return
       }
-      const text = await file.text()
-      await act(() => api.importUserData(text))
+      await act(() => api.uploadTakeout(file), true)
     },
     [act],
   )
+
+  const loadVersions = useCallback(async () => {
+    try {
+      setVersions((await api.modelVersions()).versions)
+    } catch (err) {
+      setError(errorMessage(err))
+    }
+  }, [])
 
   const loadEvidence = useCallback(async (id: string) => {
     try {
@@ -75,8 +84,11 @@ export function useUserModel(active: boolean) {
     busy,
     error,
     evidence,
-    importFile,
+    versions,
+    uploadTakeout,
     loadEvidence,
+    loadVersions,
+    deleteTakeout: () => act(api.deleteTakeout),
     rebuild: () => act(api.rebuildUserModel),
     patch: (id: string, patch: InterestPatch) => act(() => api.patchInterest(id, patch)),
     add: (body: InterestCreate) => act(() => api.addInterest(body)),

@@ -1,4 +1,5 @@
-// Connect a person's YouTube account (OAuth, youtube.readonly) to a profile slot, see what was read, re-sync, disconnect.
+// Connect a person's YouTube account (OAuth, youtube.readonly) to a profile slot, see what was read, re-sync, disconnect
+// (optionally deleting what was read). The records go into the same interest profiler as the Takeout watch history.
 // Each person signs in with their own Google account; the browser only ever sees the Google consent URL.
 
 import { useCallback, useEffect, useState } from 'react'
@@ -67,14 +68,17 @@ export function YouTubeConnect({ slotId, slotName, returnTo, compact = false }: 
           {sync?.status === 'empty' && <span className="op-small">읽을 수 있는 구독·좋아요·재생목록이 없어요 (비공개 설정일 수 있어요).</span>}
           {sync?.status === 'error' && <span className="op-warn">{SYNC_ERROR[sync.error ?? ''] ?? sync.error}</span>}
           <button type="button" className="btn btn--ghost btn--small" disabled={busy || status.syncing || !slotId} onClick={() => void run(() => api.youtubeSync(slotId!))}>다시 읽기</button>
-          <button type="button" className="btn btn--ghost btn--small" disabled={busy || !slotId} onClick={() => void run(() => api.youtubeDisconnect(slotId!))}>연결 해제</button>
+          <button type="button" className="btn btn--ghost btn--small" disabled={busy || !slotId}
+            onClick={() => window.confirm('YouTube 계정 연결을 해제할까요? Google의 권한도 취소돼요. 이미 읽은 기록은 남아요(‘예전 연결’로 표시).') && void run(() => api.youtubeDisconnect(slotId!))}>연결 해제</button>
+          <button type="button" className="btn btn--ghost btn--small" disabled={busy || !slotId}
+            onClick={() => window.confirm('연결을 해제하고, 계정 연결로 읽은 기록(구독·좋아요·재생목록)도 서버에서 지울까요? Takeout 시청 기록이 있으면 그것만으로 다시 분석해요.') && void run(() => api.youtubeDisconnect(slotId!, true))}>해제하고 기록 삭제</button>
         </>
       ) : (
         <button type="button" className="btn btn--small" disabled={busy} onClick={() => void connect()}>
           {slotId ? 'YouTube 계정 연결' : `${slotName ?? ''} YouTube 계정 연결 (새 프로필)`}
         </button>
       )}
-      {!compact && <p className="op-small">본인 Google 계정으로 로그인해 읽기 권한(youtube.readonly)에 동의하면 구독 채널·좋아요 영상·내 재생목록을 읽어요. 시청 기록은 API로 읽을 수 없어 Takeout 가져오기로만 추가할 수 있어요.</p>}
+      {!compact && <p className="op-small">본인 Google 계정으로 로그인해 읽기 권한(youtube.readonly, 읽기만)에 동의하면 구독 채널·좋아요 영상·내 재생목록을 읽어 Takeout 시청 기록과 함께 분석해요. 시청 기록·검색 기록·나중에 볼 동영상은 API로 읽을 수 없어요. 토큰은 서버에만 저장되고 화면에는 오지 않아요. 테스트 모드 앱은 7일 뒤 다시 연결해야 해요.</p>}
       {error && <span className="op-warn">{error}</span>}
     </div>
   )

@@ -1,8 +1,12 @@
+// Dashboard "프로필" tab: one person's interest profile. Data in (Google Takeout watch history = main input, YouTube
+// account connection = extra), what the interest profiler inferred with its real evidence, the person's answers
+// (맞아요 / 아니에요 / 잘 모르겠어요, 숨기기), and the profile's versions.
+
 import { useState, type ChangeEvent } from 'react'
 import { ValidationButtons } from './term/ProfileValidation'
 import { YouTubeConnect } from './term/YouTubeConnect'
 import { VALIDATION_LABEL } from '../term/model'
-import type { Category, Evidence, InterestPatch, ProfileSlot, UserInterest, UserModelState } from '../api/client'
+import type { Category, Evidence, InterestPatch, ProfileSlot, TakeoutSummary, UserInterest, UserModelState } from '../api/client'
 import { useUserModel } from '../hooks/useUserModel'
 import {
   BAND_LABEL,
@@ -10,10 +14,12 @@ import {
   CATEGORY_LABEL,
   CATEGORY_ORDER,
   ENGAGEMENT_LABEL,
+  EVIDENCE_KIND_LABEL,
+  LABEL_TEXT,
   SOURCE_LABEL,
-  confidenceBand,
   evidenceSummary,
   groupByCategory,
+  interestBand,
   recencyLabel,
   usable,
 } from '../usermodel/view'
@@ -67,6 +73,41 @@ function Slots({ state, busy, ops }: { state: UserModelState; busy: boolean; ops
   )
 }
 
+const EXCLUDED_LABEL: Record<string, string> = { ad: '광고', out_of_range: '분석 기간 밖', unavailable: '삭제·비공개 영상' }
+
+function TakeoutGuide({ period }: { period: string[] | null }) {
+  return (
+    <details className="interest__evidence">
+      <summary>Takeout 받는 방법</summary>
+      <ol className="steps">
+        <li>PC 브라우저에서 <b>takeout.google.com</b>에 본인 Google 계정으로 로그인해요. 분석 기간({period ? `${period[0]} ~ ${period[1]}` : '설정된 기간'})에 쓴 계정이어야 하고, YouTube 시청 기록이 ‘사용’ 상태여야 해요.</li>
+        <li><b>모두 선택 해제</b> → <b>YouTube 및 YouTube Music</b>만 체크 → <b>포함된 모든 YouTube 데이터</b>에서 <b>기록</b>만 체크 → 형식이 <b>HTML</b>인지 확인(JSON은 읽을 수 없어요).</li>
+        <li><b>내보내기 생성</b>(이메일 링크, 1회, .zip). 몇 분~몇 시간 걸릴 수 있어요.</li>
+        <li>받은 <b>zip을 압축 풀지 말고</b> 아래에 올려요. 압축이 풀렸다면 <code>Takeout › YouTube 및 YouTube Music › 기록 › 시청 기록.html</code>(영어: <code>watch-history.html</code>)을 올려요.</li>
+      </ol>
+      <p>서버는 zip에서 시청 기록 파일만 읽고 원본 파일은 바로 지워요. 분석 기간 안의 기록(영상 제목·채널·날짜·YouTube/Music 구분)만 저장하고, 광고·삭제된 영상·기간 밖 기록은 버려요. 분석은 서버의 로컬 모델로만 해요(외부 AI 서비스로 보내지 않아요).</p>
+    </details>
+  )
+}
+
+function TakeoutStatus({ t, onDelete, busy }: { t: TakeoutSummary; onDelete: () => void; busy: boolean }) {
+  const excluded = Object.entries(t.excluded).map(([k, n]) => `${EXCLUDED_LABEL[k] ?? k} ${n}`).join(', ')
+  return (
+    <div className="hint">
+      <p>
+        <b>올린 시청 기록</b> ({formatDate(t.uploaded_at)}): 읽은 기록 {t.parsed}개 · 분석 기간 안 <b>{t.kept}개</b>
+        {' '}(YouTube {t.kept_by_product.youtube ?? 0}, YouTube Music {t.kept_by_product.youtube_music ?? 0})
+        {excluded && ` · 제외 ${excluded}`}{t.failed > 0 && ` · 읽지 못한 항목 ${t.failed}`} · 파일의 기록 범위 {formatDate(t.earliest)} ~ {formatDate(t.latest)}
+      </p>
+      {t.coverage_warnings.length > 0 && <p className="op-warn">기록이 분석 기간을 다 덮지 않아요: {t.coverage_warnings.join(' / ')}</p>}
+      <button type="button" className="link" disabled={busy}
+        onClick={() => window.confirm('저장된 시청 기록을 서버에서 지울까요? 이미 만든 관심사와 답은 남고, 다시 분석하려면 파일을 다시 올려야 해요.') && onDelete()}>
+        저장된 시청 기록 삭제
+      </button>
+    </div>
+  )
+}
+
 function DataImport({ state, busy, ops }: { state: UserModelState; busy: boolean; ops: ReturnType<typeof useUserModel> }) {
   const job = state.job
   const running = job.status === 'running'
@@ -74,40 +115,39 @@ function DataImport({ state, busy, ops }: { state: UserModelState; busy: boolean
   const onFile = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     e.target.value = ''
-    if (file) void ops.importFile(file)
+    if (file) void ops.uploadTakeout(file)
   }
   const sources = state.model?.sources ?? []
+  const takeout = state.inputs.takeout
   return (
     <section className="panel">
-      <h2>데이터 가져오기 · 연결 상태</h2>
-      <h3>YouTube 계정 연결 (LIVE)</h3>
-      <YouTubeConnect slotId={state.active_id} returnTo="#operator/profile" />
-      <h3>파일 가져오기 (IMPORTED)</h3>
-      <ul className="steps">
-        <li><b>Takeout 추출 파일</b>: 내 컴퓨터에서 <code>python3 takeout_extract.py takeout.zip -o youtube_extract.json</code> (시청·검색 기록, 구독)</li>
-        <li><b>YouTube Data API 응답 JSON</b>: 구독(subscriptions, mine=true), 좋아요(videos, myRating=like), 내 재생목록 항목(playlistItems)</li>
-        <li><b>직접 만든 목록</b>: <code>{'{"format": "topicflow-user-videos", "items": [{"title": "…"}]}'}</code></li>
-      </ul>
-      <p className="hint">시청 기록과 ‘나중에 볼 동영상’은 YouTube Data API로 읽을 수 없어요(Takeout으로만 가능). 파일은 서버에 비공개로 저장되고 서버의 로컬 모델로만 분석돼요. 여러 파일을 차례로 가져오면 근거가 합쳐져요.</p>
+      <h2>YouTube 데이터 · 분석 상태</h2>
+      <h3>1. Google Takeout 시청 기록 (주 데이터)</h3>
+      <p className="hint">YouTube Data API로는 시청 기록을 읽을 수 없어서, 관심사는 본인이 내려받은 Takeout 시청 기록에서 추론해요.
+        분석 기간 {state.engine.period ? `${state.engine.period[0]} ~ ${state.engine.period[1]}` : '—'} · 서버 로컬 모델 {state.engine.model ?? '—'}</p>
+      <TakeoutGuide period={state.engine.period} />
       <div className="row">
         <label className={`btn btn--primary file ${busy || anyBuilding ? 'is-disabled' : ''}`}>
-          JSON 파일 선택
-          <input type="file" accept="application/json,.json" onChange={onFile} disabled={busy || anyBuilding} hidden />
+          Takeout zip / 시청 기록.html 올리기
+          <input type="file" accept=".zip,.html,application/zip,text/html" onChange={onFile} disabled={busy || anyBuilding} hidden />
         </label>
-        {state.legacy_extract && !state.model && (
-          <button type="button" className="btn" disabled={busy || anyBuilding} onClick={() => void ops.rebuild()}>
-            예전에 올린 추출 파일로 만들기
-          </button>
-        )}
+        {busy && !running && <span className="op-small">올리는 중… (파일을 읽고 분석 기간의 기록만 저장해요)</span>}
       </div>
+      {takeout && <TakeoutStatus t={takeout} busy={busy || anyBuilding} onDelete={() => void ops.deleteTakeout()} />}
+      <h3>2. YouTube 계정 연결 (보조 데이터: 구독·좋아요·내 재생목록)</h3>
+      <YouTubeConnect slotId={state.active_id} returnTo="#operator/profile" />
+      {state.inputs.account_records > 0 && <p className="hint">계정 연결로 읽은 기록 {state.inputs.account_records}개가 같은 분석에 함께 쓰여요.</p>}
       {running && (
         <div className="job" role="status">
-          <span>{job.stage ?? '분석 중'}… (로컬 모델로 2~3분 걸릴 수 있어요)</span>
+          <span>{job.stage ?? '분석 중'}… (로컬 모델로 수십 분 걸릴 수 있어요. 창을 닫아도 서버에서 계속돼요)</span>
           <progress max={1} value={job.progress} />
         </div>
       )}
-      {anyBuilding && !running && <p className="hint">다른 프로필을 분석하는 중이에요.</p>}
+      {anyBuilding && !running && <p className="hint">다른 프로필을 분석하는 중이에요. 한 번에 한 명씩 분석해요.</p>}
       {job.status === 'error' && <p className="alert">{job.error}</p>}
+      {state.legacy_model && (
+        <p className="alert">이 프로필은 예전 방식(2026-11-18 이전)으로 만든 거예요. Takeout 시청 기록을 올리면 새 방식으로 다시 분석하고, 이미 한 답(맞아요 등)은 같은 이름의 관심사로 이어져요.</p>
+      )}
       {sources.length > 0 && (
         <table className="sources">
           <thead><tr><th>출처</th><th>기록</th><th>비고</th></tr></thead>
@@ -126,7 +166,7 @@ function DataImport({ state, busy, ops }: { state: UserModelState; busy: boolean
   )
 }
 
-const VIA_LABEL: Record<string, string> = { oauth: 'YouTube 계정(API)', takeout: 'Takeout', api_file: 'API 파일', user_list: '직접 입력' }
+const VIA_LABEL: Record<string, string> = { oauth: 'YouTube 계정(API)', takeout: 'Takeout', api_file: 'API 파일 (예전)', user_list: '직접 입력 (예전)' }
 
 function EvidenceList({ items }: { items: Evidence[] | undefined }) {
   if (!items) return <p className="muted">불러오는 중…</p>
@@ -134,12 +174,16 @@ function EvidenceList({ items }: { items: Evidence[] | undefined }) {
     <ul className="evidence">
       {items.slice(0, 20).map((e) => (
         <li key={e.evidence_id}>
-          <span className="badge badge--muted">{SOURCE_LABEL[e.source_type]}</span>
-          {e.collected_via && <span className="badge badge--muted">{VIA_LABEL[e.collected_via] ?? e.collected_via}</span>} {e.title}
-          {e.channel_title && e.source_type !== 'subscription' && <span className="muted"> — {e.channel_title}</span>}
-          <span className="muted"> · {formatDate(e.timestamp)}{e.weight > 1 ? ` · ${e.weight}회` : ''}</span>
+          <span className="badge badge--muted">{e.kind ? EVIDENCE_KIND_LABEL[e.kind] : SOURCE_LABEL[e.source_type]}</span>
+          {e.collected_via && <span className="badge badge--muted">{VIA_LABEL[e.collected_via] ?? e.collected_via}</span>}{' '}
+          {e.url ? <a href={e.url} target="_blank" rel="noopener noreferrer">{e.title}</a> : e.title}
+          {e.kind === 'video' && e.channel_title && <span className="muted"> — {e.channel_title}</span>}
+          {e.kind !== 'video' && e.detail && <span className="muted"> — {e.detail}</span>}
+          {e.active_days != null && e.kind !== 'liked' && e.kind !== 'saved' && e.kind !== 'subscription'
+            ? <span className="muted"> · {e.active_days}일 · {e.plays}회</span>
+            : <span className="muted"> · {formatDate(e.timestamp)}{e.weight > 1 ? ` · ${e.weight}회` : ''}</span>}
           {(e.tags.length > 0 || e.topic_categories.length > 0) && <span className="muted"> · 추출 신호: {[...e.topic_categories, ...e.tags.slice(0, 5)].join(', ')}</span>}
-          {e.extracted_topics.length > 0 && <span className="muted"> → 관심사: {e.extracted_topics.join(', ')}</span>}
+          {e.collected_at && <span className="muted"> · 수집 {formatDate(e.collected_at)}</span>}
           <code className="muted"> {e.evidence_id}</code>
         </li>
       ))}
@@ -157,28 +201,45 @@ function InterestCard({ i, min, busy, evidence, onPatch, onRemove, onEvidence }:
   onRemove: () => void
   onEvidence: () => void
 }) {
-  const band = confidenceBand(i.confidence, min)
+  const band = interestBand(i, min)
   const br = i.confidence_breakdown
+  const aliases = i.aliases ?? []
+  const includes = i.includes ?? []
   return (
     <li className={`interest ${i.status === 'disabled' ? 'is-disabled' : ''}`}>
       <div className="interest__head">
         <strong>{i.canonical_name}</strong>
+        {aliases.length > 0 && <span className="muted">({aliases.join(', ')})</span>}
         {i.origin === 'manual' && <span className="badge badge--muted">직접 추가</span>}
-        {i.validation && <span className={`badge badge--${i.validation}`}>본인: {VALIDATION_LABEL[i.validation]}</span>}
-        {i.status === 'disabled' && <span className="badge badge--muted">추천에 안 씀</span>}
+        {i.validation ? <span className={`badge badge--${i.validation}`}>본인: {VALIDATION_LABEL[i.validation]}</span>
+          : i.origin !== 'manual' && <span className="badge badge--muted">아직 확인 안 함 (추정)</span>}
+        {i.status === 'disabled' && <span className="badge badge--muted">숨김 · 추천에 안 씀</span>}
         {i.visibility === 'shareable' && <span className="badge">상대와 공유 가능</span>}
-        <span className={`conf conf--${band}`} title={br ? `${br.formula} (${br.weights_version})` : ''}>
-          신뢰도 {BAND_LABEL[band]} · {i.confidence.toFixed(2)}
+        {i.confidence_label ? (
+          <span className={`conf conf--${band}`} title="확률이 아니라 근거의 양을 나타내는 등급이에요 (prof-v1)">
+            {i.user_confirmed ? '본인 확인' : LABEL_TEXT[i.confidence_label]}{!usable(i, min) && i.status === 'active' ? ' · 추천에 사용 안 함' : ''}
+          </span>
+        ) : (
+          <span className={`conf conf--${band}`} title={br ? `${br.formula} (${br.weights_version})` : ''}>
+            신뢰도 {BAND_LABEL[band]} · {i.confidence.toFixed(2)}
+          </span>
+        )}
+      </div>
+      {!i.confidence_label && <div className="meter" aria-hidden><span style={{ width: `${Math.round(i.confidence * 100)}%` }} /></div>}
+      <div className="interest__tags">
+        <span className="interest__signals">
+          {[i.sub_category, i.culture && i.culture !== i.sub_category ? i.culture : null].filter(Boolean).join(' · ')}{i.sub_category ? ' · ' : ''}
+          {evidenceSummary(i)}{i.support_days == null && ` · ${recencyLabel(i.recency_days)}`} · {ENGAGEMENT_LABEL[i.engagement_type]}
         </span>
       </div>
-      <div className="meter" aria-hidden><span style={{ width: `${Math.round(i.confidence * 100)}%` }} /></div>
-      <div className="interest__tags">
-        <span className="interest__signals">{evidenceSummary(i)} · {recencyLabel(i.recency_days)} · {ENGAGEMENT_LABEL[i.engagement_type]}</span>
-      </div>
-      {i.related_topics.length > 0 && <p className="interest__kw">관련 주제: {i.related_topics.join(' · ')}</p>}
-      {!usable(i, min) && i.status === 'active' && <p className="interest__kw">근거가 약해서 추천에는 쓰지 않아요.</p>}
+      {i.description && <p className="interest__kw">{i.description}</p>}
+      {includes.length > 0 && <p className="interest__kw">묶인 관심사: {includes.join(' · ')}</p>}
+      {i.related_topics.length > 0 && <p className="interest__kw">대화에서 연결되는 말: {i.related_topics.join(' · ')}</p>}
+      {!usable(i, min) && i.status === 'active' && !i.confidence_label && <p className="interest__kw">근거가 약해서 추천에는 쓰지 않아요.</p>}
+      {!usable(i, min) && i.status === 'active' && i.confidence_label && <p className="interest__kw">근거가 적어서, ‘맞아요’라고 답하기 전에는 추천에 쓰지 않아요.</p>}
       <details className="interest__evidence" onToggle={(e) => (e.currentTarget as HTMLDetailsElement).open && !evidence && onEvidence()}>
-        <summary>근거와 신뢰도 계산 보기</summary>
+        <summary>근거(실제 기록) 보기</summary>
+        {i.rationale && <p>추론 이유 (모델이 쓴 설명, 틀릴 수 있어요): {i.rationale}</p>}
         {br && (
           <p className="muted">
             독립 근거 {br.distinct_items} · 채널 {br.distinct_channels} · 출처 {br.source_types.map((s) => SOURCE_LABEL[s]).join(', ')} · 양 {br.volume} · 다양성 {br.diversity} ·
@@ -194,8 +255,9 @@ function InterestCard({ i, min, busy, evidence, onPatch, onRemove, onEvidence }:
         ) : (
           <button type="button" className="link" disabled={busy} onClick={() => onPatch({ participation_confirmed: false })}>직접 참여 취소</button>
         )}
-        <button type="button" className="link" disabled={busy} onClick={() => onPatch({ status: i.status === 'active' ? 'disabled' : 'active' })}>
-          {i.status === 'active' ? '추천에 쓰지 않기' : '다시 쓰기'}
+        <button type="button" className="link" disabled={busy} title="맞는 관심사지만 대화 추천에는 쓰지 않아요"
+          onClick={() => onPatch({ status: i.status === 'active' ? 'disabled' : 'active' })}>
+          {i.status === 'active' ? '숨기기' : '숨기기 해제'}
         </button>
         <button type="button" className="link" disabled={busy} onClick={() => onPatch({ visibility: i.visibility === 'private' ? 'shareable' : 'private' })}>
           {i.visibility === 'private' ? '공유 허용' : '비공개로'}
@@ -225,6 +287,34 @@ function AddInterest({ busy, onAdd }: { busy: boolean; onAdd: (name: string, cat
       <label className="muted"><input type="checkbox" checked={participation} onChange={(e) => setParticipation(e.target.checked)} /> 직접 해요</label>
       <button type="submit" className="btn btn--small" disabled={busy || !name.trim()}>추가</button>
     </form>
+  )
+}
+
+const ACTION_LABEL: Record<string, string> = { build: '분석', migrated: '이전 형식에서 옮김', patch: '답·수정', add: '직접 추가', remove: '삭제' }
+
+function Versions({ current, ops }: { current: number; ops: ReturnType<typeof useUserModel> }) {
+  return (
+    <details className="interest__evidence" onToggle={(e) => (e.currentTarget as HTMLDetailsElement).open && void ops.loadVersions()}>
+      <summary>프로필 버전 기록 (지금 버전 {current})</summary>
+      <p>분석하거나 답을 바꿀 때마다 새 버전이 저장되고 이전 버전은 덮어쓰지 않아요. 추천마다 그때 쓴 버전이 기록돼요.</p>
+      {!ops.versions ? <p className="muted">불러오는 중…</p> : (
+        <table className="sources">
+          <thead><tr><th>버전</th><th>시각</th><th>무엇</th><th>관심사</th><th>답한 것</th><th>추론</th></tr></thead>
+          <tbody>
+            {ops.versions.map((v) => (
+              <tr key={v.revision}>
+                <td>{v.revision}{v.revision === current ? ' (지금)' : ''}</td>
+                <td>{new Date(v.at).toLocaleString('ko-KR')}</td>
+                <td>{ACTION_LABEL[v.action] ?? v.action}</td>
+                <td>{v.interest_count}</td>
+                <td>{v.validated_count}</td>
+                <td className="muted">{v.engine ?? '예전 방식'}{v.model ? ` · ${v.model}` : ''}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </details>
   )
 }
 
@@ -286,22 +376,25 @@ export function UserModelView() {
             </div>
           ))}
           <p className="hint">
-            모델 {model.build.model ?? '—'} · 프롬프트 {Object.values(model.build.prompt_versions).join(', ')} · 신뢰도 {model.build.weights_version} · 분석 항목 {model.build.analyzed_items} ·
-            실패 {model.build.failed_chunks} · 민감 주제 제외 {model.build.excluded_sensitive} · 근거 없는 라벨 제외 {model.build.dropped_unsupported} ·
-            기간 {formatDate(model.build.data_first)} ~ {formatDate(model.build.data_last)}
+            {model.build.engine ? `관심사 추론 ${model.build.engine} (${model.build.prompt_versions.source ?? ''})` : '예전 추론 방식'} · 모델 {model.build.model ?? '—'} ·
+            프롬프트 {Object.entries(model.build.prompt_versions).filter(([k]) => k !== 'source').map(([, v]) => v).join(', ')} · 신뢰도 {model.build.weights_version} ·
+            {model.build.engine ? ` 시청 기록 ${model.build.watch_events ?? 0}개 · 계정 기록 ${model.build.account_records ?? 0}개 · 모델에 보낸 항목 ${model.build.analyzed_items} · 모델 호출 ${model.build.llm_calls ?? 0}회` : ` 분석 항목 ${model.build.analyzed_items} · 실패 ${model.build.failed_chunks}`} ·
+            민감 주제 제외 {model.build.excluded_sensitive} · 근거 없는 관심사 제외 {model.build.dropped_unsupported} ·
+            기록 {formatDate(model.build.data_first)} ~ {formatDate(model.build.data_last)}
             {model.rejected.length > 0 && ` · 삭제한 관심사 ${model.rejected.length}개(다시 분석해도 제외)`}
           </p>
+          <Versions current={model.revision} ops={ops} />
         </section>
       )}
 
-      {(model || state.legacy_extract) && (
+      {model && (
         <section className="panel panel--actions">
           <button type="button" className="btn" disabled={lock || !model}
-            onClick={() => window.confirm('저장된 근거로 사용자 모델을 다시 만들까요? 확인·수정·삭제한 내용은 유지돼요.') && void ops.rebuild()}>
+            onClick={() => window.confirm('저장된 시청 기록(과 계정 기록)으로 다시 분석할까요? 이전 버전은 남고, 답·수정·삭제한 내용은 이어져요.') && void ops.rebuild()}>
             다시 분석
           </button>
           <button type="button" className="btn btn--danger" disabled={busy}
-            onClick={() => window.confirm(`'${activeName ?? '프로필'}'의 사용자 모델과 가져온 모든 YouTube 데이터를 서버에서 삭제할까요?`) && void ops.deleteData()}>
+            onClick={() => window.confirm(`'${activeName ?? '프로필'}'의 관심사·버전 기록·저장된 시청 기록·계정 기록을 서버에서 모두 삭제할까요? (계정 연결 자체는 위에서 따로 해제해요)`) && void ops.deleteData()}>
             데이터 삭제
           </button>
           {state.active_id && (

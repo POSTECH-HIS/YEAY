@@ -1,6 +1,6 @@
 // Pure view derivations for the User Model screen and the recommendation panel (no React, unit-tested).
 
-import type { Category, Engagement, SourceType, UserInterest } from '../api/client.ts'
+import type { Category, ConfidenceLabel, Engagement, EvidenceKind, SourceType, UserInterest } from '../api/client.ts'
 
 export const CATEGORY_ORDER: Category[] = ['hobbies_activities', 'entertainment_media', 'learning', 'cultural', 'lifestyle']
 
@@ -33,11 +33,31 @@ export const SOURCE_LABEL: Record<SourceType, string> = {
   liked_video: '좋아요',
   playlist_item: '재생목록',
   watch_history: '시청 기록',
+  music_history: 'YouTube Music',
   search_history: '검색 기록',
   user_provided: '직접 입력',
 }
 
 export type ConfidenceBand = 'high' | 'medium' | 'low'
+
+export const EVIDENCE_KIND_LABEL: Record<EvidenceKind, string> = {
+  channel: '자주 본 채널',
+  video: '본 영상',
+  artist: '자주 들은 아티스트',
+  liked: '좋아요',
+  saved: '내 재생목록',
+  subscription: '구독 채널',
+}
+
+/** Interest-profiler label (low / medium / high from how often and how strongly it was supported). Shown as a word:
+ *  the value behind it is a ranking value, not a probability. */
+export const LABEL_TEXT: Record<ConfidenceLabel, string> = { high: '근거 많음', medium: '근거 보통', low: '근거 적음' }
+
+/** Band shown for an interest: its profiler label when it has one (raised to high once the person confirmed it). */
+export function interestBand(i: UserInterest, min: number): ConfidenceBand {
+  if (i.confidence_label) return i.user_confirmed ? 'high' : i.confidence < min ? 'low' : i.confidence_label
+  return confidenceBand(i.confidence, min)
+}
 
 /** Display band; `min` is the server's threshold below which an interest is not used for recommendations. */
 export function confidenceBand(confidence: number, min: number): ConfidenceBand {
@@ -65,6 +85,12 @@ export function usable(i: UserInterest, min: number): boolean {
 }
 
 export function evidenceSummary(i: UserInterest): string {
+  if (i.support_days != null) {
+    const parts = Object.entries(i.evidence_sources)
+      .filter(([, n]) => (n ?? 0) > 0)
+      .map(([k, n]) => `${SOURCE_LABEL[k as SourceType]} ${n}`)
+    return [`근거 ${i.evidence_count}개`, `관찰 ${i.support_days}일`, parts.length ? `(${parts.join(', ')})` : null].filter(Boolean).join(' · ')
+  }
   const parts = Object.entries(i.evidence_sources)
     .filter(([, n]) => (n ?? 0) > 0)
     .map(([k, n]) => `${SOURCE_LABEL[k as SourceType]} ${n}`)

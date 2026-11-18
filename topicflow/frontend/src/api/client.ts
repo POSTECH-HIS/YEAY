@@ -146,6 +146,10 @@ export interface EvidenceRecord {
   channel: string | null
   timestamp: string | null
   signals: { tags: string[]; topic_categories: string[] }
+  collected_via?: string | null
+  kind?: EvidenceKind  // interest-profiler records only
+  active_days?: number | null
+  plays?: number | null
 }
 
 export interface RecommendationInfo {
@@ -239,7 +243,9 @@ export interface Flow {
 
 export type Category = 'hobbies_activities' | 'entertainment_media' | 'learning' | 'cultural' | 'lifestyle'
 export type Engagement = 'content_consumption' | 'learning_exploration' | 'activity_interest' | 'confirmed_participation' | 'unknown'
-export type SourceType = 'subscription' | 'liked_video' | 'playlist_item' | 'watch_history' | 'search_history' | 'user_provided'
+export type SourceType = 'subscription' | 'liked_video' | 'playlist_item' | 'watch_history' | 'music_history' | 'search_history' | 'user_provided'
+export type ConfidenceLabel = 'low' | 'medium' | 'high'
+export type EvidenceKind = 'channel' | 'video' | 'artist' | 'liked' | 'saved' | 'subscription'
 
 export interface ConfidenceBreakdown {
   distinct_items: number
@@ -279,6 +285,16 @@ export interface UserInterest {
   user_edited_fields: string[]
   inferred_at: string
   updated_at: string
+  // interest profiler (engine "profiler-v1"); null / empty on older models and manual interests
+  confidence_label?: ConfidenceLabel | null
+  support_days?: number | null
+  sub_category?: string | null
+  culture?: string | null
+  includes?: string[]
+  aliases?: string[]
+  source?: string | null
+  description?: string | null
+  rationale?: string | null
 }
 
 export interface Evidence {
@@ -296,6 +312,11 @@ export interface Evidence {
   extracted_topics: string[]
   collected_via?: 'oauth' | 'takeout' | 'api_file' | 'user_list' | null
   collected_at?: string | null
+  kind?: EvidenceKind | null
+  url?: string | null
+  detail?: string | null
+  active_days?: number | null
+  plays?: number | null
 }
 
 export interface YouTubeConfig {
@@ -340,6 +361,12 @@ export interface UserModel {
     data_first: string | null
     data_last: string | null
     duration_ms: number | null
+    engine?: string | null
+    period?: string[]
+    input_items?: Record<string, number>
+    watch_events?: number
+    account_records?: number
+    llm_calls?: number
   }
   interests: UserInterest[]
   rejected: string[]
@@ -361,9 +388,37 @@ export interface UserModelState {
   profiles: ProfileSlot[]
   job: { status: 'idle' | 'running' | 'done' | 'error'; stage: string | null; progress: number; error: string | null; slot: string | null }
   model: UserModel | null
-  legacy_extract: boolean
+  legacy_model: boolean
+  inputs: { takeout: TakeoutSummary | null; account_records: number }
+  engine: { name: string; model: string | null; period: string[] | null }
   min_confidence: number
-  imported?: string
+  takeout?: TakeoutSummary
+}
+
+/** Counts only: what the server read from an uploaded Takeout file (the file itself is not kept). */
+export interface TakeoutSummary {
+  parsed: number
+  skipped: number
+  failed: number
+  earliest: string | null
+  latest: string | null
+  period: string[]
+  kept: number
+  kept_by_product: Record<string, number>
+  excluded: Record<string, number>
+  coverage_warnings: string[]
+  uploaded_at: string
+  stored_events?: number
+}
+
+export interface ModelVersion {
+  revision: number
+  at: string
+  action: string
+  engine: string | null
+  model: string | null
+  interest_count: number
+  validated_count: number
 }
 
 export interface InterestPatch {
@@ -483,38 +538,45 @@ export interface Health {
 export class ApiError extends Error {
   readonly status: number
   readonly detail: string
+  readonly serverMessage: string | null  // a message the server wrote for the person (e.g. Takeout upload errors)
 
-  constructor(status: number, detail: string) {
+  constructor(status: number, detail: string, serverMessage: string | null = null) {
     super(detail)
     this.status = status
     this.detail = detail
+    this.serverMessage = serverMessage
   }
 }
 
 const BASE = '/api'
 const TIMEOUT_MS = 120_000
-async function request<T>(method: string, path: string, body?: unknown, rawBody?: string): Promise<T> {
+const UPLOAD_TIMEOUT_MS = 600_000 // a large Takeout file over the SSH tunnel
+async function request<T>(method: string, path: string, body?: unknown, file?: Blob): Promise<T> {
   let res: Response
-  const headers = authHeaders(body !== undefined || rawBody !== undefined)
+  const headers = authHeaders(body !== undefined)
+  if (file) headers['Content-Type'] = 'application/octet-stream'
   try {
     res = await fetch(BASE + path, {
       method,
       headers,
-      body: rawBody ?? (body === undefined ? undefined : JSON.stringify(body)),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      body: file ?? (body === undefined ? undefined : JSON.stringify(body)),
+      signal: AbortSignal.timeout(file ? UPLOAD_TIMEOUT_MS : TIMEOUT_MS),
     })
   } catch {
     throw new ApiError(0, 'network_error')
   }
   if (!res.ok) {
     let detail = 'http_error'
+    let message: string | null = null
     try {
-      detail = (await res.json()).detail ?? detail
+      const err = await res.json()
+      detail = err.detail ?? detail
+      message = typeof err.message === 'string' ? err.message : null
     } catch {
       /* non-JSON error body */
     }
     if (res.status === 401 || (res.status === 403 && detail === 'forbidden')) reportUnauthorized()
-    throw new ApiError(res.status, String(detail))
+    throw new ApiError(res.status, String(detail), message)
   }
   return (res.status === 204 ? undefined : await res.json()) as T
 }
@@ -560,12 +622,17 @@ export const api = {
   youtubeStart: (body: { slot_id?: string; name?: string; return_to: string }) =>
     request<{ auth_url: string; slot_id: string }>('POST', '/oauth/youtube/start', body),
   youtubeSync: (slotId: string) => request<YouTubeSlotStatus>('POST', `/oauth/youtube/${encodeURIComponent(slotId)}/sync`),
-  youtubeDisconnect: (slotId: string) => request<YouTubeSlotStatus>('DELETE', `/oauth/youtube/${encodeURIComponent(slotId)}`),
+  /** erase: also delete what was read through the connection (interests are rebuilt from the Takeout history, if any) */
+  youtubeDisconnect: (slotId: string, erase = false) =>
+    request<YouTubeSlotStatus & { erased: string | null }>('DELETE', `/oauth/youtube/${encodeURIComponent(slotId)}${erase ? '?erase=true' : ''}`),
 
 
   // User Model of the active profile slot
   getUserModel: () => request<UserModelState>('GET', '/usermodel'),
-  importUserData: (json: string) => request<UserModelState>('POST', '/usermodel/import', undefined, json),
+  /** The Takeout .zip or watch-history .html itself, streamed; the server keeps only the parsed events of the period */
+  uploadTakeout: (file: Blob) => request<UserModelState>('POST', '/usermodel/takeout', undefined, file),
+  deleteTakeout: () => request<UserModelState>('DELETE', '/usermodel/takeout'),
+  modelVersions: () => request<{ versions: ModelVersion[] }>('GET', '/usermodel/versions'),
   rebuildUserModel: () => request<UserModelState>('POST', '/usermodel/rebuild'),
   patchInterest: (id: string, patch: InterestPatch) => request<UserModelState>('PATCH', `/usermodel/interests/${encodeURIComponent(id)}`, patch),
   addInterest: (body: InterestCreate) => request<UserModelState>('POST', '/usermodel/interests', body),
@@ -596,20 +663,17 @@ const ERROR_MESSAGES: Record<string, string> = {
   too_many_attempts: '잘못된 QR·코드 시도가 너무 많아요. 1분 뒤 다시 시도해 주세요.',
   profile_disabled: '서버에서 프로필 기능이 꺼져 있어요. (TOPICFLOW_ACCESS_TOKEN 설정 필요)',
   usermodel_conflict: '사용자 모델을 만드는 중이거나 이미 같은 관심사가 있어요.',
-  no_evidence: '먼저 YouTube 데이터를 가져와 주세요.',
+  no_evidence: '다시 분석할 기록이 없어요. Takeout 시청 기록을 다시 올리거나 YouTube 계정을 연결해 주세요.',
   no_user_model: '사용자 모델이 없어요. 먼저 데이터를 가져와 주세요.',
   interest_not_allowed: '민감한 주제는 관심사로 추가할 수 없어요.',
   suggestion_not_found: '이미 지난 추천이에요.',
-  invalid_json: 'JSON 파일이 아니에요.',
-  unsupported_format: '지원하지 않는 파일이에요. Takeout 추출 파일, YouTube API 응답(구독·좋아요·재생목록) 또는 직접 만든 목록을 선택해 주세요.',
-  unsupported_kind: '지원하지 않는 YouTube API 응답이에요. 구독(subscriptions), 좋아요(videos myRating=like), 재생목록 항목(playlistItems)만 읽을 수 있어요.',
+  unsupported_file: 'Takeout zip 파일이나 시청 기록 .html 파일을 올려 주세요.',
+  empty_upload: '빈 파일이에요.',
   no_records: '파일에 읽을 수 있는 기록이 없어요.',
   too_many_records: '기록이 너무 많아요(최대 30,000개).',
-  invalid_user_list: '직접 만든 목록 형식이 올바르지 않아요.',
   profile_not_found: '프로필을 찾을 수 없어요. 새로고침해 주세요.',
   too_many_profiles: '프로필은 최대 10개까지 만들 수 있어요.',
   interest_not_found: '관심사를 찾을 수 없어요. 새로고침해 주세요.',
-  invalid_extract: 'TopicFlow 추출 파일 형식이 아니에요. takeout_extract.py로 만든 JSON을 선택해 주세요.',
   unknown_demo: '시연용 페르소나를 찾을 수 없어요.',
   unknown_profile: '프로필을 찾을 수 없어요. 새로고침해 주세요.',
   profiles_disabled: '서버에서 프로필 기능이 꺼져 있어요. (TOPICFLOW_ACCESS_TOKEN 설정 필요)',
@@ -630,6 +694,9 @@ const ERROR_MESSAGES: Record<string, string> = {
 }
 
 export function errorMessage(err: unknown): string {
-  if (err instanceof ApiError) return ERROR_MESSAGES[err.detail] ?? `요청을 처리하지 못했어요. (${err.status})`
+  if (err instanceof ApiError) {
+    if (err.status === 413) return '파일이 너무 커요. Takeout에서 YouTube의 "기록"만 골라 다시 내보내 주세요.'
+    return err.serverMessage ?? ERROR_MESSAGES[err.detail] ?? `요청을 처리하지 못했어요. (${err.status})`
+  }
   return '알 수 없는 오류가 발생했어요.'
 }

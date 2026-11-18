@@ -11,7 +11,7 @@ import { CATEGORY_LABEL, SOURCE_LABEL, VALIDATION_LABEL } from '../../term/model
 const W = 920
 const COL = 210 // interest column width
 const ROW = 40
-const RECORD: Record<string, string> = { subscription: '구독', liked_video: '좋아요', playlist_item: '재생목록', watch_history: '시청', search_history: '검색', user_provided: '직접' }
+const RECORD: Record<string, string> = { subscription: '구독', liked_video: '좋아요', playlist_item: '재생목록', watch_history: '시청', music_history: 'Music', search_history: '검색', user_provided: '직접' }
 
 function short(text: string, n = 22) {
   return text.length > n ? `${text.slice(0, n - 1)}…` : text
@@ -122,7 +122,7 @@ export function InterestMap({ sessionId, suggestionId }: { sessionId: string; su
               <p>본인 확인: {used.validation ? VALIDATION_LABEL[used.validation] : '아직 안 함'}{used.validation_now !== (used.validation ?? null) ? ` → 지금은 ${used.validation_now ? VALIDATION_LABEL[used.validation_now] : '답 없음'}` : ''}</p>
               {used.records.length > 0 && (
                 <ul className="im-records">
-                  {used.records.map((r, k) => <li key={k}><span className="chip">{RECORD[r.source_type] ?? r.source_type}</span> {r.title}{r.channel ? ` · ${r.channel}` : ''}</li>)}
+                  {used.records.map((r, k) => <li key={k}><span className="chip">{RECORD[r.source_type] ?? r.source_type}</span> {r.title}{r.channel && r.channel !== r.title ? ` · ${r.channel}` : ''}{r.active_days != null ? ` · ${r.active_days}일` : ''}</li>)}
                 </ul>
               )}
             </>

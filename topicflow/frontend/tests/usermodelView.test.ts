@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { UserInterest } from '../src/api/client.ts'
-import { confidenceBand, evidenceSummary, groupByCategory, recencyLabel, topicTrail, usable } from '../src/usermodel/view.ts'
+import { LABEL_TEXT, confidenceBand, evidenceSummary, groupByCategory, interestBand, recencyLabel, topicTrail, usable } from '../src/usermodel/view.ts'
 
 function interest(id: string, name: string, cats: UserInterest['categories'], confidence: number, extra: Partial<UserInterest> = {}): UserInterest {
   return {
@@ -46,4 +46,17 @@ test('recency and topic trail', () => {
   assert.equal(recencyLabel(800), '2.2년 전 (오래됨)')
   const trail = topicTrail([{ topic: 'a', from_turn: 1 }, { topic: 'b', from_turn: 3 }, { topic: 'c', from_turn: 6 }], 2)
   assert.deepEqual(trail, [{ topic: 'b', turn: 3 }, { topic: 'c', turn: 6 }])
+})
+
+test('profiler interests: label instead of a percentage, support days in the summary', () => {
+  const p = interest('9', '에스파', ['entertainment_media'], 0.8, {
+    confidence_breakdown: null, confidence_label: 'high', support_days: 6, evidence_count: 2,
+    evidence_sources: { watch_history: 1, music_history: 1 },
+  })
+  assert.equal(evidenceSummary(p), '근거 2개 · 관찰 6일 · (시청 기록 1, YouTube Music 1)')
+  assert.equal(interestBand(p, 0.35), 'high')
+  const low = { ...p, confidence: 0.3, confidence_label: 'low' as const }
+  assert.equal(interestBand(low, 0.35), 'low')  // shown, not used until confirmed
+  assert.equal(interestBand({ ...low, user_confirmed: true, confidence: 0.9 }, 0.35), 'high')
+  assert.equal(LABEL_TEXT.medium, '근거 보통')
 })
