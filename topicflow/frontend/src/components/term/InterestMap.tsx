@@ -6,7 +6,7 @@
 
 import { useEffect, useState } from 'react'
 import { api, errorMessage, type Explanation, type MapInterest, type Speaker } from '../../api/client'
-import { CATEGORY_LABEL, SOURCE_LABEL, VALIDATION_LABEL } from '../../term/model'
+import { CATEGORY_LABEL, SOURCE_TEXT, VALIDATION_LABEL, confidenceDots } from '../../term/model'
 
 const W = 920
 const COL = 210 // interest column width
@@ -68,9 +68,9 @@ export function InterestMap({ sessionId, suggestionId }: { sessionId: string; su
         <rect x={x} y={y(k) - 15} width={COL} height={30} rx={8} />
         <text x={x + 10} y={y(k) + 5}>{short(i.name, 14)}</text>
         <text x={x + COL - 8} y={y(k) + 5} textAnchor="end" className="im-meta">
-          {i.validation ? VALIDATION_LABEL[i.validation] : `${Math.round(i.confidence * 100)}%`}
+          {i.validation ? VALIDATION_LABEL[i.validation] : confidenceDots(i.confidence)}
         </text>
-        <title>{`${sp}의 관심사 · ${i.name} · ${i.categories.map((c) => CATEGORY_LABEL[c] ?? c).join(', ')} · 신뢰도 ${Math.round(i.confidence * 100)}% · 근거 ${i.evidence_count}개${i.validation ? ` · 본인 답: ${VALIDATION_LABEL[i.validation]}` : ' · 아직 확인 안 함'}`}</title>
+        <title>{`${sp}의 관심사 · ${i.name} · ${i.categories.map((c) => CATEGORY_LABEL[c] ?? c).join(', ')} · 근거 등급 ${confidenceDots(i.confidence)} · 근거 ${i.evidence_count}개${i.validation ? ` · 본인 답: ${VALIDATION_LABEL[i.validation]}` : ' · 아직 확인 안 함'}`}</title>
       </g>
     )
   }
@@ -83,8 +83,8 @@ export function InterestMap({ sessionId, suggestionId }: { sessionId: string; su
           {e.suggestion.created_at && <span className="im-when"> · {new Date(e.suggestion.created_at).toLocaleTimeString('ko-KR')} 추천{e.suggestion.status === 'replaced' ? ' (지금은 다른 추천으로 바뀜)' : ''}</span>}</p>
       </div>
       <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`추천 '${e.suggestion.topic}'의 근거 지도`} className="im-svg">
-        <text x={20 + COL / 2} y={28} textAnchor="middle" className="im-col">A · {SOURCE_LABEL[e.people.A?.kind ?? 'none']}</text>
-        <text x={W - 20 - COL / 2} y={28} textAnchor="middle" className="im-col">B · {SOURCE_LABEL[e.people.B?.kind ?? 'none']}</text>
+        <text x={20 + COL / 2} y={28} textAnchor="middle" className="im-col">A · {SOURCE_TEXT[e.people.A?.kind ?? 'none']}</text>
+        <text x={W - 20 - COL / 2} y={28} textAnchor="middle" className="im-col">B · {SOURCE_TEXT[e.people.B?.kind ?? 'none']}</text>
         {usedPos && <path d={`M${usedPos.x + (owner === 'B' ? -COL : 0)} ${usedPos.y} C ${cx - (owner === 'A' ? 120 : -120)} ${usedPos.y}, ${cx - (owner === 'A' ? 120 : -120)} ${cy}, ${cx + (owner === 'A' ? -120 : 120)} ${cy}`}
           className="im-edge im-edge--used"><title>이 관심사가 추천에 쓰였어요</title></path>}
         {usedPos && partnerPos && (
@@ -117,7 +117,7 @@ export function InterestMap({ sessionId, suggestionId }: { sessionId: string; su
           <h3>쓰인 관심사</h3>
           {used ? (
             <>
-              <p><b>{used.participant}</b>의 <b>{used.name ?? '비공개 관심사'}</b> · {SOURCE_LABEL[used.data_source ?? 'none']} · 근거 {used.evidence_count}개 · 대화와 연결: {used.connection.type}
+              <p><b>{used.participant}</b>의 <b>{used.name ?? '비공개 관심사'}</b> · {SOURCE_TEXT[used.data_source ?? 'none']} · 근거 {used.evidence_count}개 · 대화와 연결: {used.connection.type}
                 {used.connection.matched_terms.length ? ` (“${used.connection.matched_terms.join('”, “')}”)` : ''}</p>
               <p>본인 확인: {used.validation ? VALIDATION_LABEL[used.validation] : '아직 안 함'}{used.validation_now !== (used.validation ?? null) ? ` → 지금은 ${used.validation_now ? VALIDATION_LABEL[used.validation_now] : '답 없음'}` : ''}</p>
               {used.records.length > 0 && (
@@ -134,7 +134,7 @@ export function InterestMap({ sessionId, suggestionId }: { sessionId: string; su
             const p = e.people[sp]
             if (!p) return null
             return (
-              <p key={sp}><b>{sp}</b> {p.label ?? SOURCE_LABEL[p.kind]}
+              <p key={sp}><b>{sp}</b> {p.label ?? SOURCE_TEXT[p.kind]}
                 {p.revision_used != null ? ` · 추천 당시 v${p.revision_used}${p.revision_now !== p.revision_used ? ` (지금 v${p.revision_now})` : ''}` : ''}
                 {p.rejected.length ? ` · “아니에요” → 추천에 안 씀: ${p.rejected.join(', ')}` : ''}</p>
             )

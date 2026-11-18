@@ -61,3 +61,9 @@ test('coverage warnings read in Korean', () => {
   assert.equal(coverageText('history ends 2026-09-03, before study end 2026-10-13'), '기록이 2026-09-03에서 끝나요 (분석 기간 끝 2026-10-13)')
   assert.equal(coverageText('something new'), 'something new')
 })
+
+test('recommendation map shows evidence dots, never a percentage', async () => {
+  const { confidenceDots, SOURCE_TEXT } = await import('../src/term/model.ts')
+  assert.deepEqual([0.9, 0.8, 0.6, 0.3].map(confidenceDots), ['●●●', '●●●', '●●○', '●○○'])
+  assert.equal(SOURCE_TEXT.imported, 'YouTube 기록 (Takeout)')
+})
