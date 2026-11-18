@@ -24,6 +24,7 @@ from pydantic import BaseModel
 from ..profile.store import ProfileLibrary
 from ..profiler.adapter import ENGINE, build_user_model, event_rows
 from ..profiler.filtering import FilterConfig
+from ..profiler.pipeline import WriteGuard
 from ..profiler.llm import Cancelled, InferenceError, InterestLLM, LLMUnavailable, OllamaInterestLLM
 from ..profiler.upload import UploadError, read_takeout
 from . import confidence as conf
@@ -144,7 +145,7 @@ class UserModelService:
         self.engine = engine
         self.job = Job()
         self._task: asyncio.Task | None = None
-        self._cancel: threading.Event | None = None
+        self._guard: WriteGuard | None = None  # the running build's cancel event + cache-write lock
         self._cache: dict[str, tuple[float, UserModel | None]] = {}  # slot -> (mtime, model)
         self.live_conversation: Callable[[], bool] = lambda: False  # main.py: is any microphone streaming now?
 
@@ -279,10 +280,11 @@ class UserModelService:
 
     def _start(self, slot: str) -> None:
         self.job = Job(status="running", stage="대기 중", slot=slot)
-        self._cancel = threading.Event()
-        self._task = asyncio.get_running_loop().create_task(self._run(slot, self._cancel))
+        self._guard = WriteGuard()
+        self._task = asyncio.get_running_loop().create_task(self._run(slot, self._guard))
 
-    async def _run(self, slot: str, cancel: threading.Event) -> None:
+    async def _run(self, slot: str, guard: WriteGuard) -> None:
+        cancel = guard.cancel
         assert self.engine is not None
         store = self.store(slot)
         assert store is not None
@@ -300,7 +302,7 @@ class UserModelService:
             llm = self.engine.llm(cancel)
             model, evidence = await asyncio.to_thread(
                 build_user_model, rows, accounts, llm, self.engine.period, self.library.store(slot).dir / CACHE_DIR,
-                progress, previous.rejected if previous else [], takeout_at)
+                progress, previous.rejected if previous else [], takeout_at, guard=guard)
             if cancel.is_set():
                 raise Cancelled("cancelled")
             if previous is not None:
@@ -358,8 +360,10 @@ class UserModelService:
 
     async def _cancel_build(self, slot: str) -> None:
         if self.job.status == "running" and self.job.slot == slot and self._task is not None:
-            if self._cancel is not None:
-                self._cancel.set()  # the worker thread stops before its next model call
+            if self._guard is not None:
+                # the worker thread stops before its next model call, and a call still in flight can no longer
+                # write its answer to the cache: after stop() returns, the caller may delete the slot's files
+                self._guard.stop()
             self._task.cancel()
             await asyncio.gather(self._task, return_exceptions=True)
             self.job = Job()

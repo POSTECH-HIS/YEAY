@@ -33,7 +33,7 @@ from .filtering import FilterConfig
 from .inputs import ExplicitItem
 from .llm import InterestLLM
 from .models import WatchEvent
-from .pipeline import InferenceResult, infer_interests
+from .pipeline import InferenceResult, WriteGuard, infer_interests
 from .schema import Evidence as PEvidence
 from .schema import Interest as PInterest
 
@@ -164,6 +164,7 @@ def build_user_model(
     rejected: list[str] | None = None,
     takeout_at: datetime | None = None,
     now: datetime | None = None,
+    guard: WriteGuard | None = None,
 ) -> tuple[UserModel, list[Evidence]]:
     """Runs the profiler on the stored inputs and returns the new model and the evidence rows it references."""
     started = time.perf_counter()
@@ -173,7 +174,7 @@ def build_user_model(
     if not events and not explicit:
         raise ValueError("no_items")
     res: InferenceResult = infer_interests(events, llm, cache_dir=cache_dir, progress=progress, explicit=explicit,
-                                           chunk_size=60)
+                                           chunk_size=60, guard=guard)
     by_key = {a.evidence_id: a for a in accounts}
     names = {pi.id: pi.name for pi in res.interests}
     rejected_keys = {norm_key(r) for r in (rejected or [])}

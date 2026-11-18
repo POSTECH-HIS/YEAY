@@ -297,6 +297,44 @@ def test_errors_and_deletion(tmp_path):
     assert not path.exists() and svc2.model() is None
 
 
+@pytest.mark.parametrize("deletion", ["delete_data", "delete_takeout", "delete_slot"])
+def test_a_model_call_in_flight_during_deletion_writes_nothing(tmp_path, deletion):
+    """Regression: a model call already past its cancel check (an HTTP request in flight) returns after the profile
+    was deleted. The worker must not recreate the model-output cache or the slot (the cache write used to mkdir
+    parents). The fake ignores the cancel event on purpose, like a request already sent."""
+    gate, entered = threading.Event(), threading.Event()
+
+    class InFlight(FakeProfilerLLM):
+        def infer(self, system, user, schema=None):
+            entered.set()
+            gate.wait(5)
+            return super().infer(system, user, schema) if schema else super().infer(system, user)
+
+    lib = ProfileLibrary(tmp_path / "data")
+    svc = UserModelService(lib, ProfileEngine(base_url="http://unused", model="fake-8b",
+                                              llm_factory=lambda cancel: InFlight()))
+    profiles = ProfileService(lib, enabled=True, before_delete=svc.cancel_slot)
+
+    async def scenario():
+        f = tmp_path / "u.html"
+        f.write_bytes(takeout_html())
+        await svc.import_takeout(f)
+        slot = lib.active_id()
+        slot_dir = lib.store(slot).dir
+        assert await asyncio.to_thread(entered.wait, 5)  # the worker is inside a model call
+        if deletion == "delete_slot":
+            await profiles.delete_slot(slot)
+        else:
+            await getattr(svc, deletion)()
+        gate.set()  # the call returns after the deletion
+        await asyncio.sleep(0.5)
+        assert not (slot_dir / "profiler_cache").exists()
+        if deletion == "delete_slot":
+            assert not slot_dir.exists()
+        assert svc.model(slot) is None
+    asyncio.run(scenario())
+
+
 def test_cancel_stops_a_running_build(tmp_path):
     gate = threading.Event()
     svc, lib, _ = make_service(tmp_path, gate=gate)

@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import threading
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -18,7 +19,7 @@ from typing import Callable, Iterable
 
 from .aggregate import aggregate_channels, aggregate_music, aggregate_videos
 from . import prompts
-from .llm import InterestLLM, PromptTooLong
+from .llm import Cancelled, InterestLLM, PromptTooLong
 from .inputs import ExplicitItem, InputLimits, PreparedInput, add_explicit, build_music_input, build_video_input
 from pydantic import BaseModel
 
@@ -34,13 +35,38 @@ from .schema import (
 from .models import WatchEvent
 
 
+class WriteGuard:
+    """Makes "stop, then delete" safe against a build running in a worker thread.
+
+    A model call may already be in flight (past its cancel check) when the profile is deleted; when it returns, the
+    worker would write its answer into the model-output cache and recreate the deleted directory. Every cache write
+    happens under `lock` after checking `cancel`; `stop()` sets `cancel` and then takes the lock once, so after it
+    returns no write can start or still be running. The owner (usermodel/service.py) calls `stop()` before deleting."""
+
+    def __init__(self, cancel: threading.Event | None = None):
+        self.cancel = cancel or threading.Event()
+        self.lock = threading.Lock()
+
+    def write(self, fn: Callable[[], None]) -> None:
+        with self.lock:
+            if self.cancel.is_set():
+                raise Cancelled("cancelled")
+            fn()
+
+    def stop(self) -> None:
+        self.cancel.set()
+        with self.lock:
+            pass
+
 
 class CountingLLM:
-    """Counts the model calls actually made (cache misses) per output schema: where the cost of a build goes."""
+    """Counts the model calls actually made (cache misses) per output schema: where the cost of a build goes.
+    Also carries the build's write guard to the cache writes."""
 
-    def __init__(self, llm: InterestLLM, counts: Counter):
+    def __init__(self, llm: InterestLLM, counts: Counter, guard: WriteGuard | None = None):
         self._llm, self.counts = llm, counts
         self.model_id = llm.model_id
+        self.guard = guard or WriteGuard()
 
     @property
     def cache_id(self) -> str:
@@ -63,7 +89,7 @@ class InferenceResult:
 
 
 def _call_cached(
-    llm: InterestLLM, system: str, user: str, cache_dir: Path | None,
+    llm: CountingLLM, system: str, user: str, cache_dir: Path | None,
     schema: type[BaseModel] = LLMInterestList,
 ):
     path = None
@@ -75,12 +101,17 @@ def _call_cached(
             return schema.model_validate_json(path.read_text(encoding="utf-8")), True
     out = llm.infer(system, user, schema=schema)
     if path is not None:
-        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)  # model output names a person's interests
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(out.model_dump_json(indent=2))
-        os.replace(tmp, path)
+        def write(path: Path = path) -> None:
+            try:  # the slot directory must still exist: never recreate a deleted profile (parents=False)
+                path.parent.mkdir(mode=0o700, exist_ok=True)
+            except FileNotFoundError:
+                raise Cancelled("profile deleted") from None
+            tmp = path.with_suffix(".tmp")
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)  # model output names a person's interests
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(out.model_dump_json(indent=2))
+            os.replace(tmp, path)
+        llm.guard.write(write)
     return out, False
 
 
@@ -141,10 +172,11 @@ def infer_interests(
     chunk_size: int | None = None,
     progress: Callable[[str], None] | None = None,
     explicit: list[ExplicitItem] | None = None,
+    guard: WriteGuard | None = None,
 ) -> InferenceResult:
     events = list(events)
     result = InferenceResult(interests=[])
-    llm = CountingLLM(llm, result.calls_by_schema)
+    llm = CountingLLM(llm, result.calls_by_schema, guard)
 
     video_in = build_video_input(aggregate_channels(events), aggregate_videos(events), limits)
     video_system = prompts.VIDEO_SYSTEM

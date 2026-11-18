@@ -54,6 +54,7 @@ def build(args) -> None:
     events = read_takeout(Path(args.takeout), work, cfg).events
     llm = OllamaInterestLLM(args.base_url, args.model, timeout=1800, cancel=threading.Event())
     t0 = time.time()
+    Path(args.cache).mkdir(mode=0o700, parents=True, exist_ok=True)
     model, evidence = build_user_model(event_rows(events), [], llm, cfg, Path(args.cache))
     doc = {"model": json.loads(model.model_dump_json()), "evidence": [json.loads(e.model_dump_json()) for e in evidence],
            "seconds": round(time.time() - t0), "llm_calls": llm.calls}
