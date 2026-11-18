@@ -7,6 +7,7 @@ from app.profiler.inputs import InputLimits, build_music_input, build_video_inpu
 from app.profiler.pipeline import infer_interests
 from app.profiler.schema import (
     LLMAliases, LLMCandidate, LLMCandidateList, LLMCategory, LLMCulture, LLMDescription, LLMPersonKind, LLMInterest, LLMInterestList,
+    LLMTopicSupport,
 )
 from app.profiler.models import WatchEvent
 
@@ -37,6 +38,7 @@ class FakeLLM:
     def __init__(self, video_out, music_out):
         self.outs = {"video": video_out, "music": music_out}
         self.calls = []
+        self.topic_verdict = "근거 부족"
 
     def infer(self, system, user, schema=None):
         if schema is LLMCulture:
@@ -45,6 +47,9 @@ class FakeLLM:
         if schema is LLMAliases:
             self.calls.append("aliases")
             return LLMAliases(names=[])
+        if schema is LLMTopicSupport:
+            self.calls.append("topic")
+            return LLMTopicSupport(reason="r", verdict=self.topic_verdict)
         kind = "music" if "YouTube Music" in system else "video"
         self.calls.append(kind)
         return self.outs[kind]
@@ -95,7 +100,9 @@ def test_pipeline_resolves_evidence_and_drops_hallucinated(tmp_path):
     assert (music.category, music.sub_category, music.source) == ("Entertainment & Media", "음악", "youtube_music")
     # only media interests get a culture call; aliases are asked only when media interests come from both tracks
     # (app change 2026-11-18: here the only media interest is the music one)
-    assert llm.calls == ["video", "music", "culture"]
+    # '주말 브런치' (a topic, 음식/요리) fails the lexical gate -> one topic-support question (app change 2026-11-18)
+    assert llm.calls == ["video", "topic", "music", "culture"]
+    assert res.topic_checks == {False: 1}
     assert res.dropped_interests == ["유령 관심사", "CookCh 홈쿠킹", "주말 브런치"]
 
 
@@ -103,9 +110,9 @@ def test_cache_prevents_second_call(tmp_path):
     out = LLMInterestList(interests=[li("홈쿠킹", ["c1"])])
     llm = FakeLLM(out, LLMInterestList(interests=[]))
     infer_interests(EVENTS, llm, InputLimits(min_channel_days=3), cache_dir=tmp_path)
-    assert llm.calls == ["video", "music"]
+    assert llm.calls == ["video", "topic", "music"]  # '홈쿠킹' is not in the titles ('요리 1'): asked, not silently dropped
     res = infer_interests(EVENTS, llm, InputLimits(min_channel_days=3), cache_dir=tmp_path)
-    assert llm.calls == ["video", "music"]  # no new calls
+    assert llm.calls == ["video", "topic", "music"]  # no new calls
     assert res.from_cache == {"youtube": True, "youtube_music": True}
 
 
@@ -262,7 +269,8 @@ def test_cache_invalidated_by_prompt_change(tmp_path, monkeypatch):
     infer_interests(EVENTS, llm, InputLimits(min_channel_days=3), cache_dir=tmp_path, include_music=False)
     monkeypatch.setattr(prompts, "VIDEO_SYSTEM", prompts.VIDEO_SYSTEM + "\n추가 규칙")
     infer_interests(EVENTS, llm, InputLimits(min_channel_days=3), cache_dir=tmp_path, include_music=False)
-    assert llm.calls == ["video", "video"]
+    # the video prompt changed -> asked again; the topic-support question is unchanged -> served from the cache
+    assert llm.calls == ["video", "topic", "video"]
 
 
 def test_chunk_too_long_is_halved(tmp_path, monkeypatch):
@@ -284,3 +292,18 @@ def test_chunk_too_long_is_halved(tmp_path, monkeypatch):
     res = infer_interests(EVENTS, llm, InputLimits(min_channel_days=3), cache_dir=tmp_path,
                           include_music=False, chunk_size=2)
     assert {i.name for i in res.interests} == {"CookCh 요리", "TravelCh 여행"}  # same result from 1-item chunks
+
+
+
+def test_topic_named_unlike_its_titles_is_kept_when_the_evidence_shows_it(tmp_path):
+    """App change 2026-11-18: the lexical gate dropped nearly every non-media interest of the real samples."""
+    llm = FakeLLM(LLMInterestList(interests=[li("홈쿠킹", ["c1"]), li("주말 예능", ["v1"], category="예능/엔터테인먼트")]),
+                  LLMInterestList(interests=[]))
+    llm.topic_verdict = "근거 있음"
+    res = infer_interests(EVENTS, llm, InputLimits(min_channel_days=3), cache_dir=tmp_path)
+    names = [i.name for i in res.interests]
+    assert "홈쿠킹" in names  # topic: confirmed from its real evidence
+    assert "주말 예능" not in names  # entity-like media: the strict lexical rule stays, no question asked
+    assert llm.calls.count("topic") == 1 and res.topic_checks == {True: 1}
+    cook = next(i for i in res.interests if i.name == "홈쿠킹")
+    assert [e.ref_id for e in cook.evidence] == ["c1"] and cook.category == "Lifestyle"  # evidence stays the real record

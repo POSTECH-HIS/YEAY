@@ -86,6 +86,7 @@ class OllamaInterestLLM:
         "LLMCulture": (4096, 256),
         "LLMAliases": (4096, 256),
         "LLMSameEntity": (4096, 256),
+        "LLMTopicSupport": (4096, 256),
         "LLMInterestList": (12288, 4096),
     }
 

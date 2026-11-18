@@ -9,7 +9,8 @@
 Metrics (all counts / ratios):
   interests, by_category, by_label
   redundancy      pairs of interests that are probably the same thing: one normalized name contains the other, an
-                  alias equals the other's name, or >= 50% shared evidence
+                  alias equals the other's name, or >= 50% shared evidence (a roll-up and its own members are counted
+                  separately as rollup_member_pairs: that hierarchy is intended)
   generic         names made only of category / filler words (profiler quality.is_generic)
   grounded        share of interests whose evidence mentions a specific word of the name (lexical proxy)
   single_source   interests resting on one channel / artist (independent sources = 1)
@@ -77,8 +78,13 @@ def score(path: Path) -> dict:
     model, evidence = doc["model"], {e["evidence_id"]: e for e in doc["evidence"]}
     interests = model["interests"]
     names = [i["canonical_name"] for i in interests]
-    redundant = 0
+    redundant = hierarchy = 0
     for a, b in itertools.combinations(interests, 2):
+        inc_a = {norm_name(x) for x in a.get("includes") or []}
+        inc_b = {norm_name(x) for x in b.get("includes") or []}
+        if norm_name(b["canonical_name"]) in inc_a or norm_name(a["canonical_name"]) in inc_b:
+            hierarchy += 1  # a Cultural-Affinity roll-up and one of its members: intended, not a duplicate
+            continue
         ka, kb = norm_name(a["canonical_name"]), norm_name(b["canonical_name"])
         short, long_ = sorted((ka, kb), key=len)
         alias = {norm_name(x) for x in a.get("aliases") or []} & {kb} or {norm_name(x) for x in b.get("aliases") or []} & {ka}
@@ -104,7 +110,7 @@ def score(path: Path) -> dict:
         "interests": len(interests),
         "by_category": dict(Counter(i["categories"][0] for i in interests)),
         "by_label": dict(Counter(i.get("confidence_label") or "-" for i in interests)),
-        "redundant_pairs": redundant, "generic": sum(is_generic(x) for x in names),
+        "redundant_pairs": redundant, "rollup_member_pairs": hierarchy, "generic": sum(is_generic(x) for x in names),
         "grounded_ratio": round(grounded / n, 2), "single_source_ratio": round(single / n, 2),
         "weak_ratio": round(weak / n, 2), "evidence_valid_ratio": round(valid / n, 2),
         "llm_calls": doc.get("llm_calls"), "seconds": doc.get("seconds"),

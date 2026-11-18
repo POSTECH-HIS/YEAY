@@ -164,6 +164,14 @@ class LLMAliases(BaseModel):
     names: list[str] = Field(description="같은 대상을 가리키는 다른 표기 (한글·영문·원어 표기, 널리 쓰는 약칭). 없으면 빈 목록")
 
 
+class LLMTopicSupport(BaseModel):
+    """App addition (2026-11-18): does the evidence show a *topic* interest whose name its titles do not contain?"""
+
+    reason: str = Field(description="근거 항목들이 무엇에 관한 것인지 한 문장")
+    # harmless option first: small models drift toward the first enum value
+    verdict: Literal["근거 부족", "근거 있음"]
+
+
 class LLMSameEntity(BaseModel):
     reason: str = Field(description="두 이름이 각각 누구·무엇을 가리키는지 한 문장")
     # harmless option first: small models drift toward the first enum value

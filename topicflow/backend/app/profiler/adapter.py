@@ -117,10 +117,16 @@ def related_topics(pi: PInterest, names: dict[str, str]) -> list[str]:
     out = [names[m] for m in pi.member_ids if m in names]
     if pi.culture and pi.category != "Cultural Affinities":
         out.append(ROLLUP_NAME.get(pi.culture, pi.culture))
+    words: list[str] = []
     if (pi.sub_category or "") not in _SUB_SKIP:  # '음악 장르·시대' (music taste roll-up) is not split into words
         for w in re.split(r"[/·]", pi.sub_category or ""):
             if w.strip() and w.strip() not in _SUB_SKIP:
-                out.append(w.strip())
+                words.append(w.strip())
+    out += words
+    # everyday words for the same category from the taxonomy's synonym table (음악 -> 노래, 애니메이션 -> 애니, 요리 ->
+    # 레시피): measured on the real samples, specific interests otherwise rarely connected to small talk
+    for w in words:
+        out += [a for a in aliases_of(canonical(w)) if len(a) >= 2 and a.lower() not in {"run", "game", "photo", "ai"}]
     return [w for w in _clip_list(out, 12, 30) if not sensitive_reason(w)]
 
 
@@ -134,7 +140,8 @@ def to_interest(pi: PInterest, evidence_ids: list[str], evidence: list[Evidence]
     aliases = [a for a in _clip_list(aliases, 10, 40) if norm_key(a) != norm_key(name)]
     return Interest(
         interest_id=interest_id_for(name), canonical_name=name, categories=[category],  # type: ignore[list-item]
-        related_topics=[t for t in related_topics(pi, names) if norm_key(t) != norm_key(name)],
+        related_topics=[t for t in related_topics(pi, names)
+                        if norm_key(t) != norm_key(name) and norm_key(t) not in {norm_key(a) for a in aliases}],
         evidence_ids=evidence_ids, evidence_count=len(evidence_ids),
         evidence_sources=dict(Counter(e.source_type for e in evidence)),
         confidence=conf.label_score(pi.confidence), confidence_label=pi.confidence,

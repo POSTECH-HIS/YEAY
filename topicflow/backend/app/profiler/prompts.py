@@ -180,6 +180,23 @@ def alias_message(name: str, evidence_lines: list[str]) -> str:
     return f"관심사: {name}\n\n근거 항목:\n{ev}"
 
 
+# App addition (2026-11-18). Topic interests ('홈쿠킹', '자취 요리') are named with words the titles rarely contain
+# ('파스타 만들기'), so the lexical grounding gate dropped almost every non-media interest of the real samples. For those
+# interests the gate asks this instead of dropping silently. Entities (media) keep the strict lexical rule.
+TOPIC_SUPPORT_SYSTEM = """\
+너는 HCI 연구 프로젝트 YEAY의 분석 도구다. 참여자의 관심사 하나와, 그 관심사의 근거로 고른 시청 기록 항목들이 주어진다.
+근거 항목들이 이 관심사(주제)를 직접 보여 주는지 판단한다.
+- 항목 대부분이 그 주제에 관한 영상·채널이면 '근거 있음'.
+- 주제와 상관없는 항목이 섞여 있거나, 항목만 보고는 그 주제라고 말할 수 없으면 '근거 부족'.
+- 이름에 쓰인 단어가 제목에 그대로 없어도 된다. 내용이 그 주제인지만 본다.
+먼저 reason에 근거 항목들이 무엇에 관한 것인지 한 문장으로 쓰고, 그다음 verdict를 고른다.
+"""
+
+
+def topic_support_message(name: str, category: str, lines: list[str]) -> str:
+    return f"관심사: {name} ({category})\n\n근거 항목:\n" + "\n".join(lines)
+
+
 SAME_ENTITY_SYSTEM = """\
 너는 HCI 연구 프로젝트 YEAY의 분석 도구다. 참여자의 관심사 두 개가 근거 항목과 함께 주어진다.
 두 관심사가 정확히 같은 대상(같은 사람, 같은 그룹, 같은 작품)을 다른 표기로 쓴 것인지 판단한다.

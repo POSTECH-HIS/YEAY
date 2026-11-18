@@ -29,7 +29,7 @@ from .consolidate import consolidate_detailed
 from .quality import grounding, is_generic
 from .schema import (
     PERSON_CATCH_ALL, PERSON_KIND_CATEGORY, Interest, LLMAliases, LLMCandidateList, LLMCategory, LLMCulture, LLMDescription,
-    LLMInterest, LLMInterestList, LLMPersonKind, LLMSameEntity, Source,
+    TOP_OF, LLMInterest, LLMInterestList, LLMPersonKind, LLMSameEntity, LLMTopicSupport, Source,
 )
 from .models import WatchEvent
 
@@ -59,6 +59,7 @@ class InferenceResult:
     input_sizes: dict[str, int] = field(default_factory=dict)  # source -> number of IDs sent
     llm_calls: int = 0  # calls actually made (cache misses)
     calls_by_schema: Counter = field(default_factory=Counter)  # same, per output schema (stage)
+    topic_checks: Counter = field(default_factory=Counter)  # {True: kept, False: dropped} by the topic-support check
 
 
 def _call_cached(
@@ -88,9 +89,15 @@ def _ev_text(e) -> str:
 
 
 def resolve(
-    raw: LLMInterestList, prepared: PreparedInput, source: Source, id_prefix: str
+    raw: LLMInterestList, prepared: PreparedInput, source: Source, id_prefix: str,
+    verify_topic: Callable[[LLMInterest, list], bool] | None = None,
 ) -> tuple[list[Interest], list[str]]:
-    """Map evidence IDs back to real items; drop interests left without evidence."""
+    """Map evidence IDs back to real items; drop interests left without evidence.
+
+    Lexical grounding gate (video track): an *entity* interest (media: a person, group, show) whose evidence never
+    mentions its name is dropped, as in the original. A *topic* interest (fine category outside Entertainment & Media)
+    that fails the lexical test is asked about once (`verify_topic`, app addition 2026-11-18) instead: topics are named
+    with words titles rarely contain, and the strict rule removed nearly every non-media interest of the real samples."""
     interests, dropped = [], []
     seen_names: set[str] = set()
     for i, li in enumerate(raw.interests, 1):
@@ -104,8 +111,10 @@ def resolve(
         if source == "youtube" and grounding(li.name, [_ev_text(e) for e in evidence]) == 0:
             # no evidence item mentions the name: a vague label ('예능 코미디', '연예인 뒷이야기')
             # or a name the model attached to unrelated videos
-            dropped.append(li.name)
-            continue
+            topic = TOP_OF.get(li.category, "Entertainment & Media") != "Entertainment & Media"
+            if not (topic and verify_topic is not None and verify_topic(li, evidence)):
+                dropped.append(li.name)
+                continue
         seen_names.add(key)
         interests.append(cult.assign_top(Interest(
             id=f"{id_prefix}{i}",
@@ -155,16 +164,42 @@ def infer_interests(
         merged_names: dict[str, list[str]] = {}
         raw, all_hit = _infer_track(llm, system, prepared, chunk_size, cache_dir, result, progress, source, merged_names)
         result.from_cache[source] = all_hit
-        interests, dropped = resolve(raw, prepared, source, prefix)
+        def verify_topic(li, evidence, _track=source):
+            lines = [f"- {e.label[:60]}" + (f" ← {e.detail[:80]}" if e.detail else "") + f" ({e.active_days}일)" for e in evidence]
+            out, hit = _call_cached(llm, prompts.TOPIC_SUPPORT_SYSTEM, prompts.topic_support_message(li.name, li.category, lines),
+                                    cache_dir, schema=LLMTopicSupport)
+            result.llm_calls += 0 if hit else 1
+            ok = out.verdict == "근거 있음"
+            result.topic_checks[ok] += 1
+            return ok
+
+        interests, dropped = resolve(raw, prepared, source, prefix, verify_topic)
         # names consolidation merged into an interest stay as its aliases (explainable merge; conversation matches)
         interests = [i.model_copy(update={"aliases": list(dict.fromkeys([*i.aliases, *merged_names.get(i.name, [])]))})
                      if merged_names.get(i.name) else i for i in interests]
+        if source == "youtube_music":
+            interests = _link_tastes(interests)
         result.interests.extend(interests)
         result.dropped_interests.extend(dropped)
     result.interests = _merge_identities(llm, result.interests, cache_dir, result, progress)
     result.interests = _add_cultures(llm, result.interests, cache_dir, result, progress)
     result.interests = assess_all(result.interests)
     return result
+
+
+def _link_tastes(interests: list[Interest]) -> list[Interest]:
+    """App addition (2026-11-18): a music taste ('2010년대 K-pop 걸그룹', Cultural Affinities) cites artist records that
+    are also artist interests; record those as its members, so the nesting is explicit (map edges, includes) instead
+    of looking like duplicates. Derived only from shared evidence, nothing inferred."""
+    artists = {e.label: i.id for i in interests if cult.is_artist_interest(i) for e in i.evidence if e.kind == "artist"}
+    out = []
+    for i in interests:
+        if i.category == "Cultural Affinities" and not i.member_ids:
+            members = list(dict.fromkeys(artists[e.label] for e in i.evidence if e.label in artists and artists[e.label] != i.id))
+            if members:
+                i = i.model_copy(update={"member_ids": members})
+        out.append(i)
+    return out
 
 
 def _short_lines(i: Interest, n: int = 4) -> list[str]:

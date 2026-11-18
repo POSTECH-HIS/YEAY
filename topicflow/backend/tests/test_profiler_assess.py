@@ -80,3 +80,18 @@ def test_reservation_never_admits_unsupported_clusters_and_merges_keep_names():
     assert "요리 한 번" not in out  # support 1 < MIN_SUPPORT: never reserved in
     out = {c.name: c for c in consolidate_detailed(cands, lookup, top_n=5)}
     assert out["리센느"].merged == ["리센느 원이"]  # the merge is recorded, not lost
+
+
+def test_music_taste_records_the_artist_interests_it_cites():
+    from app.profiler.pipeline import _link_tastes
+    a1 = Interest(id="m1", name="aespa", category="Entertainment & Media", sub_category="음악", source="youtube_music",
+                  description="d", rationale="r", confidence="high", evidence=[ev("a1", "artist", "aespa", 5)], support_days=5)
+    a2 = Interest(id="m2", name="IVE", category="Entertainment & Media", sub_category="음악", source="youtube_music",
+                  description="d", rationale="r", confidence="high", evidence=[ev("a2", "artist", "IVE", 4)], support_days=4)
+    taste = Interest(id="m3", name="2020년대 K-pop 걸그룹", category="Cultural Affinities", sub_category="음악 장르·시대",
+                     source="youtube_music", description="d", rationale="r", confidence="medium",
+                     evidence=[ev("a1", "artist", "aespa", 5), ev("a2", "artist", "IVE", 4), ev("a9", "artist", "Other", 2)], support_days=11)
+    out = {i.id: i for i in _link_tastes([a1, a2, taste])}
+    assert out["m3"].member_ids == ["m1", "m2"]  # only artists that are interests themselves; 'Other' is not
+    flags = assess(out["m3"]).quality["flags"]
+    assert out["m1"].member_ids == [] and "single_source" not in flags and "concentrated" not in flags  # a grouping
