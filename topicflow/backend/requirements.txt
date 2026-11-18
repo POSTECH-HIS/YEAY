@@ -4,5 +4,6 @@ uvicorn==0.54.0
 httpx==0.28.1
 pydantic==2.14.1
 websockets==15.0.1  # WebSocket support in uvicorn (Live Voice)
+lxml==6.1.3  # streaming parser for the Takeout watch history (app/profiler/takeout.py)
 # Live Voice speech recognition (CTranslate2 Whisper + bundled Silero VAD via onnxruntime; brings numpy)
 faster-whisper==1.2.1

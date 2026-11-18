@@ -1,0 +1,272 @@
+"""Stage 3 orchestration: aggregate -> build inputs -> LLM -> validate evidence.
+
+Ported from feat/interest-profiler (`inference/pipeline.py`). Changes here: the cache directory is given by the
+caller (one private directory per profile slot, deleted with the slot's data), cache files are written 0600, and the
+video track can carry account-connection records (inputs.add_explicit; prompt note only when present).
+Raw LLM outputs are cached keyed by model + schema + the whole prompt, so a rebuild with unchanged input does not
+call the model again and results stay reproducible.
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable, Iterable
+
+from .aggregate import aggregate_channels, aggregate_music, aggregate_videos
+from . import prompts
+from .llm import InterestLLM, PromptTooLong
+from .inputs import ExplicitItem, InputLimits, PreparedInput, add_explicit, build_music_input, build_video_input
+from pydantic import BaseModel
+
+from . import culture as cult
+from . import identity
+from .consolidate import consolidate
+from .quality import grounding, is_generic
+from .schema import (
+    PERSON_CATCH_ALL, PERSON_KIND_CATEGORY, Interest, LLMAliases, LLMCandidateList, LLMCategory, LLMCulture, LLMDescription,
+    LLMInterest, LLMInterestList, LLMPersonKind, LLMSameEntity, Source,
+)
+from .models import WatchEvent
+
+
+
+@dataclass
+class InferenceResult:
+    interests: list[Interest]
+    from_cache: dict[str, bool] = field(default_factory=dict)  # source -> cache hit
+    dropped_interests: list[str] = field(default_factory=list)  # names with no valid evidence
+    input_sizes: dict[str, int] = field(default_factory=dict)  # source -> number of IDs sent
+    llm_calls: int = 0  # calls actually made (cache misses)
+
+
+def _call_cached(
+    llm: InterestLLM, system: str, user: str, cache_dir: Path | None,
+    schema: type[BaseModel] = LLMInterestList,
+):
+    path = None
+    if cache_dir is not None:
+        key = hashlib.sha256(f"{schema.__name__}\x00{system}\x00{user}".encode()).hexdigest()[:16]
+        safe_model = re.sub(r"[^A-Za-z0-9._+-]", "_", getattr(llm, "cache_id", llm.model_id))
+        path = cache_dir / f"{safe_model}_{key}.json"
+        if path.exists():
+            return schema.model_validate_json(path.read_text(encoding="utf-8")), True
+    out = llm.infer(system, user, schema=schema)
+    if path is not None:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)  # model output names a person's interests
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(out.model_dump_json(indent=2))
+        os.replace(tmp, path)
+    return out, False
+
+
+def _ev_text(e) -> str:
+    return f"{e.label} {e.detail or ''}"
+
+
+def resolve(
+    raw: LLMInterestList, prepared: PreparedInput, source: Source, id_prefix: str
+) -> tuple[list[Interest], list[str]]:
+    """Map evidence IDs back to real items; drop interests left without evidence."""
+    interests, dropped = [], []
+    seen_names: set[str] = set()
+    for i, li in enumerate(raw.interests, 1):
+        ids = list(dict.fromkeys(e.strip() for e in li.evidence_ids))  # dedupe, keep order
+        evidence = [prepared.lookup[e] for e in ids if e in prepared.lookup]
+        bad = [e for e in ids if e not in prepared.lookup]
+        key = li.name.strip().lower()
+        if not evidence or key in seen_names or is_generic(li.name):  # e.g. music 'K-pop 아티스트'
+            dropped.append(li.name)
+            continue
+        if source == "youtube" and grounding(li.name, [_ev_text(e) for e in evidence]) == 0:
+            # no evidence item mentions the name: a vague label ('예능 코미디', '연예인 뒷이야기')
+            # or a name the model attached to unrelated videos
+            dropped.append(li.name)
+            continue
+        seen_names.add(key)
+        interests.append(cult.assign_top(Interest(
+            id=f"{id_prefix}{i}",
+            name=li.name.strip(),
+            category="Entertainment & Media",  # placeholder, set by assign_top
+            sub_category=li.category,
+            source=source,
+            description=li.description,
+            rationale=li.rationale,
+            confidence=li.confidence,
+            evidence=evidence,
+            support_days=sum(e.active_days for e in evidence),
+            dropped_evidence_ids=bad,
+        ), li.category))
+    return interests, dropped
+
+
+def infer_interests(
+    events: Iterable[WatchEvent],
+    llm: InterestLLM,
+    limits: InputLimits = InputLimits(),
+    cache_dir: Path | None = None,
+    include_music: bool = True,
+    chunk_size: int | None = None,
+    progress: Callable[[str], None] | None = None,
+    explicit: list[ExplicitItem] | None = None,
+) -> InferenceResult:
+    events = list(events)
+    result = InferenceResult(interests=[])
+
+    video_in = build_video_input(aggregate_channels(events), aggregate_videos(events), limits)
+    video_system = prompts.VIDEO_SYSTEM
+    if explicit:
+        add_explicit(video_in, explicit, limits)
+        video_system += prompts.EXPLICIT_NOTE
+    tracks: list[tuple[Source, str, PreparedInput, str]] = [("youtube", video_system, video_in, "y")]
+    if include_music:
+        music_in = build_music_input(aggregate_music(events), limits)
+        tracks.append(("youtube_music", prompts.MUSIC_SYSTEM, music_in, "m"))
+
+    for source, system, prepared, prefix in tracks:
+        result.input_sizes[source] = len(prepared.lookup)
+        if not prepared.lookup:
+            result.from_cache[source] = False
+            continue
+        raw, all_hit = _infer_track(llm, system, prepared, chunk_size, cache_dir, result, progress, source)
+        result.from_cache[source] = all_hit
+        interests, dropped = resolve(raw, prepared, source, prefix)
+        result.interests.extend(interests)
+        result.dropped_interests.extend(dropped)
+    result.interests = _merge_identities(llm, result.interests, cache_dir, result, progress)
+    result.interests = _add_cultures(llm, result.interests, cache_dir, result, progress)
+    return result
+
+
+def _short_lines(i: Interest, n: int = 4) -> list[str]:
+    return [f"- {e.label[:40]}" + (f" ← {e.detail[:80]}" if e.detail else "") for e in i.evidence[:n]]
+
+
+def _merge_identities(llm, interests: list[Interest], cache_dir, result, progress) -> list[Interest]:
+    """'아이유' (video) + 'IU' (music) -> one interest; see identity.py."""
+    def call(sys_, user, schema):
+        out, hit = _call_cached(llm, sys_, user, cache_dir, schema=schema)
+        result.llm_calls += 0 if hit else 1
+        return out
+
+    scope = [i for i in interests if identity.needs_identity(i)]
+    aliases = {}
+    for n, i in enumerate(scope, 1):
+        if progress:
+            progress(f"identity: aliases {n}/{len(scope)}")
+        aliases[i.id] = call(prompts.ALIAS_SYSTEM, prompts.alias_message(i.name, _short_lines(i)), LLMAliases).names
+
+    def same(a: Interest, b: Interest) -> bool:
+        if progress:
+            progress(f"identity: checking {a.name} = {b.name}")
+        msg = prompts.same_entity_message(a.name, _short_lines(a, 3), b.name, _short_lines(b, 3))
+        return call(prompts.SAME_ENTITY_SYSTEM, msg, LLMSameEntity).verdict == "같은 대상"
+
+    return identity.merge_identities(interests, aliases, same)
+
+
+def _add_cultures(llm, interests: list[Interest], cache_dir, result, progress) -> list[Interest]:
+    """Tag media interests with a culture sphere, then roll up Cultural Affinities."""
+    def call(sys_, user, schema):
+        out, hit = _call_cached(llm, sys_, user, cache_dir, schema=schema)
+        result.llm_calls += 0 if hit else 1
+        return out
+
+    total = sum(cult.needs_culture(i) for i in interests)
+    tagged, n = [], 0
+    for i in interests:
+        if cult.needs_culture(i):
+            n += 1
+            if progress:
+                progress(f"culture: tagging {n}/{total}")
+            lines = [f"- {e.label[:40]}" + (f" ← {e.detail[:80]}" if e.detail else "") for e in i.evidence]
+            c = call(prompts.CULTURE_SYSTEM, prompts.culture_message(i.name, lines), LLMCulture).culture
+            c = cult.check_culture(i, c)
+            i = i.model_copy(update={"culture": None if c == cult.NO_CULTURE else c})
+        tagged.append(i)
+    interests = tagged
+
+    def describe(name, sub, lines):
+        if progress:
+            progress(f"culture: describing {name}")
+        d = call(prompts.DESCRIBE_SYSTEM, prompts.describe_message(name, sub, lines), LLMDescription)
+        return d.description, d.rationale
+
+    return interests + cult.roll_up(interests, describe)
+
+
+def _evidence_lines(ids: list[str], lookup: dict) -> list[str]:
+    out = []
+    for e in ids:
+        if e in lookup:
+            ev = lookup[e]
+            detail = f" ← {ev.detail[:80]}" if ev.detail else ""
+            out.append(f"- {ev.label[:40]} ({ev.active_days}일 시청){detail}")
+    return out
+
+
+def _person_kind(call, name: str, ev_lines: list[str]) -> str:
+    """Which kind of person. Noisy evidence can pull the choice away from the model's own
+    reason ('리센느는 한국의 걸그룹이다' -> 게임), so the kind is asked again from the reason
+    sentence alone. If the two disagree, the reason-only answer wins unless it is the
+    YouTuber/broadcaster catch-all (which it overuses: '원이는 리센느의 멤버' -> 유튜버)."""
+    k = call(prompts.PERSON_KIND_SYSTEM, prompts.person_kind_message(name, ev_lines), LLMPersonKind)
+    k2 = call(prompts.PERSON_KIND_SYSTEM, prompts.person_kind_from_reason(name, k.reason), LLMPersonKind)
+    if k2.kind != k.kind and k2.kind != PERSON_CATCH_ALL:
+        return k2.kind
+    return k.kind
+
+
+def _infer_track(llm, system, prepared, chunk_size, cache_dir, result, progress, source):
+    """Single call (hosted models), or for small-context local models:
+    map (LLM candidates per chunk) -> consolidate (code) -> per interest: categorize, describe (LLM)."""
+    parts = prepared.chunks(chunk_size)
+    if len(parts) == 1:  # fits in one call: full schema directly
+        out, hit = _call_cached(llm, system, prompts.user_message(prepared.text), cache_dir)
+        result.llm_calls += 0 if hit else 1
+        return out, hit
+    hits = []
+
+    def call(sys_, user, schema):
+        out, hit = _call_cached(llm, sys_, user, cache_dir, schema=schema)
+        hits.append(hit)
+        result.llm_calls += 0 if hit else 1
+        return out
+
+    def candidates(part):
+        try:
+            out = call(system + prompts.CANDIDATE_SUFFIX, prompts.user_message(part.text), LLMCandidateList)
+        except PromptTooLong:  # long titles: this chunk doesn't fit the context, so halve it
+            if len(part.lookup) <= 1:
+                raise
+            return [c for half in part.chunks((len(part.lookup) + 1) // 2) for c in candidates(half)]
+        return [c for c in out.interests
+                if any(e in part.lookup for e in c.evidence_ids) and c.name.strip() not in prompts.EXAMPLE_NAMES]
+
+    cands = []
+    for n, part in enumerate(parts, 1):
+        if progress:
+            progress(f"{source}: part {n}/{len(parts)}")
+        cands.extend(candidates(part))
+
+    merged = consolidate(cands, prepared.lookup)
+    if progress:
+        progress(f"{source}: {len(cands)} candidates -> {len(merged)} interests")
+
+    final = []
+    for n, (name, category, ids, confidence) in enumerate(merged, 1):
+        if progress:
+            progress(f"{source}: describing {n}/{len(merged)}")
+        ev_lines = _evidence_lines(ids, prepared.lookup)
+        if source != "youtube_music":  # music track is always 음악 (see resolve)
+            category = call(prompts.CATEGORY_SYSTEM, prompts.category_message(name, ev_lines), LLMCategory).category
+            if category == "인물/크리에이터":  # the model's person catch-all: ask what kind of person
+                category = PERSON_KIND_CATEGORY[_person_kind(call, name, ev_lines)]
+        d = call(prompts.DESCRIBE_SYSTEM, prompts.describe_message(name, category, ev_lines), LLMDescription)
+        final.append(LLMInterest(name=name, category=category, description=d.description,
+                                 rationale=d.rationale, evidence_ids=ids, confidence=confidence))
+    return LLMInterestList(interests=final), all(hits)
