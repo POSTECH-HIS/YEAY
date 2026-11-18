@@ -1,5 +1,6 @@
-"""YouTube OAuth (youtube/oauth.py, collect.py, routes.py) against a mocked Google: PKCE + state, token storage,
-data collection into the right slot, refresh, disconnect, and LIVE / CACHED / IMPORTED labelling."""
+"""YouTube OAuth (youtube/oauth.py, collect.py, routes.py) against a mocked Google: PKCE + state, minimal scope, token
+storage, data collection into the right slot (account records -> interest profiler), refresh, quota / empty data,
+disconnect (+ erase), no tokens in logs, and LIVE / CACHED / IMPORTED labelling."""
 
 import json
 import os
@@ -15,11 +16,10 @@ from app.chat.session_store import SessionStore
 from app.main import create_app
 from app.profile.service import ProfileService
 from app.profile.store import ProfileLibrary
-from app.usermodel.pipeline import UserModelBuilder
 from app.usermodel.service import UserModelService
 from app.youtube.oauth import SCOPE, ClientConfig, OAuthService, TokenStore
 from tests.conftest import make_settings
-from tests.test_usermodel import FakeClient
+from tests.profiler_support import fake_engine
 
 TOKEN = "t" * 32
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
@@ -36,9 +36,11 @@ class FakeGoogle:
         self.calls: list[str] = []
         self.token_requests: list[dict] = []
         self.refresh_ok = True
+        self.quota = False
+        self.empty = False
 
     @property
-    def word(self) -> str:  # a topic word the fake labelling model recognizes (tests/test_usermodel.py RULES)
+    def word(self) -> str:  # a topic word the fake profiler model recognizes (tests/profiler_support.EXPLICIT_INTEREST)
         return "러닝" if self.person == "A" else "사진"
 
     def handler(self, request: httpx.Request) -> httpx.Response:
@@ -57,6 +59,10 @@ class FakeGoogle:
             return httpx.Response(200)
         assert request.headers["Authorization"].startswith("Bearer at-")
         q = dict(url.params)
+        if self.quota and not url.path.endswith("/channels"):
+            return httpx.Response(403, json={"error": {"errors": [{"reason": "quotaExceeded"}]}})
+        if self.empty and not url.path.endswith("/channels"):
+            return httpx.Response(200, json={"items": []})
         if url.path.endswith("/channels"):
             return httpx.Response(200, json={"items": [{"id": CH, "snippet": {"title": f"{self.person}의 채널"}}]})
         if url.path.endswith("/subscriptions"):
@@ -81,11 +87,13 @@ class FakeGoogle:
 def app_with(tmp_path, google: FakeGoogle):
     settings = make_settings(profile_dir=tmp_path, access_token=TOKEN)
     lib = ProfileLibrary(tmp_path)
-    um = UserModelService(lib, UserModelBuilder(FakeClient()))
+    um = UserModelService(lib, fake_engine())
     oauth = OAuthService(CLIENT, REDIRECT, transport=httpx.MockTransport(google.handler))
     service = ConversationService(SessionStore(5, 600), settings)
     app = create_app(settings, service, None, profiles=ProfileService(lib, enabled=True), usermodel=um, oauth=oauth)
-    return TestClient(app, raise_server_exceptions=False), lib, um, oauth
+    client = TestClient(app, raise_server_exceptions=False)
+    client.__enter__()  # keep the app's event loop running between requests: builds run in the background
+    return client, lib, um, oauth
 
 
 def connect(client, name="A 계정"):
@@ -118,6 +126,7 @@ def test_start_builds_a_pkce_consent_url_bound_to_a_new_slot(tmp_path):
     assert slot in {s["id"] for s in lib.slots()}
     assert q["scope"] == SCOPE and q["access_type"] == "offline" and q["code_challenge_method"] == "S256"
     assert q["redirect_uri"] == REDIRECT and q["client_id"] == CLIENT.client_id and "client_secret" not in q
+    assert "include_granted_scopes" not in q  # only youtube.readonly, no scopes granted to the client earlier
     assert client.post("/api/oauth/youtube/start", json={"name": "x"}).status_code == 401  # app token still required
 
 
@@ -132,12 +141,14 @@ def test_callback_exchanges_stores_token_privately_and_collects_into_that_slot(t
     path = TokenStore(lib.store(slot).dir).path
     assert path.is_file() and oct(os.stat(path).st_mode & 0o777) == "0o600"
     model = wait_built(um, slot)
-    assert model.interests
-    ev = um.store(slot).evidence()
-    assert {e.source_type for e in ev} == {"subscription", "liked_video", "playlist_item"}
-    assert all(e.collected_via == "oauth" and e.collected_at for e in ev)
-    liked = next(e for e in ev if e.source_id == VID)
+    assert [i.canonical_name for i in model.interests] == ["러닝"] and model.build.engine == "profiler-v1"
+    records = um.store(slot).account_records()  # inputs of the interest profiler
+    assert {e.source_type for e in records} == {"subscription", "liked_video", "playlist_item"}
+    assert all(e.collected_via == "oauth" and e.collected_at for e in records)
+    liked = next(e for e in records if e.source_id == VID)
     assert liked.tags == ["러닝", "마라톤"] and liked.topic_categories == ["Running"]  # extracted signals kept
+    ev = um.store(slot).evidence(model.interests[0].evidence_ids)  # the interest's evidence = the records it cites
+    assert ev and {e.kind for e in ev} <= {"liked", "saved", "subscription"} and all(e.collected_via == "oauth" for e in ev)
     st = client.get("/api/oauth/youtube/status", headers=AUTH).json()["slots"][0]
     assert st["connected"] and st["channel_title"] == "A의 채널" and st["last_sync"]["counts"]["liked_video"] == 2
     assert "rt-" not in json.dumps(st) and "at-" not in json.dumps(st)  # tokens never leave the server
@@ -157,7 +168,7 @@ def test_two_people_connect_into_separate_slots(tmp_path):
     b, qb = connect(client, "B")
     client.get(f"/api/oauth/youtube/callback?state={qb['state']}&code=c2", follow_redirects=False)
     wait_built(um, b)
-    ta, tb = (um.store(s).evidence() for s in (a, b))
+    ta, tb = (um.store(s).account_records() for s in (a, b))
     assert all(e.title.startswith("A ") or e.source_type == "subscription" for e in ta)
     assert all(e.title.startswith("B ") or e.source_type == "subscription" for e in tb)
     assert {e.title for e in ta}.isdisjoint({e.title for e in tb})
@@ -198,11 +209,87 @@ def test_refresh_and_disconnect_make_the_data_cached(tmp_path):
 
 
 def test_takeout_import_is_labelled_imported(tmp_path):
-    from tests.test_usermodel import extract
+    from tests.profiler_support import takeout_zip
     client, lib, um, _ = app_with(tmp_path, FakeGoogle())
-    r = client.post("/api/usermodel/import", content=json.dumps(extract()), headers=AUTH)
+    r = client.post("/api/usermodel/takeout", content=takeout_zip(), headers=AUTH)
     assert r.status_code == 202
     slot = lib.active_id()
     wait_built(um, slot)
     assert {e.collected_via for e in um.store(slot).evidence()} == {"takeout"}
+    assert slot_kind(um, slot) == ("imported", {"takeout": 19})
+
+
+def test_takeout_and_account_together_then_disconnect_with_erase(tmp_path):
+    from tests.profiler_support import takeout_zip
+    google = FakeGoogle("A")
+    client, lib, um, _ = app_with(tmp_path, google)
+    slot, q = connect(client)
+    client.get(f"/api/oauth/youtube/callback?state={q['state']}&code=c", follow_redirects=False)
+    wait_built(um, slot)
+    client.post(f"/api/profiles/{slot}/activate", headers=AUTH)
+    assert client.post("/api/usermodel/takeout", content=takeout_zip(), headers=AUTH).status_code == 202
+    model = wait_built(um, slot)
+    while um.job.status == "running":
+        time.sleep(0.05)
+    model = um.model(slot)
+    names = {i.canonical_name for i in model.interests}
+    assert {"러닝", "일본 여행", "에스파"} <= names and model.build.account_records == 4 and model.build.watch_events == 19
+    assert slot_kind(um, slot)[0] == "live"
+    r = client.delete(f"/api/oauth/youtube/{slot}?erase=true", headers=AUTH).json()
+    assert r["connected"] is False and r["erased"] == "rebuilt"
+    while um.job.status == "running":
+        time.sleep(0.05)
+    assert um.store(slot).account_records() == [] and um.model(slot).build.account_records == 0
     assert slot_kind(um, slot)[0] == "imported"
+    # erase without a watch history left: the model built from the account goes too
+    slot2, q2 = connect(client, "B")
+    client.get(f"/api/oauth/youtube/callback?state={q2['state']}&code=c2", follow_redirects=False)
+    wait_built(um, slot2)
+    assert client.delete(f"/api/oauth/youtube/{slot2}?erase=true", headers=AUTH).json()["erased"] == "deleted"
+    assert um.model(slot2) is None and not um.store(slot2).path.exists()
+
+
+def test_quota_and_empty_data_are_reported_without_breaking_anything(tmp_path):
+    google = FakeGoogle("A")
+    google.quota = True
+    client, lib, um, _ = app_with(tmp_path, google)
+    slot, q = connect(client)
+    client.get(f"/api/oauth/youtube/callback?state={q['state']}&code=c", follow_redirects=False)
+    for _ in range(100):
+        st = client.get("/api/oauth/youtube/status", headers=AUTH).json()["slots"][0]
+        if st.get("last_sync"):
+            break
+        time.sleep(0.05)
+    assert st["last_sync"]["status"] == "error" and st["last_sync"]["error"] == "quota_exceeded" and um.model(slot) is None
+    google.quota, google.empty = False, True
+    r = client.post(f"/api/oauth/youtube/{slot}/sync", headers=AUTH).json()
+    assert r["result"]["status"] == "empty" and um.model(slot) is None
+    assert client.get("/api/health").status_code == 200  # the rest of the app is unaffected
+
+
+def test_tokens_never_appear_in_logs(tmp_path, caplog):
+    google = FakeGoogle("A")
+    client, lib, um, _ = app_with(tmp_path, google)
+    with caplog.at_level("DEBUG"):
+        slot, q = connect(client)
+        client.get(f"/api/oauth/youtube/callback?state={q['state']}&code=authcode", follow_redirects=False)
+        wait_built(um, slot)
+        client.post(f"/api/oauth/youtube/{slot}/sync", headers=AUTH)
+        client.delete(f"/api/oauth/youtube/{slot}", headers=AUTH)
+    # what the server writes: its own loggers (python -m app turns the access log off and silences httpx/httpx2,
+    # whose request lines - here the test client's - would contain the callback's ?code=&state=)
+    text = "\n".join(r.getMessage() for r in caplog.records if r.name.startswith("topicflow"))
+    assert "youtube sync ok" in text
+    for secret in ("at-A", "rt-A", "s3cr3t", "authcode", q["state"], q["code_challenge"]):
+        assert secret not in text, secret
+    assert "러닝 좋아요" not in text  # no record titles either
+
+
+def test_deleting_a_slot_revokes_its_token(tmp_path):
+    google = FakeGoogle("A")
+    client, lib, um, _ = app_with(tmp_path, google)
+    slot, q = connect(client)
+    client.get(f"/api/oauth/youtube/callback?state={q['state']}&code=c", follow_redirects=False)
+    wait_built(um, slot)
+    assert client.delete(f"/api/profiles/{slot}", headers=AUTH).status_code == 200
+    assert "/revoke" in google.calls and not lib.store(slot).dir.exists()

@@ -4,6 +4,7 @@ All tables are hand-written design values (docs/ARCHITECTURE.md §4). They are n
 so that categorization, merging and filtering are deterministic and explainable.
 """
 
+import hashlib
 import re
 from typing import Literal
 
@@ -126,6 +127,27 @@ ACTIVITY_CUES = ["추천", "준비", "장비", "코스", "훈련", "루틴", "�
 def has_cue(text: str, cues: list[str]) -> bool:
     key = norm_key(text)
     return any(norm_key(c) in key for c in cues)
+
+
+def interest_id_for(name: str) -> str:
+    """Stable id from the normalized name: the same interest keeps its id (and the person's answers) across rebuilds."""
+    return "i_" + hashlib.sha1(norm_key(name).encode("utf-8")).hexdigest()[:8]
+
+
+def engagement_for(categories: list[str], evidence: list) -> str:
+    """How the interest shows up in the records (title cues). Never 'confirmed_participation': only the person can
+    confirm that."""
+    if not evidence:
+        return "unknown"
+    if all(e.source_type == "subscription" for e in evidence):
+        return "unknown"  # a channel subscription alone says little about how the topic is engaged with
+    learning = sum(1 for e in evidence if has_cue(e.title, LEARNING_CUES))
+    activity = sum(1 for e in evidence if has_cue(e.title, ACTIVITY_CUES))
+    if learning / len(evidence) >= 0.3 or (categories and categories[0] == "learning"):  # primary category
+        return "learning_exploration"
+    if "hobbies_activities" in categories and activity / len(evidence) >= 0.2:
+        return "activity_interest"
+    return "content_consumption"
 
 
 # ---- thematic bridges between conversation domains and interest domains ----

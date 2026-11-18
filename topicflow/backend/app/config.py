@@ -124,7 +124,14 @@ class Settings:
     # Personal profile: enabled only when an access token is configured
     access_token: str | None = None
     profile_dir: Path = BACKEND_DIR / "data"
-    profile_max_upload_bytes: int = 5 * 1024 * 1024
+
+    # ---- Interest profiler (app/profiler: Takeout watch history [+ account records] -> interests, local LLM only) ----
+    takeout_max_upload_bytes: int = 256 * 1024 * 1024  # streamed to a private temp file, deleted after parsing
+    profile_model: str = "qwen3:8b"  # what the profiler prompts were tuned on
+    profile_ollama_base_url: str | None = None  # None = OLLAMA_BASE_URL (e.g. the private instance of run_llm.sh)
+    profile_llm_timeout_s: int = 900  # per call; a whole build makes ~100 calls
+    profile_period_start: str = "2026-07-13"  # analysis period of the watch history (team agreement), Asia/Seoul
+    profile_period_end: str = "2026-10-13"  # inclusive
 
     # YouTube account connection (OAuth 2.0, youtube.readonly). The client JSON downloaded from Google Cloud stays on
     # the server; empty = look for exactly one ../data/client_secret_*.json next to backend/ (git-ignored).
@@ -196,7 +203,12 @@ class Settings:
             access_token=os.environ.get("TOPICFLOW_ACCESS_TOKEN", "").strip() or None,
             profile_dir=_path("PROFILE_DIR", d.profile_dir),
             session_db_path=_path("SESSION_DB_PATH", BACKEND_DIR / "data" / "topicflow.db"),
-            profile_max_upload_bytes=_int("PROFILE_MAX_UPLOAD_BYTES", d.profile_max_upload_bytes),
+            takeout_max_upload_bytes=_int("TAKEOUT_MAX_UPLOAD_BYTES", d.takeout_max_upload_bytes),
+            profile_model=os.environ.get("PROFILE_MODEL", "").strip() or d.profile_model,
+            profile_ollama_base_url=os.environ.get("PROFILE_OLLAMA_BASE_URL", "").strip() or None,
+            profile_llm_timeout_s=_int("PROFILE_LLM_TIMEOUT_S", d.profile_llm_timeout_s),
+            profile_period_start=os.environ.get("PROFILE_PERIOD_START", "").strip() or d.profile_period_start,
+            profile_period_end=os.environ.get("PROFILE_PERIOD_END", "").strip() or d.profile_period_end,
             youtube_oauth_client_file=_oauth_client_file(),
             youtube_oauth_redirect_uri=os.environ.get("YOUTUBE_OAUTH_REDIRECT_URI", "").strip() or d.youtube_oauth_redirect_uri,
             youtube_oauth_max_items=_int("YOUTUBE_OAUTH_MAX_ITEMS", d.youtube_oauth_max_items),

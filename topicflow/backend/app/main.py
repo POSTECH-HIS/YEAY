@@ -29,12 +29,11 @@ from .profile.routes import add_profile_routes
 from .profile.service import ProfileService
 from .profile.store import ProfileLibrary
 from .topics.recommender import TopicRecommendationService
-from .usermodel.pipeline import UserModelBuilder
-from .usermodel.routes import IMPORT_PATH, add_usermodel_routes
-from .usermodel.service import UserModelService
+from .usermodel.routes import TAKEOUT_PATH, add_usermodel_routes
+from .usermodel.service import ProfileEngine, UserModelService
 from .voice.routes import add_voice_routes
 from .voice.service import LiveVoiceService, build_diarizer, build_engine
-from .youtube.oauth import ClientConfig, OAuthError, OAuthService
+from .youtube.oauth import ClientConfig, OAuthError, OAuthService, TokenStore
 from .youtube.routes import add_youtube_routes
 
 logger = logging.getLogger("topicflow")
@@ -65,7 +64,7 @@ def create_app(
 ) -> FastAPI:
     settings = settings or Settings.from_env()
     ollama: OllamaClient | None = None
-    if service is None or profiles is None or usermodel is None:
+    if service is None:  # the recommender's model client
         ollama = OllamaClient(
             settings.ollama_base_url,
             settings.ollama_model,
@@ -76,11 +75,10 @@ def create_app(
         # Personal data features are only available behind an access token.
         profiles = ProfileService(ProfileLibrary(settings.profile_dir), enabled=settings.access_token is not None)
     if usermodel is None:
-        # Same rule as the profile: personal data features only behind an access token.
-        um_builder = UserModelBuilder(ollama, settings.ollama_max_retries) if settings.access_token else None
-        usermodel = UserModelService(profiles.library, um_builder)
-    if profiles.before_delete is None:
-        profiles.before_delete = usermodel.cancel_slot
+        # Same rule as the profile: personal data features only behind an access token. The interest profiler uses
+        # its own local model (PROFILE_MODEL, PROFILE_OLLAMA_BASE_URL), separate from the recommender's.
+        engine = ProfileEngine.from_settings(settings) if settings.access_token else None
+        usermodel = UserModelService(profiles.library, engine)
     if service is None:
         recommender = TopicRecommendationService(ollama, settings.context_window_turns, settings.ollama_max_retries)
         db = SessionDB(settings.session_db_path) if settings.session_db_path else None
@@ -126,7 +124,7 @@ def create_app(
     app.add_middleware(
         BodySizeLimitMiddleware,
         max_bytes=settings.max_request_bytes,
-        overrides={IMPORT_PATH: settings.profile_max_upload_bytes},
+        overrides={TAKEOUT_PATH: settings.takeout_max_upload_bytes},
     )
     # roles: the access token = operator; a phone's session-bound device token = mobile (chat/devices.py, access.py)
     app.state.devices = devices
@@ -181,6 +179,12 @@ def create_app(
     add_usermodel_routes(app, usermodel)
     if oauth is None:
         oauth = OAuthService(_oauth_client(settings), settings.youtube_oauth_redirect_uri)
+    if profiles.before_delete is None:
+        async def before_delete(slot: str) -> None:  # a deleted slot: stop its build, revoke its YouTube token
+            await usermodel.cancel_slot(slot)
+            await oauth.revoke(TokenStore(profiles.library.store(slot).dir))
+
+        profiles.before_delete = before_delete
     app.state.youtube_max_items = settings.youtube_oauth_max_items
     add_youtube_routes(app, oauth, usermodel)
 

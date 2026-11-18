@@ -16,8 +16,7 @@ from app.usermodel.service import UserModelService
 from app.usermodel.store import UserModelStore
 from tests.conftest import make_settings
 from tests.test_recommendation import FakeOllama, make_recommender
-from tests.test_usermodel import FakeClient
-from app.usermodel.pipeline import UserModelBuilder
+from tests.profiler_support import fake_engine
 
 TOKEN = "t" * 32
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
@@ -45,7 +44,7 @@ PAIR_OUT = llm([("여행지 아침 러닝", "bridging", [4, 5], "A:s_demo_a_1"),
 def app_with(fake, tmp_path, token=None):
     settings = make_settings(profile_dir=tmp_path, access_token=token, max_turns_per_session=20)
     lib = ProfileLibrary(tmp_path)
-    um = UserModelService(lib, UserModelBuilder(FakeClient()) if token else None)
+    um = UserModelService(lib, fake_engine() if token else None)
     rec = make_recommender(fake)
     service = ConversationService(SessionStore(5, 600), settings, rec)
     profiles = ProfileService(lib, enabled=token is not None)

@@ -1,15 +1,14 @@
 """Profile slots: several named profiles (one per person), one of them active.
 
-Each slot holds that person's User Model (app/usermodel, built and edited through /api/usermodel). The v1
-profile builder (one LLM-built profile.json per slot) was retired in favour of the evidence-based User Model
-a v1 extract left in a slot can still be rebuilt into a User Model.
+Each slot holds that person's User Model (app/usermodel, built by the interest profiler and edited through
+/api/usermodel) and, if connected, the YouTube account token (app/youtube).
 """
 
 import re
 from collections.abc import Awaitable, Callable
 
 from ..usermodel.store import UserModelStore
-from .schemas import ProfileJob, ProfileOut, ProfileSlotOut
+from .schemas import ProfileOut, ProfileSlotOut
 from .store import ProfileLibrary
 
 
@@ -37,16 +36,14 @@ class ProfileService:
 
     def state(self) -> ProfileOut:
         if not self.enabled:
-            return ProfileOut(enabled=False, has_extract=False, job=ProfileJob(status="idle"), profile=None)
+            return ProfileOut(enabled=False)
         slots = []
         for slot in self.library.slots():
             store = UserModelStore(self.library.store(slot["id"]).dir)
             model = store.load() if store.path.is_file() else None
             slots.append(ProfileSlotOut(**slot, has_profile=model is not None,
                                         interest_count=len(model.interests) if model else 0, building=False))
-        active = self.library.active_store()
-        return ProfileOut(enabled=True, has_extract=active is not None and active.has_extract(), job=ProfileJob(status="idle"),
-                          profile=None, active_id=self.library.active_id(), profiles=slots)
+        return ProfileOut(enabled=True, active_id=self.library.active_id(), profiles=slots)
 
     def create_slot(self, name: str) -> None:
         try:

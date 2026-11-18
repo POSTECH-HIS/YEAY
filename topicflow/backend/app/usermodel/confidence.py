@@ -1,4 +1,16 @@
-"""Explainable interest confidence (docs/ARCHITECTURE.md §4).
+"""Interest confidence: a ranking value, NOT a calibrated probability (docs/ARCHITECTURE.md §4).
+
+Interest profiler (engine "profiler-v1", weights "prof-v1"): each interest has a label low / medium / high. For a
+track split into chunks (more than 60 items) the label comes from how it was supported (app/profiler/consolidate.py:
+chunk mentions and support days); for a track that fits one call (e.g. a music track of <= 60 artists) it is the
+model's own judgement under the prompt's rule (several channels/artists on several days -> high); Cultural Affinities
+get it from the number of grouped interests. The label maps to a fixed value:
+    high 0.8 · medium 0.6 · low 0.3 (below MIN_CONFIDENCE_FOR_RECOMMENDATION: shown, used only after "맞아요")
+    confirmed by the person ("맞아요"): max(value, 0.9)
+The UI shows the label (높음 / 보통 / 낮음), never a percentage.
+
+Retired label/group pipeline (models built before 2026-11-18, weights "conf-v1"), kept so those interests can still be
+confirmed / unconfirmed until the person uploads a Takeout file:
 
     confidence = 0.30*volume + 0.25*diversity + 0.20*reliability + 0.15*recency + 0.10*specificity
                  then * (1 - 0.5*max(0, concentration - 0.6))      # one channel dominating
@@ -34,6 +46,14 @@ FORMULA = (
 
 # Below this an inferred interest is shown but not used for personalization (docs/ARCHITECTURE.md §4).
 MIN_CONFIDENCE_FOR_RECOMMENDATION = 0.35
+
+PROFILER_WEIGHTS_VERSION = "prof-v1"
+LABEL_SCORE = {"high": 0.8, "medium": 0.6, "low": 0.3}
+
+
+def label_score(label: str, user_confirmed: bool = False) -> float:
+    score = LABEL_SCORE[label]
+    return max(score, CONFIRMED_FLOOR) if user_confirmed else score
 
 
 def compute(name: str, evidence: list[Evidence], reference: datetime | None, user_confirmed: bool = False) -> tuple[float, ConfidenceBreakdown]:

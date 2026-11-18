@@ -476,7 +476,10 @@ def add_shared_routes(app: FastAPI, service: ConversationService, usermodel: Use
         return [{"source_type": e.source_type, "title": e.title, "channel": e.channel_title,
                  "timestamp": e.timestamp.isoformat() if e.timestamp else None,
                  "collected_via": e.collected_via,
-                 "signals": {"tags": e.tags[:5], "topic_categories": e.topic_categories[:3]}} for e in evidence], it
+                 "signals": {"tags": e.tags[:5], "topic_categories": e.topic_categories[:3]},
+                 # interest-profiler aggregates: what kind of record and how often it was seen (absent on older data)
+                 **({"kind": e.kind, "active_days": e.active_days, "plays": e.plays} if e.kind else {})}
+                for e in evidence], it
 
     @app.get("/api/shared/{session_id}/evidence/{suggestion_id}", responses=errors)
     async def evidence(session_id: str = SESSION_ID, suggestion_id: str = Path(pattern=r"^[a-f0-9]{10}$"),

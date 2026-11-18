@@ -202,7 +202,8 @@ def test_api_surface_is_the_term_app():
         "/api/shared/{session_id}/participants/{speaker}", "/api/shared/{session_id}/personalization",
         "/api/shared/{session_id}/refresh", "/api/shared/{session_id}/resume", "/api/shared/{session_id}/turns",
         "/api/shared/{session_id}/voice",
-        "/api/usermodel", "/api/usermodel/edits", "/api/usermodel/import", "/api/usermodel/interests",
+        "/api/usermodel", "/api/usermodel/edits", "/api/usermodel/interests",
         "/api/usermodel/interests/{interest_id}", "/api/usermodel/interests/{interest_id}/evidence", "/api/usermodel/rebuild",
+        "/api/usermodel/takeout", "/api/usermodel/versions", "/api/usermodel/versions/{revision}",
         "/api/voice/status", "/api/voice/ws",
     ])

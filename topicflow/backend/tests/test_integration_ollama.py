@@ -165,63 +165,40 @@ def test_5_ollama_down_keeps_server_and_state(settings):
 
 # ---------------------------------------------------------------- profile (synthetic history, real model)
 
-SYNTHETIC_HISTORY = {
-    "running": ["초보 러닝 10km 훈련법", "마라톤 페이스 조절 꿀팁", "러닝화 추천 2026", "Marathon training plan for beginners",
-                "한강 야간 러닝 브이로그", "하프 마라톤 완주 후기", "러닝 자세 교정", "트레일 러닝 입문"],
-    "travel": ["제주 3박4일 여행 코스", "오사카 맛집 여행 브이로그", "Solo travel tips Japan", "강릉 당일치기 여행",
-               "유럽 배낭여행 준비물", "부산 여행 숙소 추천"],
-    "ai": ["AI로 드라마 만드는 법", "ChatGPT 활용법 10가지", "Stable Diffusion tutorial", "AI 영상 생성 툴 비교",
-           "LLM이란 무엇인가", "AI 작곡 해보기"],
-    "cooking": ["자취 요리 10분 레시피", "에어프라이어 요리 모음", "캠핑 요리 레시피", "Easy pasta recipe"],
-    "music": ["아이유 라이브 모음", "lofi hip hop radio", "기타 코드 기초", "재즈 피아노 입문"],
-}
+def test_interest_profiler_build_on_synthetic_takeout(settings, tmp_path):
+    """The interest profiler (app/profiler) end to end on the real local model (PROFILE_MODEL, default qwen3:8b, at
+    PROFILE_OLLAMA_BASE_URL or OLLAMA_BASE_URL) with a synthetic Takeout history: read the printed interests."""
+    import httpx
 
+    from app.profiler.adapter import build_user_model, event_rows
+    from app.profiler.upload import read_takeout
+    from app.usermodel.service import ProfileEngine
+    from tests.profiler_support import takeout_html
 
-def synthetic_extract_for_integration() -> dict:
-    from datetime import datetime, timedelta, timezone
-
-    now = datetime(2026, 9, 30, tzinfo=timezone.utc)
-    watch, i = [], 0
-    for domain, titles in SYNTHETIC_HISTORY.items():
-        for rep in range(2 if domain in ("running", "ai") else 1):
-            for title in titles:
-                i += 1
-                when = now - timedelta(days=(i * 3 if domain != "music" else 300 + i))
-                watch.append({"title": title, "channel": f"{domain}-channel", "time": when.strftime("%Y-%m-%dT%H:%M:%SZ")})
-    searches = [{"query": q, "time": (now - timedelta(days=d)).strftime("%Y-%m-%dT%H:%M:%SZ")}
-                for q, d in [("마라톤 대회 일정", 2), ("러닝 크루", 5), ("제주 숙소", 9), ("AI 드라마 제작", 4)]]
-    return {"format": "topicflow-youtube-extract", "version": 1, "watch": watch, "searches": searches,
-            "subscriptions": [{"channel": "running-channel"}, {"channel": "ai-channel"}]}
-
-
-def test_user_model_build_on_synthetic_history(settings):
-    import asyncio
-    from app.ollama_client import OllamaClient
-    from app.usermodel.pipeline import UserModelBuilder
-    from app.usermodel.sources import parse_upload
-
-    async def run():
-        client = OllamaClient(settings.ollama_base_url, settings.ollama_model, 180, 1)
-        try:
-            _, evidence = parse_upload(synthetic_extract_for_integration())
-            return await UserModelBuilder(client).build(evidence), evidence
-        finally:
-            await client.aclose()
-
-    model, evidence = asyncio.run(run())
-    print("\n=== User Model (synthetic history) ===")
+    engine = ProfileEngine.from_settings(settings)
+    try:
+        tags = httpx.get(f"{engine.base_url}/api/tags", timeout=5).json()
+    except httpx.HTTPError:
+        pytest.skip("profile model endpoint not reachable")
+    if engine.model not in {m["name"] for m in tags.get("models", [])}:
+        pytest.skip(f"{engine.model} not available at {engine.base_url}")
+    f = tmp_path / "takeout.html"
+    f.write_bytes(takeout_html())
+    events = read_takeout(f, tmp_path, engine.period).events
+    import threading
+    model, evidence = build_user_model(event_rows(events), [], engine.llm(threading.Event()), engine.period, tmp_path / "cache")
+    print(f"\n=== Interest profiler ({engine.model}, synthetic Takeout) ===")
     for it in model.interests:
-        br = it.confidence_breakdown
-        print(f"{it.canonical_name} {it.categories} conf={it.confidence} n={it.evidence_count} ch={br.distinct_channels} "
-              f"rec={br.recency} eng={it.engagement_type} related={it.related_topics[:5]}")
+        print(f"{it.canonical_name} {it.categories} {it.sub_category} label={it.confidence_label} support={it.support_days} "
+              f"aliases={it.aliases} includes={it.includes} related={it.related_topics[:5]} ev={it.evidence_count}")
     print("build:", model.build.model_dump(exclude={"data_first", "data_last"}))
-    names = " ".join(i.canonical_name + " " + " ".join(i.related_topics) for i in model.interests)
-    assert re.search(r"러닝|마라톤|달리기", names)
-    assert re.search(r"AI|인공지능", names)
-    assert re.search(r"여행", names)
+    names = " ".join(i.canonical_name + " " + " ".join(i.aliases) for i in model.interests)
+    assert re.search(r"러닝|마라톤", names)
+    assert re.search(r"에스파|aespa", names, re.I)
+    assert "우울증" not in model.model_dump_json()  # sensitive: never stored, only counted
     ids = {e.evidence_id for e in evidence}
-    assert all(i.evidence_ids and set(i.evidence_ids) <= ids for i in model.interests)  # grounded
-    assert all(i.engagement_type != "confirmed_participation" for i in model.interests)
+    assert all(i.evidence_ids and set(i.evidence_ids) <= ids for i in model.interests)  # grounded in real records
+    assert model.build.engine == "profiler-v1" and model.build.llm_calls > 0
 
 
 # ---------------------------------------------------------------- personalization on / off (real model, synthetic User Model)

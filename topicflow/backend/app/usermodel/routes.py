@@ -1,19 +1,24 @@
-"""/api/usermodel: the active profile's User Model (behind the access token like every /api route).
+"""/api/usermodel: the active profile's User Model (behind the access token like every /api route; operator only).
 
 Slots (create / activate / rename / delete a person's profile) stay under /api/profiles*.
+The Takeout upload is the request body itself (a .zip or the watch-history .html, any content type), streamed to a
+private temporary file in the slot directory, parsed, and deleted before the response; its size limit is
+TAKEOUT_MAX_UPLOAD_BYTES (main.py: BodySizeLimitMiddleware override for this path).
 """
 
-import json
+import os
+import tempfile
+from pathlib import Path as FsPath
 
 from fastapi import FastAPI, Path, Request
 from fastapi.responses import JSONResponse
 
+from ..profiler.upload import UploadError
 from .schemas import InterestCreate, InterestPatch
 from .service import Busy, NoEvidence, NoModel, NotFound, Rejected, UserModelService
-from .sources import SourceError
 
 INTEREST_ID = Path(pattern=r"^i_[a-f0-9]{8}$")
-IMPORT_PATH = "/api/usermodel/import"
+TAKEOUT_PATH = "/api/usermodel/takeout"
 
 
 def add_usermodel_routes(app: FastAPI, service: UserModelService) -> None:
@@ -47,19 +52,37 @@ def add_usermodel_routes(app: FastAPI, service: UserModelService) -> None:
     async def get_state():
         return service.state()
 
-    @app.post(IMPORT_PATH, status_code=202)
-    async def import_data(request: Request):
+    @app.post(TAKEOUT_PATH, status_code=202)
+    async def upload_takeout(request: Request):
         if not service.enabled:
             return disabled()
+        if service.job.status == "running":
+            raise Busy()
+        slot = service.library.active_id() or service.library.create(f"프로필 {len(service.library.slots()) + 1}")["id"]
+        work = service.library.store(slot).dir
+        work.mkdir(mode=0o700, parents=True, exist_ok=True)
+        fd, name = tempfile.mkstemp(prefix=".takeout-", suffix=".upload", dir=work)  # 0600, deleted below
+        size = 0
         try:
-            data = json.loads(await request.body())
-        except ValueError:
-            return err("invalid_json", 422)
-        try:
-            kind = service.import_upload(data)
-        except SourceError as exc:
-            return err(str(exc), 422)  # a code, never the uploaded content
-        return {**service.state(), "imported": kind}
+            with os.fdopen(fd, "wb") as fh:
+                async for chunk in request.stream():
+                    size += len(chunk)
+                    fh.write(chunk)
+            if size == 0:
+                return err("empty_upload", 422)
+            summary = await service.import_takeout(FsPath(name))
+        except UploadError as exc:
+            return JSONResponse({"detail": exc.code, "message": exc.message}, status_code=422)  # never file content
+        finally:
+            FsPath(name).unlink(missing_ok=True)
+        return {**service.state(), "takeout": summary}
+
+    @app.delete(TAKEOUT_PATH)
+    async def delete_takeout():
+        if not service.enabled:
+            return disabled()
+        await service.delete_takeout()
+        return service.state()
 
     @app.post("/api/usermodel/rebuild", status_code=202)
     async def rebuild():
@@ -94,6 +117,18 @@ def add_usermodel_routes(app: FastAPI, service: UserModelService) -> None:
         if not service.enabled:
             return disabled()
         return {"interest_id": interest_id, "evidence": [e.model_dump(mode="json") for e in service.evidence_for(interest_id)]}
+
+    @app.get("/api/usermodel/versions")
+    async def versions():
+        if not service.enabled:
+            return disabled()
+        return {"versions": service.versions()}
+
+    @app.get("/api/usermodel/versions/{revision}")
+    async def version(revision: int = Path(ge=0, le=1_000_000)):
+        if not service.enabled:
+            return disabled()
+        return service.version(revision).model_dump(mode="json")
 
     @app.get("/api/usermodel/edits")
     async def edits():

@@ -15,21 +15,20 @@ from app.main import create_app
 from app.profile.service import ProfileService
 from app.profile.store import ProfileLibrary
 from app.usermodel.demo import demo_personas
-from app.usermodel.pipeline import UserModelBuilder
 from app.usermodel.service import UserModelService
 from app.usermodel.store import UserModelStore
 from app.voice.protocol import SpeakerRevisionEvent, UtteranceEvent
 from tests.conftest import make_settings
 from tests.test_recommendation import FakeOllama, make_recommender
 from tests.test_shared import AUTH, CONVERSATION, PAIR_OUT, QUIET, TOKEN, llm, talk
-from tests.test_usermodel import FakeClient
+from tests.profiler_support import fake_engine
 
 
 def boot(tmp_path, fake, token=TOKEN):
     """One backend process: the session database and the profiles live in tmp_path (survive a 'restart')."""
     settings = make_settings(profile_dir=tmp_path, access_token=token, max_turns_per_session=50)
     lib = ProfileLibrary(tmp_path)
-    um = UserModelService(lib, UserModelBuilder(FakeClient()))
+    um = UserModelService(lib, fake_engine())
     rec = make_recommender(fake)
     db = SessionDB(tmp_path / "data" / "topicflow.db")
     service = ConversationService(SessionStore(5, 600, db=db), settings, rec)

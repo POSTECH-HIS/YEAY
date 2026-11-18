@@ -2,8 +2,10 @@
 
 Flow: POST /start {slot_id | name} -> {auth_url}; the browser goes to Google, signs in with *that person's* account and
 consents to youtube.readonly; Google redirects to GET /callback?code&state; the server exchanges the code, stores the
-token in the slot (0600), reads the data (youtube/collect.py) and rebuilds that slot's User Model. Each slot is one
-person, so A and B connect separately and their data never shares a store.
+token in the slot (0600), reads the data (youtube/collect.py) into the slot's account records and rebuilds that slot's
+interests with the interest profiler (together with the slot's Takeout watch history, if any). Each slot is one
+person, so A and B connect separately and their data never shares a store. Disconnecting revokes the token at Google
+and deletes it; with ?erase=true the records read through the connection are deleted too.
 """
 
 import asyncio
@@ -16,6 +18,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..usermodel.service import Busy, UserModelService
+from ..usermodel.sources import SourceError
 from .collect import CollectError, collect
 from .oauth import SCOPE, OAuthError, OAuthService, TokenStore, public_status
 
@@ -76,12 +79,14 @@ def add_youtube_routes(app: FastAPI, oauth: OAuthService, usermodel: UserModelSe
         return result
 
     async def _import_when_free(slot: str, evidence) -> None:
-        for _ in range(600):  # one model build at a time (UserModelService); wait up to ~10 min
+        for _ in range(1800):  # one model build at a time (UserModelService); wait up to ~30 min
             try:
                 usermodel.import_evidence(slot, evidence)
                 return
             except Busy:
                 await asyncio.sleep(1)
+            except SourceError as exc:
+                raise CollectError(str(exc)) from None
         raise CollectError("build_busy")
 
     @app.get("/api/oauth/youtube/config")
@@ -154,12 +159,16 @@ def add_youtube_routes(app: FastAPI, oauth: OAuthService, usermodel: UserModelSe
         return {**status(slot_id), "result": result}
 
     @app.delete("/api/oauth/youtube/{slot_id}")
-    async def disconnect(slot_id: str) -> dict:
+    async def disconnect(slot_id: str, erase: bool = Query(False)) -> dict:
+        """Revokes the grant at Google and deletes the token. erase=true also deletes the records read through the
+        connection (the interests are rebuilt from the Takeout history if there is one, otherwise deleted)."""
         if not usermodel.enabled:
             return err("profile_disabled", 403)
         if slot_id not in slot_ids():
             return err("profile_not_found", 404)
         await oauth.revoke(tokens(slot_id))
-        return status(slot_id)
+        erased = await usermodel.erase_account_records(slot_id) if erase else None
+        log.info("youtube disconnect: erase=%s result=%s", erase, erased)
+        return {**status(slot_id), "erased": erased}
 
     app.state.youtube_tasks = set()

@@ -1,14 +1,12 @@
-"""Data sources -> Evidence (docs/ARCHITECTURE.md §4).
+"""YouTube Data API v3 responses (the account connection, app/youtube) -> Evidence records.
 
-Supported inputs (all local; the server never calls Google for the user model):
-  * Takeout extract (tools/takeout_extract.py): watch history, search history, subscriptions (titles/names only).
-  * Saved YouTube Data API v3 responses (JSON the user fetched with their own OAuth consent):
-      - subscriptions.list(mine=true)          kind youtube#subscriptionListResponse
-      - videos.list(myRating=like)             kind youtube#videoListResponse  (liked videos, with topicDetails)
-      - playlistItems.list(playlistId=<own>)   kind youtube#playlistItemListResponse
-    Watch history and Watch Later are NOT readable through the Data API (empty since Sept 2016).
-  * A user-provided list {"format": "topicflow-user-videos", "items": [{"title", "channel"?}]}.
-Fields a source does not provide stay None/empty; nothing is guessed.
+  - subscriptions.list(mine=true)          kind youtube#subscriptionListResponse
+  - videos.list(myRating=like)             kind youtube#videoListResponse  (liked videos, with topicDetails)
+  - playlistItems.list(playlistId=<own>)   kind youtube#playlistItemListResponse
+Watch history and Watch Later are NOT readable through the Data API (empty since Sept 2016); the watch history comes
+from the Takeout upload (app/profiler). Fields a source does not provide stay None/empty; nothing is guessed.
+The Takeout-extract JSON, saved-API-file and hand-written-list imports of the retired pipeline were removed
+2026-11-18 (one implementation: app/profiler).
 """
 
 import hashlib
@@ -16,10 +14,7 @@ import re
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, Field, ValidationError
-
-from ..profile.schemas import ExtractIn
-from .schemas import Evidence, SourceStatus, SourceType
+from .schemas import Evidence, SourceType
 
 MAX_API_ITEMS = 5000
 _CTRL = re.compile(r"[\x00-\x1f\x7f]")
@@ -61,45 +56,6 @@ def _merge(evidence: list[Evidence]) -> list[Evidence]:
         else:
             out[e.evidence_id] = e
     return list(out.values())
-
-
-# ---------- Takeout extract ----------
-
-
-def from_takeout(extract: ExtractIn) -> list[Evidence]:
-    ev: list[Evidence] = []
-    # Rewatches of the same title collapse into one evidence (weight = count): repetition is not independence.
-    by_title: dict[str, list] = {}
-    for w in extract.watch:
-        by_title.setdefault(_clean(w.title, 300).lower(), []).append(w)
-    for group in by_title.values():
-        newest = max(group, key=lambda w: w.time)
-        title = _clean(newest.title, 300)
-        if not title:
-            continue
-        ev.append(Evidence(
-            evidence_id=evidence_id("watch_history", title.lower(), None), source_type="watch_history", title=title,
-            channel_title=_clean(newest.channel, 150) or None, timestamp=newest.time, weight=len(group),
-        ))
-    by_query: dict[str, list] = {}
-    for s in extract.searches:
-        by_query.setdefault(_clean(s.query, 150).lower(), []).append(s)
-    for group in by_query.values():
-        newest = max(group, key=lambda s: s.time)
-        q = _clean(newest.query, 150)
-        if q:
-            ev.append(Evidence(
-                evidence_id=evidence_id("search_history", q.lower(), None), source_type="search_history", title=q,
-                timestamp=newest.time, weight=len(group),
-            ))
-    for sub in extract.subscriptions:
-        name = _clean(sub.channel, 150)
-        if name:
-            ev.append(Evidence(
-                evidence_id=evidence_id("subscription", name.lower(), None), source_type="subscription", title=name,
-                channel_title=name,
-            ))
-    return _merge(ev)
 
 
 # ---------- YouTube Data API v3 responses ----------
@@ -174,73 +130,3 @@ def from_api_response(data: dict) -> tuple[SourceType, list[Evidence]]:
             ))
         return "playlist_item", _merge(ev)
     raise SourceError("unsupported_kind")
-
-
-# ---------- user-provided list ----------
-
-
-class UserVideo(BaseModel):
-    title: str = Field(min_length=1, max_length=300)
-    channel: str = Field(default="", max_length=150)
-
-
-class UserVideos(BaseModel):
-    format: str
-    items: list[UserVideo] = Field(max_length=2000)
-
-
-def from_user_list(data: dict) -> list[Evidence]:
-    try:
-        parsed = UserVideos.model_validate(data)
-    except ValidationError:
-        raise SourceError("invalid_user_list") from None
-    if parsed.format != "topicflow-user-videos":
-        raise SourceError("invalid_user_list")
-    ev = []
-    for v in parsed.items:
-        title = _clean(v.title, 300)
-        if title:
-            ev.append(Evidence(
-                evidence_id=evidence_id("user_provided", title.lower(), None), source_type="user_provided",
-                title=title, channel_title=_clean(v.channel, 150) or None,
-            ))
-    return _merge(ev)
-
-
-def parse_upload(data: Any) -> tuple[str, list[Evidence]]:
-    """Detects the upload type. Returns (kind label, evidence)."""
-    if not isinstance(data, dict):
-        raise SourceError("invalid_json")
-    if data.get("format") == "topicflow-youtube-extract":
-        try:
-            return "takeout", from_takeout(ExtractIn.model_validate(data))
-        except ValidationError:
-            raise SourceError("invalid_extract") from None
-    if data.get("format") == "topicflow-user-videos":
-        return "user_provided", from_user_list(data)
-    if isinstance(data.get("kind"), str):
-        source, ev = from_api_response(data)
-        return f"api:{source}", ev
-    raise SourceError("unsupported_format")
-
-
-# ---------- availability (shown in the UI and docs) ----------
-
-SOURCE_NOTES: dict[str, str] = {
-    "subscription": "OAuth subscriptions.list 또는 Takeout 구독 목록. 채널 단위, 구독 시점이 오래됐을 수 있음.",
-    "liked_video": "OAuth videos.list(myRating=like) 응답. 좋아요 시각은 API에 없어 영상 게시일만 있음.",
-    "playlist_item": "OAuth playlistItems.list (내 재생목록). 나중에 볼 동영상(WL)은 API로 읽을 수 없음.",
-    "watch_history": "Takeout 전용. YouTube Data API로는 시청 기록을 읽을 수 없음(2016년 9월 이후 빈 목록).",
-    "search_history": "Takeout 전용. API로는 제공되지 않음.",
-    "user_provided": "사용자가 직접 적은 영상/채널 목록.",
-}
-
-
-def source_status(evidence: list[Evidence]) -> list[SourceStatus]:
-    counts: dict[str, int] = {}
-    for e in evidence:
-        counts[e.source_type] = counts.get(e.source_type, 0) + 1
-    return [
-        SourceStatus(source_type=st, available=counts.get(st, 0) > 0, records=counts.get(st, 0), note=note)  # type: ignore[arg-type]
-        for st, note in SOURCE_NOTES.items()
-    ]

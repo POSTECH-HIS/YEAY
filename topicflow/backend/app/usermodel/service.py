@@ -1,38 +1,56 @@
-"""User Model lifecycle per profile slot: import -> background build -> review/edit -> rebuild -> delete.
+"""User Model lifecycle per profile slot: Takeout upload / account sync -> background build -> review -> rebuild.
 
-Slots (one per person) and the active slot come from ProfileLibrary, shared with the profile screen. All
-imported evidence is kept in the slot's SQLite file so the model can be rebuilt; user decisions (confirm,
-disable, visibility, rename, category edits, removal) survive rebuilds.
+The interests are built by the interest profiler (app/profiler, ported from feat/interest-profiler) from what the
+slot holds: the Takeout watch history (minimal fields of the events in the analysis period; the uploaded file itself
+is deleted right after parsing) and the records read through the YouTube account connection. One build at a time
+(the local model serves one request at a time anyway). A build runs in a worker thread and can be cancelled between
+two model calls. Every build and every edit is a new revision; earlier revisions stay readable (store.model_version).
+The person's answers (맞아요 / 아니에요 / 잘 모르겠어요), hidden interests, sharing, renames and deletions survive rebuilds.
 """
 
 import asyncio
 import logging
 import re
-from datetime import datetime, timezone
+import shutil
+import threading
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import date, datetime, timezone
+from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel
 
-from ..ollama_client import LLMError
 from ..profile.store import ProfileLibrary
+from ..profiler.adapter import ENGINE, build_user_model, event_rows
+from ..profiler.filtering import FilterConfig
+from ..profiler.llm import Cancelled, InferenceError, InterestLLM, LLMUnavailable, OllamaInterestLLM
+from ..profiler.upload import UploadError, read_takeout
 from . import confidence as conf
-from .pipeline import UserModelBuilder, engagement_for, interest_id_for
 from .schemas import Evidence, Interest, InterestCreate, InterestPatch, UserModel
-from .sources import SourceError, from_takeout, parse_upload, source_status
+from .sources import SourceError
 from .store import UserModelStore
-from .taxonomy import canonical, norm_key, sensitive_reason
+from .taxonomy import canonical, engagement_for, interest_id_for, norm_key, sensitive_reason
 
 log = logging.getLogger("topicflow.usermodel")
 
-MAX_EVIDENCE = 30_000
-STAGES = {"queued": "대기 중", "labeling": "주제 추출 중", "grouping": "관심사 정리 중", "done": "완료"}
+CACHE_DIR = "profiler_cache"
+MAX_ACCOUNT_RECORDS = 30_000
 ERRORS = {
-    "llm_unavailable": "모델에 연결할 수 없어 사용자 모델을 만들지 못했어요.",
-    "llm_timeout": "모델 응답 시간이 초과되어 사용자 모델을 만들지 못했어요.",
-    "no_items": "분석할 기록이 없어요.",
-    "no_labels": "기록에서 관심사를 찾지 못했어요.",
+    "llm_unavailable": "모델에 연결할 수 없어 관심사를 분석하지 못했어요.",
+    "no_items": "분석할 기록이 없어요. 분석 기간 안의 시청 기록이 있는지 확인해 주세요.",
+    "inference": "관심사 분석 중 모델 응답에 문제가 있었어요. 다시 분석해 보세요.",
 }
 CARRIED = ("user_confirmed", "validation", "validated_at", "status", "visibility")
+# profiler progress message prefix -> (stage shown to the person, start, end of the overall bar)
+PHASES = [
+    ("youtube: part", "영상 기록에서 관심사 후보 찾는 중", 0.0, 0.45),
+    ("youtube: describing", "영상 관심사 정리 중", 0.45, 0.65),
+    ("youtube_music", "음악 기록 분석 중", 0.65, 0.8),
+    ("identity", "같은 대상 합치는 중", 0.8, 0.9),
+    ("culture", "문화·장르 취향 묶는 중", 0.9, 0.99),
+]
+_FRACTION = re.compile(r"(\d+)/(\d+)")
 
 
 class Busy(Exception):
@@ -63,6 +81,29 @@ class Job(BaseModel):
     slot: str | None = None
 
 
+@dataclass
+class ProfileEngine:
+    """How interest builds run: the local model (Ollama) and the analysis period of the watch history."""
+
+    base_url: str
+    model: str
+    timeout_s: float = 900.0
+    period: FilterConfig = field(default_factory=FilterConfig)
+    llm_factory: Callable[[threading.Event], InterestLLM] | None = None  # tests inject a fake model
+
+    @classmethod
+    def from_settings(cls, settings) -> "ProfileEngine":
+        return cls(base_url=settings.profile_ollama_base_url or settings.ollama_base_url, model=settings.profile_model,
+                   timeout_s=settings.profile_llm_timeout_s,
+                   period=FilterConfig(start=date.fromisoformat(settings.profile_period_start),
+                                       end=date.fromisoformat(settings.profile_period_end)))
+
+    def llm(self, cancel: threading.Event) -> InterestLLM:
+        if self.llm_factory is not None:
+            return self.llm_factory(cancel)
+        return OllamaInterestLLM(self.base_url, self.model, timeout=self.timeout_s, cancel=cancel)
+
+
 def _clean(text: str, limit: int) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[\x00-\x1f\x7f<>]", "", text)).strip()[:limit]
 
@@ -71,17 +112,38 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def stage_of(message: str) -> tuple[str, float] | None:
+    """Profiler progress line -> (stage text without any interest name, overall fraction); None = not a phase line
+    (e.g. 'youtube: 40 candidates -> 18 interests'), which keeps the current stage."""
+    for prefix, stage, start, end in PHASES:
+        if message.startswith(prefix):
+            m = _FRACTION.search(message)
+            frac = int(m.group(1)) / int(m.group(2)) if m and int(m.group(2)) else 0.0
+            return stage, round(start + (end - start) * min(1.0, frac), 2)
+    return None
+
+
+def score(interest: Interest, evidence: list[Evidence], reference: datetime | None) -> tuple[float, Any]:
+    """Confidence after a change of the person's answer: profiler label (prof-v1) or the retired formula (conf-v1)."""
+    if interest.confidence_label:
+        return conf.label_score(interest.confidence_label, interest.user_confirmed), None
+    if interest.origin == "manual":
+        return conf.CONFIRMED_FLOOR, None
+    return conf.compute(interest.canonical_name, evidence, reference, interest.user_confirmed)
+
+
 class UserModelService:
-    def __init__(self, library: ProfileLibrary, builder: UserModelBuilder | None):
+    def __init__(self, library: ProfileLibrary, engine: ProfileEngine | None):
         self.library = library
-        self.builder = builder
+        self.engine = engine
         self.job = Job()
         self._task: asyncio.Task | None = None
+        self._cancel: threading.Event | None = None
         self._cache: dict[str, tuple[float, UserModel | None]] = {}  # slot -> (mtime, model)
 
     @property
     def enabled(self) -> bool:
-        return self.builder is not None
+        return self.engine is not None
 
     # ---- access ----
 
@@ -96,11 +158,11 @@ class UserModelService:
         if store is None or not store.path.is_file():
             return None
         mtime = store.path.stat().st_mtime
-        cached = self._cache.get(slot)
+        cached = self._cache.get(slot)  # type: ignore[arg-type]
         if cached and cached[0] == mtime:
             return cached[1]
         model = store.load()
-        self._cache[slot] = (mtime, model)
+        self._cache[slot] = (mtime, model)  # type: ignore[index]
         return model
 
     def evidence_by_ids(self, ids: list[str]) -> list[Evidence]:
@@ -121,12 +183,20 @@ class UserModelService:
             m = self.model(s["id"])
             slots.append({**s, "has_model": m is not None, "interest_count": len(m.interests) if m else 0,
                           "building": self.job.status == "running" and self.job.slot == s["id"]})
-        legacy = active is not None and self.library.store(active).has_extract()
+        store = self.store(active) if active else None
+        model = self.model(active) if active else None
+        takeout = store.takeout_summary() if store else None
         return {
             "enabled": self.enabled, "active_id": active, "profiles": slots,
             "job": self.job.model_dump() if self.job.slot == active else Job().model_dump(),
-            "model": self.model(active).model_dump(mode="json") if active and self.model(active) else None,
-            "legacy_extract": legacy,
+            "model": model.model_dump(mode="json") if model else None,
+            "legacy_model": model is not None and model.build.engine is None,
+            "inputs": {
+                "takeout": {**takeout, "stored_events": store.watch_event_count()} if takeout and store else None,
+                "account_records": len(store.account_records()) if store else 0,
+            },
+            "engine": {"name": ENGINE, "model": self.engine.model if self.engine else None,
+                       "period": [str(self.engine.period.start), str(self.engine.period.end)] if self.engine else None},
             "min_confidence": conf.MIN_CONFIDENCE_FOR_RECOMMENDATION,
         }
 
@@ -134,116 +204,155 @@ class UserModelService:
         model, store = self._require()
         interest = self._find(model, interest_id)
         ev = store.evidence(interest.evidence_ids)
-        return sorted(ev, key=lambda e: e.timestamp.timestamp() if e.timestamp else 0, reverse=True)
+        order = {e: n for n, e in enumerate(interest.evidence_ids)}  # the profiler orders evidence strongest first
+        return sorted(ev, key=lambda e: order.get(e.evidence_id, len(order)))
 
     def edit_log(self) -> list[dict]:
         store = self.store()
         return store.edit_log() if store else []
 
-    # ---- import / build ----
+    def versions(self) -> list[dict]:
+        store = self.store()
+        return store.versions() if store else []
 
-    def import_upload(self, data: Any) -> str:
+    def version(self, revision: int) -> UserModel:
+        store = self.store()
+        model = store.version(revision) if store else None
+        if model is None:
+            raise NotFound()
+        return model
+
+    # ---- inputs / build ----
+
+    def _check_free(self) -> None:
         if self.job.status == "running":
             raise Busy()
-        kind, evidence = parse_upload(data)  # raises SourceError
-        if not evidence:
-            raise SourceError("no_records")
+
+    def _ensure_slot(self) -> str:
         if self.library.active_id() is None:
             self.library.create(f"프로필 {len(self.library.slots()) + 1}")
-        via = "takeout" if kind == "takeout" else "user_list" if kind == "user_provided" else "api_file"
-        now = _now()
-        for e in evidence:
-            e.collected_via, e.collected_at = via, now
-        self.import_evidence(self.library.active_id(), evidence)  # type: ignore[arg-type]
-        return kind
+        return self.library.active_id()  # type: ignore[return-value]
 
-    def import_evidence(self, slot: str, evidence: list[Evidence]) -> None:
-        """Merges new records into a slot's evidence and rebuilds that slot's model (upload or OAuth sync)."""
-        if self.job.status == "running":
-            raise Busy()
+    async def import_takeout(self, upload: Path) -> dict:
+        """A Takeout .zip / watch-history .html (already streamed to `upload`, deleted by the caller) -> stored
+        events of the analysis period -> build. Returns the parse summary (counts only). Raises UploadError."""
+        self._check_free()
+        assert self.engine is not None
+        slot = self._ensure_slot()
         store = self.store(slot)
         assert store is not None
-        merged = {e.evidence_id: e for e in store.evidence()}
-        for e in evidence:
-            if e.evidence_id in merged:
-                merged[e.evidence_id].weight = max(merged[e.evidence_id].weight, e.weight)
-            else:
-                merged[e.evidence_id] = e
-        if len(merged) > MAX_EVIDENCE:
+        result = await asyncio.to_thread(read_takeout, upload, upload.parent, self.engine.period)
+        self._check_free()
+        summary = {**result.summary, "uploaded_at": _now().isoformat()}
+        store.replace_watch_events(event_rows(result.events), summary)
+        log.info("takeout stored: parsed=%d kept=%d failed=%d", summary["parsed"], summary["kept"], summary["failed"])  # counts only
+        if result.events:
+            self._start(slot)
+        return summary
+
+    def import_evidence(self, slot: str, evidence: list[Evidence]) -> None:
+        """Records of a YouTube account sync (OAuth) -> merged into the slot's account records -> build."""
+        self._check_free()
+        store = self.store(slot)
+        assert store is not None
+        if store.merge_account_records(evidence) > MAX_ACCOUNT_RECORDS:
             raise SourceError("too_many_records")
-        self._start(slot, list(merged.values()))
+        self._start(slot)
 
     def rebuild(self) -> None:
-        if self.job.status == "running":
-            raise Busy()
+        self._check_free()
         slot = self.library.active_id()
         store = self.store(slot)
-        evidence = store.evidence() if store else []
-        if not evidence and slot and self.library.store(slot).has_extract():
-            evidence = from_takeout(self.library.store(slot).load_extract())  # type: ignore[arg-type]  # v1 profile data
-        if not slot or not evidence:
-            raise NoEvidence()
-        self._start(slot, evidence)
+        if not slot or store is None or (store.watch_event_count() == 0 and not store.account_records()):
+            raise NoEvidence()  # e.g. a model of the retired pipeline: upload the Takeout file again
+        self._start(slot)
 
-    def _start(self, slot: str, evidence: list[Evidence]) -> None:
-        self.job = Job(status="running", stage=STAGES["queued"], slot=slot)
-        self._task = asyncio.get_running_loop().create_task(self._run(slot, evidence))
+    def _start(self, slot: str) -> None:
+        self.job = Job(status="running", stage="대기 중", slot=slot)
+        self._cancel = threading.Event()
+        self._task = asyncio.get_running_loop().create_task(self._run(slot, self._cancel))
 
-    async def _run(self, slot: str, evidence: list[Evidence]) -> None:
-        assert self.builder is not None
+    async def _run(self, slot: str, cancel: threading.Event) -> None:
+        assert self.engine is not None
         store = self.store(slot)
         assert store is not None
         previous = store.load()
 
-        def progress(stage: str, value: float) -> None:
-            self.job = Job(status="running", stage=STAGES.get(stage, stage), progress=round(value, 2), slot=slot)
+        def progress(message: str) -> None:  # called from the worker thread; never logs or shows interest names
+            phase = stage_of(message)
+            if phase is not None:
+                self.job = Job(status="running", stage=phase[0], progress=phase[1], slot=slot)
 
         try:
-            for e in evidence:
-                e.extracted_topics = []
-            model = await self.builder.build(evidence, progress, rejected=previous.rejected if previous else [])
+            rows, accounts = store.watch_events(), store.account_records()
+            takeout = store.takeout_summary() or {}
+            takeout_at = datetime.fromisoformat(takeout["uploaded_at"]) if takeout.get("uploaded_at") else None
+            llm = self.engine.llm(cancel)
+            model, evidence = await asyncio.to_thread(
+                build_user_model, rows, accounts, llm, self.engine.period, self.library.store(slot).dir / CACHE_DIR,
+                progress, previous.rejected if previous else [], takeout_at)
+            if cancel.is_set():
+                raise Cancelled("cancelled")
             if previous is not None:
-                model.interests = self._carry_edits(previous, model, evidence)
-            store.save(model, evidence)
-            self.job = Job(status="done", stage=STAGES["done"], progress=1.0, slot=slot)
-            log.info("user model built: interests=%d evidence=%d chunks=%d failed=%d ms=%s", len(model.interests),
-                     len(evidence), model.build.llm_chunks, model.build.failed_chunks, model.build.duration_ms)
-        except asyncio.CancelledError:
+                model.interests = self._carry_edits(previous, model)
+            revision = store.save(model, evidence)
+            self._cache.pop(slot, None)
+            self.job = Job(status="done", stage="완료", progress=1.0, slot=slot)
+            log.info("user model built: engine=%s revision=%d interests=%d events=%d account=%d llm_calls=%d ms=%s",
+                     ENGINE, revision, len(model.interests), len(rows), len(accounts), model.build.llm_calls,
+                     model.build.duration_ms)
+        except (asyncio.CancelledError, Cancelled):
             self.job = Job()
-            raise
-        except LLMError as exc:
-            self.job = Job(status="error", error=ERRORS.get(exc.error_type, "사용자 모델 생성 중 오류가 발생했어요."), slot=slot)
-            log.warning("user model build failed: %s", exc.error_type)
+        except LLMUnavailable as exc:
+            self.job = Job(status="error", error=ERRORS["llm_unavailable"], slot=slot)
+            log.warning("user model build failed: llm unavailable (%s)", exc)
+        except InferenceError:
+            self.job = Job(status="error", error=ERRORS["inference"], slot=slot)
+            log.warning("user model build failed: inference error")
         except Exception as exc:  # never log record contents
-            self.job = Job(status="error", error=ERRORS.get(str(exc), "사용자 모델 생성 중 오류가 발생했어요."), slot=slot)
+            self.job = Job(status="error", error=ERRORS.get(str(exc), "관심사 분석 중 오류가 발생했어요."), slot=slot)
             log.warning("user model build failed: %s", type(exc).__name__)
 
     @staticmethod
-    def _carry_edits(previous: UserModel, model: UserModel, evidence: list[Evidence]) -> list[Interest]:
+    def _carry_edits(previous: UserModel, model: UserModel) -> list[Interest]:
+        """The person's answers and edits move to the new build's interest with the same id, or else with a matching
+        spelling (the profiler may now name '아이유' what it called 'IU' before). Hand-added interests always stay."""
         old = {i.interest_id: i for i in previous.interests}
+        by_key = {norm_key(i.canonical_name): i for i in previous.interests}
         out: list[Interest] = []
-        by_id = {e.evidence_id: e for e in evidence}
-        reference = max((e.timestamp for e in evidence if e.timestamp), default=None)
         for new in model.interests:
             prev = old.pop(new.interest_id, None)
+            if prev is None:
+                for name in new.aliases:
+                    cand = by_key.get(norm_key(name))
+                    if cand is not None and cand.interest_id in old:
+                        prev = old.pop(cand.interest_id)
+                        break
             if prev is not None:
                 update: dict[str, Any] = {k: getattr(prev, k) for k in CARRIED}
-                update |= {f: getattr(prev, f) for f in prev.user_edited_fields}
+                update |= {f: getattr(prev, f) for f in prev.user_edited_fields if f != "canonical_name" or prev.interest_id == new.interest_id}
                 update["user_edited_fields"] = prev.user_edited_fields
                 if prev.engagement_type == "confirmed_participation":
                     update["engagement_type"] = "confirmed_participation"
                 new = new.model_copy(update=update)
-                if new.user_confirmed:
-                    ev = [by_id[i] for i in new.evidence_ids if i in by_id]
-                    score, br = conf.compute(new.canonical_name, ev, reference, True)
-                    new = new.model_copy(update={"confidence": score, "confidence_breakdown": br})
+                if new.user_confirmed and new.confidence_label:
+                    new = new.model_copy(update={"confidence": conf.label_score(new.confidence_label, True)})
             out.append(new)
-        out += [i for i in old.values() if i.origin == "manual"]  # hand-added interests are never dropped
+        taken = {i.interest_id for i in out}
+        out += [i for i in old.values() if i.origin == "manual" and i.interest_id not in taken]
         return out
 
     async def wait(self) -> None:
         if self._task is not None:
             await asyncio.gather(self._task, return_exceptions=True)
+
+    async def _cancel_build(self, slot: str) -> None:
+        if self.job.status == "running" and self.job.slot == slot and self._task is not None:
+            if self._cancel is not None:
+                self._cancel.set()  # the worker thread stops before its next model call
+            self._task.cancel()
+            await asyncio.gather(self._task, return_exceptions=True)
+            self.job = Job()
 
     # ---- edits ----
 
@@ -278,7 +387,7 @@ class UserModelService:
         if patch.related_topics is not None:
             interest.related_topics = [t for t in dict.fromkeys(_clean(t, 30) for t in patch.related_topics) if t and not sensitive_reason(t)][:12]
             edited.add("related_topics")
-        if patch.status is not None:
+        if patch.status is not None:  # "disabled" = 숨기기: correct, but not to be used for recommendations
             interest.status = patch.status
         if patch.visibility is not None:
             interest.visibility = patch.visibility
@@ -296,10 +405,10 @@ class UserModelService:
             elif patch.participation_confirmed is False and interest.engagement_type == "confirmed_participation":
                 ev = store.evidence(interest.evidence_ids)
                 interest.engagement_type = engagement_for(list(interest.categories), ev) if ev else "unknown"  # type: ignore[assignment]
-            ev = store.evidence(interest.evidence_ids)
-            reference = model.build.data_last
-            score, br = conf.compute(interest.canonical_name, ev, reference, interest.user_confirmed)
-            interest.confidence, interest.confidence_breakdown = score, br
+            ev = [] if interest.confidence_label else store.evidence(interest.evidence_ids)
+            interest.confidence, br = score(interest, ev, model.build.data_last)
+            if br is not None:
+                interest.confidence_breakdown = br
         interest.user_edited_fields = sorted(edited)
         interest.updated_at = _now()
         store.put_interests(model.interests, model.rejected, "patch", interest_id, fields)
@@ -333,26 +442,55 @@ class UserModelService:
         store.put_interests(remaining, rejected, "remove", interest_id, {"origin": interest.origin})
         return store.load()  # type: ignore[return-value]
 
+    # ---- deletion ----
+
     async def cancel_slot(self, slot: str) -> None:
         """Before a slot is deleted: stop a build that would write into it."""
-        if self.job.status == "running" and self.job.slot == slot and self._task is not None:
-            self._task.cancel()
-            await asyncio.gather(self._task, return_exceptions=True)
-            self.job = Job()
+        await self._cancel_build(slot)
         self._cache.pop(slot, None)
 
+    def _drop_cache(self, slot: str) -> None:
+        shutil.rmtree(self.library.store(slot).dir / CACHE_DIR, ignore_errors=True)
+
+    async def delete_takeout(self) -> None:
+        """Deletes the stored watch history of the active slot (and the model-output cache); the interests, their
+        evidence aggregates and the person's answers stay. A new analysis then needs a new upload."""
+        slot = self.library.active_id()
+        store = self.store(slot)
+        if slot is None or store is None:
+            return
+        await self._cancel_build(slot)
+        store.delete_watch_events()
+        self._drop_cache(slot)
+
+    async def erase_account_records(self, slot: str) -> str:
+        """After the account is disconnected with "삭제": its records are deleted. If a watch history remains, the
+        interests are rebuilt from it (answers carry over); otherwise the slot's model and evidence are deleted.
+        Returns "rebuilt" | "deleted" | "none"."""
+        store = self.store(slot)
+        if store is None or not store.path.is_file():
+            return "none"
+        await self._cancel_build(slot)
+        store.delete_account_records()
+        self._cache.pop(slot, None)
+        if store.watch_event_count() > 0:
+            self._start(slot)
+            return "rebuilt"
+        self.library.store(slot).delete_all()
+        self._drop_cache(slot)
+        return "deleted"
+
     async def delete_data(self) -> None:
-        """Deletes the active slot's User Model, its evidence and any v1 extract/profile (the slot stays)."""
+        """Deletes the active slot's User Model, its versions, evidence, stored watch history, account records and
+        cache (the slot stays)."""
         slot = self.library.active_id()
         if slot is None:
             return
-        if self.job.status == "running" and self.job.slot == slot and self._task is not None:
-            self._task.cancel()
-            await asyncio.gather(self._task, return_exceptions=True)
-            self.job = Job()
+        await self._cancel_build(slot)
         self.library.store(slot).delete_all()
+        self._drop_cache(slot)
         self._cache.pop(slot, None)
 
 
-def sources_overview(evidence: list[Evidence]) -> list[dict]:
-    return [s.model_dump() for s in source_status(evidence)]
+__all__ = ["Busy", "Job", "NoEvidence", "NoModel", "NotFound", "ProfileEngine", "Rejected", "UploadError",
+           "UserModelService", "stage_of"]

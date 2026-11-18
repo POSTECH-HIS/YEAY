@@ -1,7 +1,7 @@
 """Participants A/B of a shared session and the User Model each one brings.
 
 Each participant is bound independently to exactly one data source:
-  imported  a profile slot built from a file the person provided (Takeout extract, saved API JSON, own list)
+  imported  a profile slot built from the Takeout watch history the person uploaded
   demo      a synthetic persona (app/usermodel/demo_personas.json); always labelled DEMO, invented titles
   none      no interest data: recommendations for this person use the conversation only
 A profile slot's kind comes from how its records were collected (slot_kind): live = OAuth-collected records and the
@@ -24,9 +24,9 @@ DataSourceKind = Literal["live", "imported", "cached", "demo", "none"]
 SPEAKERS = ("A", "B")
 
 AVAILABILITY_NOTES: dict[str, str] = {
-    "live": "본인 Google 계정으로 연결해 YouTube Data API로 읽은 데이터(구독·좋아요·내 재생목록). 시청 기록은 API로 읽을 수 없어요.",
-    "cached": "예전에 YouTube 계정 연결로 읽어 둔 데이터예요. 지금은 연결이 끊겨 새로 읽지 않아요.",
-    "imported": "사용자가 직접 가져온 YouTube 기록(Takeout 추출, 저장한 API 응답, 직접 적은 목록)으로 만든 프로필.",
+    "live": "본인 Google 계정으로 연결해 YouTube Data API로 읽은 데이터(구독·좋아요·내 재생목록)와, 올렸다면 Takeout 시청 기록으로 만든 프로필. 시청 기록은 API로 읽을 수 없어요.",
+    "cached": "예전에 YouTube 계정 연결로 읽어 둔 데이터(와 Takeout 시청 기록)로 만든 프로필이에요. 지금은 연결이 끊겨 새로 읽지 않아요.",
+    "imported": "본인이 올린 Google Takeout 시청 기록으로 만든 프로필.",
     "demo": "시연용 합성 데이터예요. 실제 사람의 기록이 아니며 영상 제목도 지어낸 것입니다.",
     "none": "관심사 데이터 없이 대화만으로 추천해요.",
 }
@@ -72,9 +72,16 @@ def slot_kind(usermodel, slot: str) -> tuple[DataSourceKind, dict[str, int]]:
 
     store = usermodel.store(slot)
     via: dict[str, int] = {}
-    for e in (store.evidence() if store else []):
-        k = e.collected_via or "file"
-        via[k] = via.get(k, 0) + 1
+    if store is not None and store.path.is_file():
+        accounts, events = len(store.account_records()), store.watch_event_count()
+        if accounts:
+            via["oauth"] = accounts
+        if events:
+            via["takeout"] = events
+        if not via:  # a model of the retired pipeline (or inputs deleted): count its evidence rows by origin
+            for e in store.evidence():
+                k = e.collected_via or "file"
+                via[k] = via.get(k, 0) + 1
     if via.get("oauth"):
         connected = TokenStore(usermodel.library.store(slot).dir).load() is not None
         return ("live" if connected else "cached"), via
@@ -103,9 +110,7 @@ class PairSource:
         for s, p in participants.items():
             m = p.source.model() if p.source is not None else None
             if m is not None:
-                # the validated model: interests the person rejected ("아니에요") are never retrieved, connected or offered
-                self.models[s] = m if not any(i.validation == "rejected" for i in m.interests) else m.model_copy(
-                    update={"interests": [i for i in m.interests if i.validation != "rejected"]})
+                self.models[s] = validated(m)
         self._merged = merge(self.models) if self.models else None
 
     def model(self, slot: str | None = None) -> UserModel | None:
@@ -138,6 +143,21 @@ class PairSource:
     def owner_kind(self, speaker: str | None) -> str | None:
         p = self.participants.get(speaker or "")
         return p.kind if p else None
+
+
+def validated(m: UserModel) -> UserModel:
+    """The model a session may use: interests the person rejected ("아니에요") are removed (never retrieved, connected or
+    offered); hidden ones (status disabled, "숨기기") stay but retrieval skips them. The names and spellings of both
+    are also removed from the other interests' related topics / includes, so they cannot reach the prompt through a
+    Cultural Affinities roll-up ('K-pop' includes '에스파', 'IU')."""
+    excluded = [i for i in m.interests if i.validation == "rejected" or i.status != "active"]
+    if not excluded:
+        return m
+    drop = {norm_key(n) for i in excluded for n in [i.canonical_name, *i.aliases]}
+    keep = lambda names: [n for n in names if norm_key(n) not in drop]  # noqa: E731
+    return m.model_copy(update={"interests": [
+        i.model_copy(update={"related_topics": keep(i.related_topics), "includes": keep(i.includes)})
+        for i in m.interests if i.validation != "rejected"]})
 
 
 def merge(models: dict[str, UserModel]) -> UserModel:

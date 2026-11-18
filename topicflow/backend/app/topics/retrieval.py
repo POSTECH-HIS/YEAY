@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from ..chat.schemas import Turn
 from ..usermodel.confidence import MIN_CONFIDENCE_FOR_RECOMMENDATION
 from ..usermodel.schemas import Interest, UserModel
-from ..usermodel.taxonomy import BRIDGES, DOMAIN_CUES, aliases_of, norm_key, sensitive_reason
+from ..usermodel.taxonomy import BRIDGES, DOMAIN_CUES, aliases_of, canonical, norm_key, sensitive_reason
 from .context import ConversationContext
 
 RELEVANCE_TURNS = 6
@@ -87,7 +87,8 @@ def link_interest(interest: Interest, turn_keys, ctx: ConversationContext | None
     name = interest.canonical_name
     base = dict(interest_id=interest.interest_id, name=name, confidence=interest.confidence,
                 eligible=interest.status == "active" and interest.confidence >= MIN_CONFIDENCE_FOR_RECOMMENDATION)
-    m, w, who = _find([name, *aliases_of(name)], turn_keys)
+    # interest-profiler interests carry their other spellings ('IU' for '아이유'); older models have none
+    m, w, who = _find(list(dict.fromkeys([name, *aliases_of(name), *interest.aliases])), turn_keys)
     if m:
         return InterestLink(connection_type="exact", strength=STRENGTH["exact"], matched_terms=m, matched_turns=w, mentioned_by=who, **base)
     entities = [e.text for e in (ctx.mentioned_entities if ctx else [])]
@@ -101,7 +102,7 @@ def link_interest(interest: Interest, turn_keys, ctx: ConversationContext | None
     if m:
         return InterestLink(connection_type="semantic", strength=STRENGTH["semantic"], matched_terms=m, matched_turns=w, mentioned_by=who, **base)
     for domain, cues in DOMAIN_CUES.items():
-        bridge = BRIDGES.get((domain, name))
+        bridge = BRIDGES.get((domain, name)) or BRIDGES.get((domain, canonical(name)))  # 'K-pop' -> '케이팝'
         if bridge is None:
             continue
         m, w, who = _find([domain, *cues], turn_keys)

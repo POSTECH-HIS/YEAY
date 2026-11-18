@@ -39,4 +39,9 @@ Takeout*/
 takeout*/
 *takeout*.json
 *youtube_extract*.json
+*.zip
+시청 기록.html
+검색 기록.html
+watch-history.html
+search-history.html
 recordings/

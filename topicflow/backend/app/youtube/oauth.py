@@ -134,7 +134,7 @@ class OAuthService:
         self._pending[state] = Pending(slot, verifier, self._clock(), return_to)
         return AUTH_URL + "?" + urlencode({
             "client_id": self.client.client_id, "redirect_uri": self.redirect_uri, "response_type": "code", "scope": SCOPE,
-            "access_type": "offline", "prompt": "consent select_account", "include_granted_scopes": "true",
+            "access_type": "offline", "prompt": "consent select_account",  # no include_granted_scopes: only this scope
             "state": state, "code_challenge": challenge, "code_challenge_method": "S256",
         })
 

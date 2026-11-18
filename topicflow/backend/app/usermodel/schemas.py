@@ -1,8 +1,10 @@
-"""User Model data structures (docs/ARCHITECTURE.md §4).
+"""User Model data structures: the normalized interest profile the recommender reads (docs/ARCHITECTURE.md §4).
 
-Evidence = one observable YouTube record (what the user subscribed to / liked / saved / watched / searched).
-Interest = an aggregated, categorized topic with links to its evidence ids and an explainable confidence.
-Evidence shows *possible interest*, never experience or identity.
+Evidence = one observable YouTube record or aggregate (a channel / video / artist of the watch history with its
+active days, or a subscription / liked / saved video read through the account connection).
+Interest = a categorized topic with links to its evidence ids, the person's answer, and a confidence that is a
+ranking value, not a probability. Built by app/profiler (engine "profiler-v1"); models built earlier by the retired
+label/group pipeline (engine None) stay readable. Evidence shows *possible interest*, never experience or identity.
 """
 
 from datetime import datetime
@@ -16,7 +18,8 @@ SourceType = Literal[
     "subscription",  # OAuth subscriptions.list / Takeout subscriptions.csv
     "liked_video",  # OAuth videos.list(myRating=like)
     "playlist_item",  # OAuth playlistItems.list of the user's own playlists
-    "watch_history",  # Takeout only (not available through the Data API)
+    "watch_history",  # Takeout only (not available through the Data API): YouTube channels / videos
+    "music_history",  # Takeout only: YouTube Music, aggregated by artist
     "search_history",  # Takeout only
     "user_provided",  # videos/channels the user listed by hand
 ]
@@ -29,6 +32,7 @@ SOURCE_RELIABILITY: dict[str, float] = {
     "subscription": 0.8,  # explicit, but often old and about a channel, not a topic
     "search_history": 0.7,  # intent, but also one-off curiosity
     "watch_history": 0.5,  # passive; autoplay and recommendations inflate it
+    "music_history": 0.5,
 }
 
 Visibility = Literal["private", "shareable"]  # shareable = the owner allows a partner's session to use it
@@ -56,6 +60,12 @@ class Evidence(BaseModel):
     # Takeout extract), "api_file" (a saved API response), "user_list" (typed by the person). None = older imports.
     collected_via: str | None = None
     collected_at: datetime | None = None
+    # interest profiler aggregates (None on records of the retired pipeline)
+    kind: Literal["channel", "video", "artist", "liked", "saved", "subscription"] | None = None
+    url: str | None = Field(default=None, max_length=300)
+    detail: str | None = Field(default=None, max_length=300)  # sample titles of a channel / top tracks of an artist
+    active_days: int | None = None  # distinct days with a view / play in the analysis period
+    plays: int | None = None
 
 
 class ConfidenceBreakdown(BaseModel):
@@ -98,6 +108,16 @@ class Interest(BaseModel):
     user_edited_fields: list[str] = Field(default_factory=list)  # kept across rebuilds (interest_id is stable)
     inferred_at: datetime
     updated_at: datetime
+    # interest profiler fields (engine "profiler-v1"; None / empty on older models and manual interests)
+    confidence_label: Literal["low", "medium", "high"] | None = None  # from support, not the model's self-report
+    support_days: int | None = None  # sum of the evidence's active days (deterministic strength signal)
+    sub_category: str | None = Field(default=None, max_length=40)  # fine label (음악, 게임, ...) or the genre
+    culture: str | None = Field(default=None, max_length=40)  # culture sphere of a media interest (K-pop, ...)
+    includes: list[str] = Field(default_factory=list, max_length=20)  # Cultural Affinities: names it groups
+    aliases: list[str] = Field(default_factory=list, max_length=10)  # other spellings ('IU' for '아이유')
+    source: str | None = None  # youtube | youtube_music | mixed (both tracks)
+    description: str | None = Field(default=None, max_length=500)  # model-written, shown to the person only
+    rationale: str | None = Field(default=None, max_length=700)  # model-written, shown to the person only
 
 
 class SourceStatus(BaseModel):
@@ -119,6 +139,12 @@ class BuildInfo(BaseModel):
     data_first: datetime | None = None
     data_last: datetime | None = None
     duration_ms: int | None = None
+    engine: str | None = None  # "profiler-v1"; None = retired label/group pipeline
+    period: list[str] = Field(default_factory=list)  # [start, end] of the analysed watch history
+    input_items: dict[str, int] = Field(default_factory=dict)  # items sent per track (youtube, youtube_music)
+    watch_events: int = 0  # Takeout events in the period used for this build
+    account_records: int = 0  # records of the YouTube account connection used for this build
+    llm_calls: int = 0  # calls actually made (cache misses)
 
 
 class UserModel(BaseModel):
