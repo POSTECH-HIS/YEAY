@@ -425,6 +425,20 @@ def test_api_flow_and_access_rules(tmp_path):
         assert not list(slot_dir.glob(".takeout-*"))
 
 
+def test_api_unreadable_upload_is_a_clean_422(tmp_path, monkeypatch, caplog):
+    import app.usermodel.service as svc_mod
+
+    def broken(*_a, **_k):
+        raise RuntimeError("File is encrypted, password required for extraction 시청 기록")
+    monkeypatch.setattr(svc_mod, "read_takeout", broken)
+    client, um = make_client(tmp_path)
+    with client, caplog.at_level("WARNING"):
+        r = client.post("/api/usermodel/takeout", content=takeout_zip(), headers=AUTH)
+        assert r.status_code == 422 and r.json()["detail"] == "unreadable_file"
+        assert "시청 기록" not in caplog.text and "RuntimeError" in caplog.text
+        assert not list(um.library.store(um.library.active_id()).dir.glob(".takeout-*"))
+
+
 def test_api_upload_size_limit_and_disabled_without_token(tmp_path):
     client, _ = make_client(tmp_path, takeout_max_upload_bytes=1000)
     with client:

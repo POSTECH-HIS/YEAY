@@ -6,6 +6,7 @@ private temporary file in the slot directory, parsed, and deleted before the res
 TAKEOUT_MAX_UPLOAD_BYTES (main.py: BodySizeLimitMiddleware override for this path).
 """
 
+import logging
 import os
 import tempfile
 from pathlib import Path as FsPath
@@ -17,6 +18,7 @@ from ..profiler.upload import UploadError
 from .schemas import InterestCreate, InterestPatch
 from .service import Busy, NoEvidence, NoModel, NotFound, Rejected, UserModelService
 
+log = logging.getLogger("topicflow.usermodel")
 INTEREST_ID = Path(pattern=r"^i_[a-f0-9]{8}$")
 TAKEOUT_PATH = "/api/usermodel/takeout"
 
@@ -58,7 +60,10 @@ def add_usermodel_routes(app: FastAPI, service: UserModelService) -> None:
             return disabled()
         if service.job.status == "running":
             raise Busy()
-        slot = service.library.active_id() or service.library.create(f"프로필 {len(service.library.slots()) + 1}")["id"]
+        try:
+            slot = service.library.active_id() or service.library.create(f"프로필 {len(service.library.slots()) + 1}")["id"]
+        except ValueError:
+            return err("too_many_profiles", 409)
         work = service.library.store(slot).dir
         work.mkdir(mode=0o700, parents=True, exist_ok=True)
         fd, name = tempfile.mkstemp(prefix=".takeout-", suffix=".upload", dir=work)  # 0600, deleted below
@@ -73,6 +78,12 @@ def add_usermodel_routes(app: FastAPI, service: UserModelService) -> None:
             summary = await service.import_takeout(FsPath(name))
         except UploadError as exc:
             return JSONResponse({"detail": exc.code, "message": exc.message}, status_code=422)  # never file content
+        except (Busy, NoEvidence):
+            raise
+        except Exception as exc:  # e.g. an encrypted zip or a damaged file the parser cannot read
+            log.warning("takeout upload unreadable: %s", type(exc).__name__)  # the type only, never content
+            return JSONResponse({"detail": "unreadable_file", "message": "파일을 읽지 못했어요. Takeout에서 받은 zip(또는 시청 기록.html)을 그대로 올려 주세요."},
+                                status_code=422)
         finally:
             FsPath(name).unlink(missing_ok=True)
         return {**service.state(), "takeout": summary}
