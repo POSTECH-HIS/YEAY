@@ -334,7 +334,7 @@ function DataView({ state, ops }: { state: UserModelState; ops: Ops }) {
           <dl className="pf-facts">
             <dt>추론</dt><dd>{model.build.engine ? `${model.build.engine} (${model.build.prompt_versions.source ?? ''})` : '예전 방식'} · {model.build.model ?? '—'} · 신뢰도 {model.build.weights_version}</dd>
             {model.build.engine && <><dt>입력</dt><dd>시청 기록 {model.build.watch_events ?? 0}개 · 계정 기록 {model.build.account_records ?? 0}개 → 모델에 보낸 항목 {model.build.analyzed_items}</dd></>}
-            <dt>모델 호출</dt><dd>{model.build.llm_calls ?? model.build.llm_chunks}회{model.build.duration_ms ? ` · ${Math.round(model.build.duration_ms / 1000)}초` : ''}{calls.length > 0 && <span className="pf-muted"> ({calls.map(([k, n]) => `${k.replace(/^LLM/, '')} ${n}`).join(', ')})</span>}</dd>
+            <dt>모델 호출</dt><dd>{model.build.llm_calls ?? model.build.llm_chunks}회{model.build.duration_ms ? ` · ${Math.round(model.build.duration_ms / 1000)}초` : ''}{calls.length > 0 && <span className="pf-muted"> ({calls.map(([k, n]) => { const sec = model.build.llm_seconds_by_stage?.[k]; return `${k.replace(/^LLM/, '')} ${n}${sec ? ` · ${Math.round(sec)}초` : ''}` }).join(', ')})</span>}</dd>
             <dt>걸러낸 것</dt><dd>민감 주제 {model.build.excluded_sensitive} · 근거 없는 관심사 {model.build.dropped_unsupported}{model.rejected.length > 0 ? ` · 내가 삭제한 관심사 ${model.rejected.length}` : ''}</dd>
           </dl>
         )}

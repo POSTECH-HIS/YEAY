@@ -60,7 +60,8 @@ def build(args) -> None:
            "seconds": round(time.time() - t0), "llm_calls": llm.calls}
     _private_write(Path(args.out), json.dumps(doc, ensure_ascii=False))
     print(json.dumps({"built": Path(args.out).name, "seconds": doc["seconds"], "llm_calls": llm.calls,
-                      "interests": len(model.interests)}))
+                      "interests": len(model.interests), "calls_by_stage": model.build.llm_calls_by_stage,
+                      "seconds_by_stage": model.build.llm_seconds_by_stage}))
 
 
 def _sources(evs: list[dict]) -> int:

@@ -149,6 +149,7 @@ class BuildInfo(BaseModel):
     account_records: int = 0  # records of the YouTube account connection used for this build
     llm_calls: int = 0  # calls actually made (cache misses)
     llm_calls_by_stage: dict[str, int] = Field(default_factory=dict)  # per output schema: where the build's cost goes
+    llm_seconds_by_stage: dict[str, float] = Field(default_factory=dict)  # wall time of those calls (s)
 
 
 class UserModel(BaseModel):

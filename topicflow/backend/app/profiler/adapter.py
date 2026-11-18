@@ -183,7 +183,8 @@ def build_user_model(
                      llm_chunks=res.llm_calls, dropped_unsupported=len(res.dropped_interests), engine=ENGINE,
                      period=[str(cfg.start), str(cfg.end)], input_items=dict(res.input_sizes), watch_events=len(events),
                      account_records=len(accounts), llm_calls=res.llm_calls,
-                     llm_calls_by_stage=dict(res.calls_by_schema))
+                     llm_calls_by_stage=dict(res.calls_by_schema),
+                     llm_seconds_by_stage={k: round(v, 1) for k, v in res.seconds_by_schema.items()})
     interests: dict[str, Interest] = {}
     records: dict[str, Evidence] = {}
     for pi in res.interests:

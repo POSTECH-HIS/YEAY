@@ -12,6 +12,7 @@ import hashlib
 import os
 import re
 import threading
+import time
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -33,7 +34,6 @@ from .schema import (
     TOP_OF, LLMInterest, LLMInterestList, LLMPersonKind, LLMSameEntity, LLMTopicSupport, Source,
 )
 from .models import WatchEvent
-
 
 class WriteGuard:
     """Makes "stop, then delete" safe against a build running in a worker thread.
@@ -63,8 +63,10 @@ class CountingLLM:
     """Counts the model calls actually made (cache misses) per output schema: where the cost of a build goes.
     Also carries the build's write guard to the cache writes."""
 
-    def __init__(self, llm: InterestLLM, counts: Counter, guard: WriteGuard | None = None):
+    def __init__(self, llm: InterestLLM, counts: Counter, guard: WriteGuard | None = None,
+                 seconds: Counter | None = None):
         self._llm, self.counts = llm, counts
+        self.seconds = seconds if seconds is not None else Counter()  # wall time of the calls per output schema
         self.model_id = llm.model_id
         self.guard = guard or WriteGuard()
 
@@ -74,7 +76,11 @@ class CountingLLM:
 
     def infer(self, system, user, schema=LLMInterestList):
         self.counts[schema.__name__] += 1
-        return self._llm.infer(system, user, schema=schema)
+        t0 = time.perf_counter()
+        try:
+            return self._llm.infer(system, user, schema=schema)
+        finally:
+            self.seconds[schema.__name__] += time.perf_counter() - t0
 
 
 @dataclass
@@ -85,6 +91,7 @@ class InferenceResult:
     input_sizes: dict[str, int] = field(default_factory=dict)  # source -> number of IDs sent
     llm_calls: int = 0  # calls actually made (cache misses)
     calls_by_schema: Counter = field(default_factory=Counter)  # same, per output schema (stage)
+    seconds_by_schema: Counter = field(default_factory=Counter)  # wall time of those calls per output schema
     topic_checks: Counter = field(default_factory=Counter)  # {True: kept, False: dropped} by the topic-support check
 
 
@@ -176,7 +183,7 @@ def infer_interests(
 ) -> InferenceResult:
     events = list(events)
     result = InferenceResult(interests=[])
-    llm = CountingLLM(llm, result.calls_by_schema, guard)
+    llm = CountingLLM(llm, result.calls_by_schema, guard, result.seconds_by_schema)
 
     video_in = build_video_input(aggregate_channels(events), aggregate_videos(events), limits)
     video_system = prompts.VIDEO_SYSTEM
@@ -194,17 +201,22 @@ def infer_interests(
             result.from_cache[source] = False
             continue
         merged_names: dict[str, list[str]] = {}
-        raw, all_hit = _infer_track(llm, system, prepared, chunk_size, cache_dir, result, progress, source, merged_names)
-        result.from_cache[source] = all_hit
-        def verify_topic(li, evidence, _track=source):
-            lines = [f"- {e.label[:60]}" + (f" ← {e.detail[:80]}" if e.detail else "") + f" ({e.active_days}일)" for e in evidence]
-            out, hit = _call_cached(llm, prompts.TOPIC_SUPPORT_SYSTEM, prompts.topic_support_message(li.name, li.category, lines),
-                                    cache_dir, schema=LLMTopicSupport)
-            result.llm_calls += 0 if hit else 1
-            ok = out.verdict == "근거 있음"
-            result.topic_checks[ok] += 1
-            return ok
+        checked: dict[tuple[str, str], bool] = {}  # (name, category) -> verdict: asked once per build
 
+        def verify_topic(li, evidence):
+            key = (li.name, li.category)
+            if key not in checked:
+                lines = [f"- {e.label[:60]}" + (f" ← {e.detail[:80]}" if e.detail else "") + f" ({e.active_days}일)" for e in evidence]
+                out, hit = _call_cached(llm, prompts.TOPIC_SUPPORT_SYSTEM, prompts.topic_support_message(li.name, li.category, lines),
+                                        cache_dir, schema=LLMTopicSupport)
+                result.llm_calls += 0 if hit else 1
+                checked[key] = out.verdict == "근거 있음"
+                result.topic_checks[checked[key]] += 1
+            return checked[key]
+
+        raw, all_hit = _infer_track(llm, system, prepared, chunk_size, cache_dir, result, progress, source, merged_names,
+                                    verify_topic)
+        result.from_cache[source] = all_hit
         interests, dropped = resolve(raw, prepared, source, prefix, verify_topic)
         # names consolidation merged into an interest stay as its aliases (explainable merge; conversation matches)
         interests = [i.model_copy(update={"aliases": list(dict.fromkeys([*i.aliases, *merged_names.get(i.name, [])]))})
@@ -319,9 +331,27 @@ def _person_kind(call, name: str, ev_lines: list[str]) -> str:
     return k.kind
 
 
-def _infer_track(llm, system, prepared, chunk_size, cache_dir, result, progress, source, merged_names=None):
+def will_be_dropped(name: str, category: str, evidence: list, source: Source,
+                    verify_topic: Callable[[LLMInterest, list], bool] | None) -> bool:
+    """The decision `resolve` makes for a cluster, taken before its description is written (app addition
+    2026-11-18): a generic name, or a video-track entity whose evidence never mentions its name, or a topic whose
+    records the model check does not support, is dropped anyway, so it gets no description call. Same rules and
+    same order as `resolve`; kept clusters are asked exactly what they were asked before."""
+    if is_generic(name):
+        return True
+    if source == "youtube" and grounding(name, [_ev_text(e) for e in evidence]) == 0:
+        topic = TOP_OF.get(category, "Entertainment & Media") != "Entertainment & Media"
+        probe = LLMInterest(name=name, category=category, description="", rationale="", evidence_ids=[], confidence="low")
+        return not (topic and verify_topic is not None and verify_topic(probe, evidence))
+    return False
+
+
+def _infer_track(llm, system, prepared, chunk_size, cache_dir, result, progress, source, merged_names=None,
+                 verify_topic=None):
     """Single call (hosted models), or for small-context local models:
-    map (LLM candidates per chunk) -> consolidate (code) -> per interest: categorize, describe (LLM)."""
+    map (LLM candidates per chunk) -> consolidate (code) -> per interest: categorize, [drop?], describe (LLM).
+    A cluster that `resolve` would drop is kept as a placeholder without evidence (so it is reported as dropped
+    and the ids of the other interests do not shift), and costs no description call."""
     parts = prepared.chunks(chunk_size)
     if len(parts) == 1:  # fits in one call: full schema directly
         out, hit = _call_cached(llm, system, prompts.user_message(prepared.text), cache_dir)
@@ -363,10 +393,18 @@ def _infer_track(llm, system, prepared, chunk_size, cache_dir, result, progress,
         if progress:
             progress(f"{source}: describing {n}/{len(merged)}")
         ev_lines = _evidence_lines(ids, prepared.lookup)
+        placeholder = LLMInterest(name=name, category=category, description="", rationale="", evidence_ids=[],
+                                  confidence=confidence)
+        if is_generic(name):  # dropped by resolve whatever its category: no model call at all
+            final.append(placeholder)
+            continue
         if source != "youtube_music":  # music track is always 음악 (see resolve)
             category = call(prompts.CATEGORY_SYSTEM, prompts.category_message(name, ev_lines), LLMCategory).category
             if category == "인물/크리에이터":  # the model's person catch-all: ask what kind of person
                 category = PERSON_KIND_CATEGORY[_person_kind(call, name, ev_lines)]
+        if will_be_dropped(name, category, [prepared.lookup[e] for e in ids if e in prepared.lookup], source, verify_topic):
+            final.append(placeholder.model_copy(update={"category": category}))
+            continue
         d = call(prompts.DESCRIBE_SYSTEM, prompts.describe_message(name, category, ev_lines), LLMDescription)
         final.append(LLMInterest(name=name, category=category, description=d.description,
                                  rationale=d.rationale, evidence_ids=ids, confidence=confidence))

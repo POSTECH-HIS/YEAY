@@ -369,6 +369,7 @@ export interface UserModel {
     account_records?: number
     llm_calls?: number
     llm_calls_by_stage?: Record<string, number>
+    llm_seconds_by_stage?: Record<string, number>
   }
   interests: UserInterest[]
   rejected: string[]

@@ -307,3 +307,39 @@ def test_topic_named_unlike_its_titles_is_kept_when_the_evidence_shows_it(tmp_pa
     assert llm.calls.count("topic") == 1 and res.topic_checks == {True: 1}
     cook = next(i for i in res.interests if i.name == "홈쿠킹")
     assert [e.ref_id for e in cook.evidence] == ["c1"] and cook.category == "Lifestyle"  # evidence stays the real record
+
+
+def test_clusters_that_will_be_dropped_get_no_description_call(tmp_path, monkeypatch):
+    """App change 2026-11-18 (cost): resolve's drop rules are applied before the description call. An ungrounded
+    entity and a generic name cost no description; the kept interest is asked exactly as before."""
+    from app.profiler import consolidate as cons
+    monkeypatch.setattr(cons, "MIN_SUPPORT", 1)
+
+    class Fake:
+        model_id = "fake"
+
+        def __init__(self):
+            self.calls = []
+
+        def infer(self, system, user, schema=None):
+            self.calls.append((schema.__name__, user.splitlines()[0]))
+            if schema is LLMCandidateList:
+                ids = {tok.split(" |")[0] for tok in user.splitlines() if tok[:1] in "cv" and " | " in tok}
+                guesses = {"c1": ("CookCh 요리", "음식/요리"), "v1": ("게임 콘텐츠", "게임"), "v2": ("주말 브런치", "예능/엔터테인먼트")}
+                return LLMCandidateList(interests=[LLMCandidate(name=guesses[i][0], category=guesses[i][1], evidence_ids=[i])
+                                                   for i in sorted(ids)])
+            if schema is LLMCategory:
+                return LLMCategory(reason="r", category="예능/엔터테인먼트" if "브런치" in user else "음식/요리")
+            if schema is LLMDescription:
+                return LLMDescription(description="집에서 요리하는 영상을 여러 날 봤어요", rationale="r")
+            if schema is LLMCulture:
+                return LLMCulture(reason="r", culture="해당 없음")
+            raise AssertionError(schema)
+
+    llm = Fake()
+    res = infer_interests(EVENTS, llm, InputLimits(min_channel_days=3), cache_dir=tmp_path, include_music=False, chunk_size=2)
+    assert [i.name for i in res.interests] == ["CookCh 요리"]
+    assert "주말 브런치" in res.dropped_interests  # ("게임 콘텐츠" is already removed as generic by consolidation)
+    described = [first for name, first in llm.calls if name == "LLMDescription"]
+    assert described == ["관심사: CookCh 요리 (음식/요리)"]  # only the kept interest
+    assert [first for name, first in llm.calls if name == "LLMCategory"] == ["관심사: CookCh 요리", "관심사: 주말 브런치"]
