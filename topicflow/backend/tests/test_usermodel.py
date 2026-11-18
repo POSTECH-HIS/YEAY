@@ -352,6 +352,33 @@ def test_cancel_stops_a_running_build(tmp_path):
     assert svc.job.status == "idle" and svc.model() is None
 
 
+def test_cancel_keeps_the_previous_version_and_reports_cancelled(tmp_path):
+    """The operator stops a long analysis (e.g. before a live conversation): the job shows 'cancelled', the last
+    completed profile stays the one used, and the stopped build writes nothing."""
+    gate = threading.Event()
+    svc, lib, _ = make_service(tmp_path, gate=gate)
+
+    async def go():
+        gate.set()
+        f = tmp_path / "u.html"
+        f.write_bytes(takeout_html())
+        await svc.import_takeout(f)
+        await svc.wait()
+        first, versions = svc.model(), len(svc.versions())
+        gate.clear()
+        svc.rebuild()
+        assert svc.job.status == "running"
+        await svc.cancel_active()
+        gate.set()
+        await asyncio.sleep(0.2)
+        assert svc.job.status == "cancelled" and svc.state()["job"]["status"] == "cancelled"
+        assert len(svc.versions()) == versions  # no new version from the stopped build
+        assert svc.model().model_dump() == first.model_dump()
+        await svc.cancel_active()  # nothing running: no change
+        assert svc.job.status == "cancelled"
+    asyncio.run(go())
+
+
 # ---------- migration of slots written before the profiler (schema 1) ----------
 
 

@@ -515,6 +515,8 @@ button.ph-card__why { grid-column: 2; grid-row: 1 / span 2; min-width: 56px; min
 /* analysis progress */
 .pf-progress { display: grid; gap: var(--s2); }
 .pf-progress progress { width: 100%; height: 6px; accent-color: var(--primary); }
+.pf-progress__row { display: flex; gap: var(--s3); align-items: baseline; justify-content: space-between; }
+.pf-progress__row p { margin: 0; }
 .pf-steps { display: flex; flex-wrap: wrap; gap: 0; margin: 0; padding: 0; list-style: none; counter-reset: step; }
 .pf-steps li { font-size: var(--t-xs); color: var(--muted); padding: 3px 10px 3px 0; display: flex; align-items: center; gap: 6px; }
 .pf-steps li::before { counter-increment: step; content: counter(step); width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center;

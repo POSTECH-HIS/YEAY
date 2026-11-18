@@ -388,7 +388,7 @@ export interface UserModelState {
   enabled: boolean
   active_id: string | null
   profiles: ProfileSlot[]
-  job: { status: 'idle' | 'running' | 'done' | 'error'; stage: string | null; progress: number; error: string | null; slot: string | null }
+  job: { status: 'idle' | 'running' | 'done' | 'error' | 'cancelled'; stage: string | null; progress: number; error: string | null; slot: string | null }
   model: UserModel | null
   legacy_model: boolean
   inputs: { takeout: TakeoutSummary | null; account_records: number }
@@ -637,6 +637,7 @@ export const api = {
   deleteTakeout: () => request<UserModelState>('DELETE', '/usermodel/takeout'),
   modelVersions: () => request<{ versions: ModelVersion[] }>('GET', '/usermodel/versions'),
   rebuildUserModel: () => request<UserModelState>('POST', '/usermodel/rebuild'),
+  cancelUserModelBuild: () => request<UserModelState>('POST', '/usermodel/rebuild/cancel'),
   patchInterest: (id: string, patch: InterestPatch) => request<UserModelState>('PATCH', `/usermodel/interests/${encodeURIComponent(id)}`, patch),
   addInterest: (body: InterestCreate) => request<UserModelState>('POST', '/usermodel/interests', body),
   removeInterest: (id: string) => request<UserModelState>('DELETE', `/usermodel/interests/${encodeURIComponent(id)}`),

@@ -90,6 +90,7 @@ export function useUserModel(active: boolean) {
     loadVersions,
     deleteTakeout: () => act(api.deleteTakeout),
     rebuild: () => act(api.rebuildUserModel),
+    cancelBuild: () => act(api.cancelUserModelBuild),
     patch: (id: string, patch: InterestPatch) => act(() => api.patchInterest(id, patch)),
     add: (body: InterestCreate) => act(() => api.addInterest(body)),
     remove: (id: string) => act(() => api.removeInterest(id)),

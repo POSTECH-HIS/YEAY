@@ -105,6 +105,12 @@ def add_usermodel_routes(app: FastAPI, service: UserModelService) -> None:
         service.rebuild()
         return service.state()
 
+    @app.post("/api/usermodel/rebuild/cancel")
+    async def cancel_build():
+        """Stops the active profile's running analysis (e.g. before a live conversation); the previous version stays."""
+        await service.cancel_active()
+        return service.state()
+
     @app.patch("/api/usermodel/interests/{interest_id}")
     async def patch_interest(body: InterestPatch, interest_id: str = INTEREST_ID):
         if not service.enabled:

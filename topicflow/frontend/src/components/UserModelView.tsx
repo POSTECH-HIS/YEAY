@@ -87,7 +87,7 @@ function Header({ state, ops, view, setView }: { state: UserModelState; ops: Ops
       ) : (
         <p className="pf-muted">{state.active_id ? '아직 관심사가 없어요. ‘데이터·분석’에서 Takeout 시청 기록을 올려 주세요.' : '먼저 프로필을 만드세요 (한 사람에 하나).'}</p>
       )}
-      {building && <AnalysisProgress state={state} compact />}
+      {building && <AnalysisProgress state={state} ops={ops} compact />}
       <nav className="pf-tabs" aria-label="프로필 보기">
         {([['board', '관심사'], ['map', '관심사 지도'], ['data', '데이터·분석'], ['versions', '버전']] as const).map(([v, label]) => (
           <button key={v} type="button" className={view === v ? 'is-on' : ''} aria-current={view === v ? 'page' : undefined} onClick={() => setView(v)}>{label}</button>
@@ -102,11 +102,12 @@ function Header({ state, ops, view, setView }: { state: UserModelState; ops: Ops
 const STAGES = ['대기 중', '영상 기록에서 관심사 후보 찾는 중', '영상 관심사 정리 중', '음악 기록 분석 중', '같은 대상 합치는 중', '문화·장르 취향 묶는 중', '완료']
 const STAGE_SHORT = ['대기', '후보 찾기', '정리', '음악', '합치기', '취향 묶기', '완료']
 
-function AnalysisProgress({ state, compact = false }: { state: UserModelState; compact?: boolean }) {
+function AnalysisProgress({ state, ops, compact = false }: { state: UserModelState; ops: Ops; compact?: boolean }) {
   const job = state.job
   const at = Math.max(0, STAGES.indexOf(job.stage ?? ''))
   const failed = job.status === 'error'
   if (job.status === 'idle' && !compact) return <p className="pf-muted">진행 중인 분석이 없어요.</p>
+  if (job.status === 'cancelled') return <p className="pf-muted" role="status">분석을 취소했어요. 마지막으로 완료된 프로필이 그대로 쓰여요.</p>
   return (
     <div className={`pf-progress ${compact ? 'pf-progress--compact' : ''}`} role="status" aria-live="polite">
       <ol className="pf-steps">
@@ -114,7 +115,12 @@ function AnalysisProgress({ state, compact = false }: { state: UserModelState; c
           <li key={s} className={failed && n === at ? 'is-failed' : n < at || job.status === 'done' ? 'is-done' : n === at && job.status === 'running' ? 'is-now' : ''}>{s}</li>
         ))}
       </ol>
-      {job.status === 'running' && <><progress max={1} value={job.progress} /><p className="pf-muted">{job.stage ?? '분석 중'} — 서버의 로컬 모델로 수십 분 걸릴 수 있어요. 창을 닫아도 계속돼요. 이전 버전의 프로필은 그동안에도 대화 추천에 쓰여요.</p></>}
+      {job.status === 'running' && <><progress max={1} value={job.progress} />
+        <div className="pf-progress__row">
+          <p className="pf-muted">{job.stage ?? '분석 중'} — 서버의 로컬 모델로 수십 분 걸릴 수 있어요. 창을 닫아도 계속돼요. 이전 버전의 프로필은 그동안에도 대화 추천에 쓰여요.</p>
+          <button type="button" className="link" disabled={ops.busy}
+            onClick={() => window.confirm('분석을 멈출까요? 지금까지의 진행은 버려지고, 마지막으로 완료된 프로필이 그대로 쓰여요.') && void ops.cancelBuild()}>분석 취소</button>
+        </div></>}
       {failed && <p className="pf-alert">{job.error ?? '분석에 실패했어요.'} 이전 버전의 프로필은 그대로예요.</p>}
       {job.status === 'done' && !compact && <p className="pf-muted">마지막 분석이 끝났어요.</p>}
     </div>
@@ -321,7 +327,7 @@ function DataView({ state, ops }: { state: UserModelState; ops: Ops }) {
     <div className="pf-data">
       <section className="pf-card">
         <h3>분석 상태</h3>
-        <AnalysisProgress state={state} />
+        <AnalysisProgress state={state} ops={ops} />
         {state.live_conversation && <p className="pf-alert pf-alert--soft">지금 대화를 녹음 중이에요. 분석은 대화 추천과 서버를 나눠 쓰므로 대화가 끝난 뒤에 시작할 수 있어요.</p>}
         {anyBuilding && !running && <p className="pf-muted">다른 프로필을 분석하는 중이에요. 한 번에 한 명씩 분석해요.</p>}
         {model && (

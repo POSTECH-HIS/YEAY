@@ -81,7 +81,7 @@ class Rejected(Exception):
 
 
 class Job(BaseModel):
-    status: str = "idle"  # idle | running | done | error
+    status: str = "idle"  # idle | running | done | error | cancelled
     stage: str | None = None
     progress: float = 0.0
     error: str | None = None
@@ -358,7 +358,14 @@ class UserModelService:
         if self._task is not None:
             await asyncio.gather(self._task, return_exceptions=True)
 
-    async def _cancel_build(self, slot: str) -> None:
+    async def cancel_active(self) -> None:
+        """The person stopped the analysis: shown as cancelled; the stored profile and its versions are unchanged."""
+        slot = self.library.active_id()
+        if slot is not None and await self._cancel_build(slot):
+            self.job = Job(status="cancelled", stage="취소됨", slot=slot)
+            log.info("user model build cancelled")
+
+    async def _cancel_build(self, slot: str) -> bool:
         if self.job.status == "running" and self.job.slot == slot and self._task is not None:
             if self._guard is not None:
                 # the worker thread stops before its next model call, and a call still in flight can no longer
@@ -367,6 +374,8 @@ class UserModelService:
             self._task.cancel()
             await asyncio.gather(self._task, return_exceptions=True)
             self.job = Job()
+            return True
+        return False
 
     # ---- edits ----
 
