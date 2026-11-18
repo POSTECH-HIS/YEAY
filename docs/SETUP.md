@@ -66,7 +66,7 @@ cd ~/projects/termproj/topicflow && scripts/run_llm.sh        # GPU 2, 127.0.0.1
 다 올라가지 않으면(여유 6 GB 미만) 일부가 CPU에서 돌아 수십 분 걸립니다(측정값은 `TESTING.md`).
 
 ```bash
-LLM_MODEL=qwen3:8b scripts/run_llm.sh                          # GPU 2, 127.0.0.1:11435
+LLM_MODEL=qwen3:8b LLM_NICE=10 scripts/run_llm.sh              # GPU 2, 127.0.0.1:11435, 낮은 CPU 우선순위
 # backend/.env: PROFILE_OLLAMA_BASE_URL=http://127.0.0.1:11435  (비우면 OLLAMA_BASE_URL을 씀)
 ```
 
@@ -78,6 +78,10 @@ LLM_MODEL=qwen3:8b scripts/run_llm.sh                          # GPU 2, 127.0.0.
 | `TAKEOUT_MAX_UPLOAD_BYTES` | 268435456 (256 MB) | 올리는 Takeout 파일 최대 크기 |
 
 예전 키 `PROFILE_MAX_UPLOAD_BYTES`는 더 이상 쓰지 않습니다(있어도 무시).
+
+**대화 중에는 분석하지 않습니다.** GPU 0이 거의 차 있어 대화 추천 모델(qwen2.5)도 대부분 CPU에서 돌고, 프로필 분석까지
+겹치면 추천이 60초 제한에 걸립니다(측정). 그래서 휴대폰 마이크가 세션에 연결되어 있는 동안에는 서버가 분석 시작을
+거절하고(대시보드에 안내), 계정 동기화는 대화가 끝날 때까지 기다립니다. 분석은 대화 전에 끝내 두세요.
 
 ## 5. Google OAuth (YouTube 계정 연결)
 

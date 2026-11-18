@@ -143,6 +143,23 @@ guide line, labels; unit-tested).
   0.3/0.6/0.8 (`prof-v1`; low is below the 0.35 threshold, so only used after 맞아요; 맞아요 → 0.9), evidence = stored
   records (channel / video / artist aggregates with active days, plays, URL, collection time; or the account record).
   Sensitive names (`taxonomy.sensitive_reason`) and names the person deleted are dropped there as well.
+* **Interest profiler stages** (the only profiling pipeline; T = teammate code from `feat/interest-profiler`, A = app):
+
+  | Stage | Where | Origin |
+  |---|---|---|
+  | data acquisition | Takeout upload `usermodel/routes.py` → `profiler/upload.py`; account sync `youtube/collect.py` → `account_record` | A |
+  | parsing, period filter, normalization | `profiler/takeout.py`, `filtering.py` (minimal fields stored in `watch_event`) | T |
+  | aggregation (active days, YouTube vs Music) | `profiler/aggregate.py`, `inputs.py` (+ account-record sections) | T (+A) |
+  | candidate interests (LLM, chunks of 60, evidence by ID) | `profiler/pipeline.py`, `prompts.py` | T |
+  | merging same interests (names, evidence overlap) + **category reservation** | `profiler/consolidate.py` | T + A |
+  | fixed-category assignment (19 fine labels → the five; never invented) | `pipeline._infer_track` (category call), `schema.TOP_OF`, `culture.assign_top` | T |
+  | lexical grounding gate: entities strict; **topics** that fail it get one model check on their real records | `profiler/pipeline.resolve`, `prompts.TOPIC_SUPPORT_SYSTEM` | T + A |
+  | identity across tracks (aliases + **core names**), Cultural-Affinity roll-up, **music tastes record their artist members** | `profiler/identity.py`, `culture.py`, `pipeline._link_tastes` | T + A |
+  | **quality assessment** (sources, days, top share, grounding → conservative label; echo descriptions) | `profiler/assess.py` | A |
+  | normalization to the contract (conversation words: roll-up members, culture, fine category + its taxonomy synonyms), sensitive / deleted names dropped | `profiler/adapter.py` | A |
+  | persistence, versions, answers carried over | `usermodel/service.py`, `store.py` | A |
+  | validated model for a round (rejected removed, hidden skipped, both stripped from roll-ups) | `chat/participants.validated` | A |
+  | retrieval → prompt → rank → provenance | `topics/*` (unchanged) | A |
 * **Versions** (`usermodel/store.py`, schema 2): every build and every edit is a new revision with a snapshot in
   `model_version`; earlier versions are never overwritten. Evidence rows are upserted (never pruned by a rebuild), so
   a past suggestion can still be explained with the revision it used. Slots of schema 1 migrate on first open
@@ -249,3 +266,8 @@ guide line, labels; unit-tested).
 | 2026-11-18: confidence of profiler interests = their low / medium / high label mapped to fixed rank values (prof-v1), shown as words (근거 많음 / 보통 / 적음), never as a percentage | the label is not calibrated; one video seen once is never a strong interest (the profiler drops support < 2) |
 | 2026-11-18: every build and edit is a stored version (`model_version`); schema migration 1 → 2 is additive with a one-time file backup | re-generation must not overwrite earlier profiles; past recommendations must stay explainable |
 | 2026-11-18: the phone stays session-scoped: it shows each person's data source (LIVE / IMPORTED / CACHED / DEMO chip), the current topic and the personalized cards with "왜?", but no profile, evidence or validation screens (unlike the request's "Mobile" list); validation, evidence, versions and the YouTube connection are on the dashboard's 프로필 tab | the 2026-11-14 decision (server-enforced mobile role); showing one person's interests and evidence on the shared phone would expose them to the partner |
+| 2026-11-18 (audit after "it still looks like the original"): the running instance's only profile was a model of the retired pipeline (`engine` None, migrated unchanged) — no Takeout had been uploaded there, so the dashboard showed the old pipeline's output. Such profiles are now labelled "예전 방식" in the profile header and the session's participant card; they cannot be rebuilt (the old extract lacks video ids, days and the YouTube/Music split), only replaced by a Takeout upload | the code path was already the new one; the data was not |
+| 2026-11-18: profile quality changes inside the fixed taxonomy: category reservation in consolidation (up to 2 of the top-20 slots per top category, no extra calls), core-name identity pairs (still confirmed by the model), merged names kept as aliases, deterministic quality stage with conservative label caps (one channel / thin support / one dominating record), echo descriptions replaced by an evidence summary, alias calls skipped for single-track profiles | real samples: 13/15 media interests, cross-track duplicates, labels trusting raw support; caps only lower labels, so a capped interest needs 맞아요 before it is used |
+| 2026-11-18: no profile build starts while a microphone streams into a session (409 `live_conversation`; OAuth syncs wait); `run_llm.sh` gains `LLM_NICE` | with GPU 0 nearly full both local models run partly on the CPU; during a build every recommendation round hit its 60 s timeout (measured twice); `nice` alone did not help (memory bandwidth), so the two must not overlap |
+| 2026-11-18: topic interests (fine category outside Entertainment & Media) that fail the lexical grounding gate are checked once by the model against their real records instead of being dropped; music tastes record the artist interests they cite as members; an interest's conversation words include the taxonomy synonyms of its fine category | cache-only replay of the real samples: the gate removed 4 of the 5 non-media interests that survived consolidation (topics are named with words titles do not contain); without explicit members a taste looked like a duplicate of its artists; specific interests rarely matched small talk ("노래") |
+| 2026-11-18: the recommendation explanation and the profile show evidence strength as dots / words and data sources in words (no percentages, no IMPORTED / LIVE on screens people read) | the values are rank values, not probabilities; the phone is read by participants |
