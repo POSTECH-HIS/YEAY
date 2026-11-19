@@ -25,7 +25,7 @@ flowchart LR
     SESSION["active session<br/>turns · suggestions · version"]
     DB[("SQLite topicflow.db<br/>sessions · transcript · recommendations<br/>+ evidence · devices")]
     REC["recommendation round<br/>retrieval → 1 LLM call → rank → provenance"]
-    UM["interest profiles (app/profiler → usermodel)<br/>Takeout watch history + OAuth records / DEMO"]
+    UM["interest profiles (app/profiler → usermodel)<br/>Takeout watch history + OAuth records"]
     PLLM["Ollama qwen3:8b<br/>(profile builds; private :11435)"]
   end
   LLM["Ollama qwen2.5:7b-instruct<br/>(system :11434 or private :11435)"]
@@ -61,7 +61,7 @@ flowchart LR
 | `chat/` | **Session management + persistence**: durable A/B sessions (active session, lifecycle, history), participant data binding, event stream, voice→session bridge, QR mobile join + devices | `routes.py` (`/api/shared*`, `/api/mobile/*`, `/api/devices*`), `service.py` (`ConversationService`), `session_store.py` (cache over the DB), `db.py` (SQLite), `devices.py`, `participants.py`, `voice_bridge.py` |
 | `topics/` | **Recommendation + evidence**: conversation context, interest retrieval per participant, trigger policy, LLM prompt (rec-v3), ranking, deterministic explanations, provenance | `recommender.py`, `retrieval.py`, `rank.py`, `trigger.py`, `context.py`, `provenance.py`, `flow.py` |
 | `profiler/` | **Interest inference engine**, ported from the teammate branch `feat/interest-profiler` (e3bbdc2): Takeout watch-history parsing (streamed, KO/EN), analysis-period filter, aggregation (YouTube by channel/video, YouTube Music by artist, ranked by active days), ID-grounded local-LLM inference (chunked candidates → code consolidation → per-interest category/description), identity merge (아이유 = IU), Cultural Affinities roll-up; **adapter** to the normalized User Model (the API contract) | `takeout.py`, `upload.py`, `filtering.py`, `aggregate.py`, `inputs.py`, `prompts.py`, `pipeline.py`, `consolidate.py`, `identity.py`, `culture.py`, `llm.py` (Ollama only), `adapter.py` |
-| `usermodel/` | **Interest profile** (the normalized contract the recommender reads): schemas, the person's validation (맞아요 / 아니에요 / 잘 모르겠어요, 숨기기), versioned per-slot store (migration from schema 1), inputs (stored watch events, account records), background builds through `profiler/`, editing, DEMO personas | `schemas.py`, `service.py`, `store.py`, `confidence.py`, `taxonomy.py`, `sources.py` (API responses), `demo.py` |
+| `usermodel/` | **Interest profile** (the normalized contract the recommender reads): schemas, the person's validation (맞아요 / 아니에요 / 잘 모르겠어요, 숨기기), versioned per-slot store (migration from schema 1), inputs (stored watch events, account records), background builds through `profiler/`, editing, the Interest Universe layout | `schemas.py`, `service.py`, `store.py`, `confidence.py`, `taxonomy.py`, `sources.py` (API responses), `universe.py` |
 | `profile/` | Profile slots on disk (private dirs, 0700/0600) | `store.py`, `routes.py` (`/api/profiles*`) |
 | `youtube/` | **YouTube account connection**: OAuth 2.0 Authorization Code + PKCE (youtube.readonly only), token store, collection of subscriptions / liked videos / own playlists into the slot's account records, disconnect (+ erase) | `oauth.py`, `collect.py`, `routes.py` (`/api/oauth/youtube/*`) |
 | `voice/` | **Audio streaming / STT / diarization**: protocol, WebSocket session, VAD, STT scheduler, diarization client, utterance bus; check tools | `routes.py` (`/api/voice/*`), `session.py`, `stt.py`, `scheduler.py`, `vad.py`, `diarization.py`, `bus.py`; tools `term_eval.py`, `diar_eval.py`, `diagnose.py` |
@@ -76,10 +76,10 @@ process for all sessions; the backend venv never imports NeMo.
 | Area | Routes |
 |---|---|
 | Health | `GET /api/health` (public) |
-| Sessions | `GET /api/shared` (history) · `GET /api/shared/active` · `POST /api/shared` (the explicit "새 세션") · `GET /api/shared/{id}` · `POST …/resume` · `POST …/end` · `POST …/archive` · `DELETE /api/shared/{id}?confirm=erase` · `GET …/history` (transcript, recommendations, events) · `GET /api/shared/options` · `PUT …/participants/{A|B}` · `POST …/voice` · `POST/DELETE …/enroll` · `POST …/personalization` · `POST …/turns` (DEMO script) · `POST …/refresh` · `POST …/explain` · `GET …/evidence/{suggestion_id}` · `GET …/explanation/{suggestion_id}` (Interest Map) · `GET …/events?since=` · `POST/DELETE …/join-token` (QR) |
+| Sessions | `GET /api/shared` (history) · `GET /api/shared/active` · `POST /api/shared` (the explicit "새 세션") · `GET /api/shared/{id}` · `POST …/resume` · `POST …/end` · `POST …/archive` · `DELETE /api/shared/{id}?confirm=erase` · `GET …/history` (transcript, recommendations, events) · `GET /api/shared/options` · `PUT …/participants/{A|B}` · `POST …/voice` · `POST/DELETE …/enroll` · `POST …/personalization` · `POST …/turns` (typed turn: tests / tools only) · `POST …/refresh` · `GET …/events?since=` · `POST/DELETE …/join-token` (QR) |
 | Mobile join, devices | `POST /api/mobile/join` (public, rate-limited: QR token or fallback code) · `GET /api/mobile/me` · `POST /api/mobile/leave` · `GET /api/devices` · `DELETE /api/devices/{id}` |
 | Voice | `GET /api/voice/status` · `WS /api/voice/ws` |
-| Interest profiles | `GET/POST /api/profiles`, `PATCH/DELETE /api/profiles/{id}`, `POST /api/profiles/{id}/activate`, `GET /api/profile` · `GET/DELETE /api/usermodel`, `POST/DELETE /api/usermodel/takeout` (raw body: Takeout .zip or watch-history .html, streamed; delete = stored watch events only), `POST /api/usermodel/rebuild`, `POST /api/usermodel/rebuild/cancel`, interests CRUD + evidence, `GET /api/usermodel/edits`, `GET /api/usermodel/versions`, `GET …/versions/{revision}` |
+| Interest profiles | `GET/POST /api/profiles`, `PATCH/DELETE /api/profiles/{id}`, `POST /api/profiles/{id}/activate`, `GET /api/profile` · `GET/DELETE /api/usermodel`, `POST/DELETE /api/usermodel/takeout` (raw body: Takeout .zip or watch-history .html, streamed; delete = stored watch events only), `POST /api/usermodel/rebuild`, `POST /api/usermodel/rebuild/cancel`, interests CRUD + evidence, `GET /api/usermodel/universe` (Interest Universe geometry, cached per revision), `GET /api/usermodel/edits`, `GET /api/usermodel/versions`, `GET …/versions/{revision}` |
 | YouTube OAuth | `GET /api/oauth/youtube/config`, `GET …/status`, `POST …/start`, `GET …/callback` (public; single-use state), `POST …/{slot}/sync`, `DELETE …/{slot}[?erase=true]` |
 
 ## 3. Frontend (`topicflow/frontend/src/`)
@@ -90,7 +90,7 @@ session" (that is the server's active session, so a reload cannot lose it):
 | App | Who | Screens | Files |
 |---|---|---|---|
 | `#phone…` (and `#join=<token>`) | both participants, one phone between them (mobile-first, bottom tab bar, safe areas) | QR join (token leaves the URL at once) → **대화** (the joined session: start/pause, voice enrollment, guide line, current topic, ≤ 3 stable cards, "왜?" sheet) · **기록** (that session). A browser holding only a device token never renders the dashboard | `components/term/PhoneApp.tsx`, `SessionHistory.tsx`, `hooks/useMobileSession.ts`, `hooks/useLiveVoice.ts`, `voice/transcript.ts`, `term/presentation.ts` |
-| `#operator…` (default) | operator / presenter on the MacBook | **진행** (overview + **📱 휴대폰 연결** QR modal + connected phones + live) · **추천 설명** (Interest Map) · **기록** · **프로필** (validation, YouTube connection) · **기기** (all phones, revoke) | `components/term/Dashboard.tsx`, `MobileConnect.tsx` (QR: `term/qr.ts`, qrcode-generator 2.0.4), `InterestMap.tsx`, `Visuals.tsx` (topic flow), `SessionHistory.tsx`, `UserModelView.tsx`, `YouTubeConnect.tsx`, `term/demoScript.ts` |
+| `#operator…` (default) | operator / presenter on the MacBook | **진행** (overview + **📱 휴대폰 연결** QR modal + connected phones + live) · **기록** · **프로필** (validation, **Interest Universe** map, YouTube connection) · **기기** (all phones, revoke) | `components/term/Dashboard.tsx`, `MobileConnect.tsx` (QR: `term/qr.ts`, qrcode-generator 2.0.4), `Visuals.tsx` (topic flow), `SessionHistory.tsx`, `UserModelView.tsx`, `profile/InterestUniverse.tsx` + `usermodel/universe.ts` (canvas map), `YouTubeConnect.tsx` |
 
 Shared: `api/client.ts` (typed API mirroring `chat/schemas.py`), `api/auth.ts` (access token or device token, 401
 notification), `hooks/useActiveSession.ts` (which session to show; never creates one), `hooks/useSharedSession.ts`
@@ -100,7 +100,7 @@ guide line, labels; unit-tested).
 
 ## 4. Data flow of one round
 
-1. **Turn**: voice final (`asr`, speaker from enrollment) or DEMO script line (`text`) → `ConversationService.append_turn`
+1. **Turn**: voice final (`asr`, speaker from enrollment) or a typed turn (`text`, tests / tools) → `ConversationService.append_turn`
    / `add_turn` → `session.touch()` (every device sees the turn before the LLM runs).
 2. **Trigger** (`topics/trigger.py`): first eligible turn, a question, new content words, a new interest link, a manual
    refresh, personalization switched, or every 4 turns; otherwise the shown cards stay ("held").
@@ -113,10 +113,9 @@ guide line, labels; unit-tested).
 5. **Rank** (`topics/rank.py`): hard filters (format, sensitive, disclosure of private activity, assumed experience,
    bare interest name, repeat), weighted ranking, at most 2 interest-based cards, one interest never fills a round.
 6. **Evidence** (`topics/provenance.py`): each card stores what the model claimed vs what is verified (cited turns,
-   interest, owner, data source, partner link). `GET …/evidence/{id}` returns the YouTube records behind an interest
-   for viewers allowed to see them.
+   interest, owner, data source, partner link); the phone's "왜?" sheet shows it (private interests unnamed).
 
-## 5. Sessions, persistence, real vs DEMO data, privacy
+## 5. Sessions, persistence, data sources, privacy
 
 * **Source of truth**: the server. `chat/session_store.SessionStore` is a memory cache over `chat/db.py`
   (`backend/data/topicflow.db`, SQLite WAL, dir 0700 / file 0600). Every visible change (`Session.touch`) is written
@@ -169,9 +168,9 @@ guide line, labels; unit-tested).
   (additive; OAuth evidence copied to `account_record`; the current model kept as a "migrated" version; the file is
   copied once to `user_model.v1.bak` first). A model of the retired pipeline stays usable until a Takeout upload.
 * **Participant data** (`chat/participants.py`): each of A/B is bound to `none`, a profile slot (`live` = connected via
-  OAuth, `cached` = previously connected, `imported` = Takeout watch history only) or a `demo` persona
-  (`usermodel/demo_personas.json`, synthetic, always labelled DEMO). A participant without data contributes
-  nothing; there is no fallback to someone else's profile.
+  OAuth, `cached` = previously connected, `imported` = Takeout watch history only). There are no built-in personas
+  (the DEMO personas were removed 2026-11-19; a stored session bound to one comes back without data). A participant
+  without data contributes nothing; there is no fallback to someone else's profile.
 * **Validated User Model**: per interest the person answers 맞아요 (`confirmed`, confidence floor), 아니에요
   (`rejected`) or 잘 모르겠어요 (`unsure`, stays as inferred); answers are stored with the profile, carried across
   rebuilds and can be changed (`clear`). 숨기기 (`status: disabled`) = correct but not to be used. Rejected interests are
@@ -179,8 +178,7 @@ guide line, labels; unit-tested).
   retrieval and connections; the names and spellings of both are also removed from other interests' related topics
   and Cultural-Affinity members (`participants.validated`), so 'IU' hidden never reaches the prompt as a K-pop member. Every rebuild or edit bumps the model `revision`; each round stores the revisions
   it used, and each suggestion's provenance stores the answer at that time, so past suggestions stay explainable.
-* **Viewer**: `phone` (the shared phone: a person's private, non-shareable real interests are not named; DEMO always
-  shown) or `operator` (the dashboard: everything). A mobile principal always gets `phone` (asking for `operator` → 403).
+* **Viewer**: `phone` (the shared phone: a person's private, non-shareable real interests are not named) or `operator` (the dashboard: everything). A mobile principal always gets `phone` (asking for `operator` → 403).
 * **Mobile join** (`chat/devices.py`): the dashboard issues a join token for one open session (`POST …/join-token`) and
   shows it as a QR code `<MOBILE_BASE_URL or dashboard origin>/#join=<token>`; the phone posts it to
   `/api/mobile/join` once and keeps a device token bound to that session. Issuing a token never changes the active
@@ -200,7 +198,7 @@ guide line, labels; unit-tested).
   (phone). There is no user authentication beyond the access token and paired device tokens.
 * **Roles**: `TOPICFLOW_ACCESS_TOKEN` = OPERATOR (every route). A phone's device token = MOBILE_PARTICIPANT, bound to
   one session: `app/access.py` allows only its own session's state / event stream / history, attaching its voice
-  session, voice enrollment, explain focus, voice status, `/api/mobile/me|leave`; everything else is 403 (deny by
+  session, voice enrollment, voice status, `/api/mobile/me|leave`; everything else is 403 (deny by
   default, checked in the middleware for every request; a test walks every route). Public: `/api/health`, the OAuth
   callback (single-use state), `POST /api/mobile/join`. The voice WebSocket takes the token inside `session.start`
   (never in the URL) and refuses phones without a session. Without an access token there are no roles (and no QR join).
@@ -247,7 +245,7 @@ guide line, labels; unit-tested).
 | One LLM call per round, deterministic retrieval/ranking/provenance around it | latency on a shared GPU; every card can be traced to turns and data |
 | Trigger policy instead of a round per utterance; turns never wait for the LLM | a round takes ~15–30 s on the shared GPU; transcription must stay live |
 | Interests only when connected to the conversation; at most 2 interest cards | personalization must not override the conversation |
-| Participants bound explicitly (LIVE / CACHED / IMPORTED / DEMO / none); no fallback | the term brief requires both people's real data, clearly separated from synthetic data |
+| Participants bound explicitly (LIVE / CACHED / IMPORTED / none); no fallback | the term brief requires both people's real data, clearly separated from synthetic data |
 | Shared state over `text/event-stream` (fetch) instead of a second WebSocket | works with the bearer header, auto-reconnects with `?since=<version>`; audio has its own socket |
 | Phones join with the 6-digit code (session-scoped pass), not the long token | typing the token on a phone is impractical; access is local-only anyway |
 | ~~Google OAuth (youtube.readonly, PKCE, server-side secret), testing mode~~ (refined 2026-11-18, below) | — |
@@ -268,7 +266,7 @@ guide line, labels; unit-tested).
 | 2026-11-18: validation = 맞아요 / 아니에요 / 잘 모르겠어요 (unchanged) + the teammate's Hide as 숨기기 (`status: disabled`); usable = not rejected and not hidden; unanswered interests are used as inferred (label value, lower than a confirmed 0.9) | user decision; the teammate's Keep-only export would leave a session without personalization until both people finish |
 | 2026-11-18: confidence of profiler interests = their low / medium / high label mapped to fixed rank values (prof-v1), shown as words (근거 많음 / 보통 / 적음), never as a percentage | the label is not calibrated; one video seen once is never a strong interest (the profiler drops support < 2) |
 | 2026-11-18: every build and edit is a stored version (`model_version`); schema migration 1 → 2 is additive with a one-time file backup | re-generation must not overwrite earlier profiles; past recommendations must stay explainable |
-| 2026-11-18: the phone stays session-scoped: it shows each person's data source (LIVE / IMPORTED / CACHED / DEMO chip), the current topic and the personalized cards with "왜?", but no profile, evidence or validation screens (unlike the request's "Mobile" list); validation, evidence, versions and the YouTube connection are on the dashboard's 프로필 tab | the 2026-11-14 decision (server-enforced mobile role); showing one person's interests and evidence on the shared phone would expose them to the partner |
+| 2026-11-18: the phone stays session-scoped: it shows each person's data source (LIVE / IMPORTED / CACHED chip), the current topic and the personalized cards with "왜?", but no profile, evidence or validation screens (unlike the request's "Mobile" list); validation, evidence, versions and the YouTube connection are on the dashboard's 프로필 tab | the 2026-11-14 decision (server-enforced mobile role); showing one person's interests and evidence on the shared phone would expose them to the partner |
 | 2026-11-18 (audit after "it still looks like the original"): the running instance's only profile was a model of the retired pipeline (`engine` None, migrated unchanged) — no Takeout had been uploaded there, so the dashboard showed the old pipeline's output. Such profiles are now labelled "예전 방식" in the profile header and the session's participant card; they cannot be rebuilt (the old extract lacks video ids, days and the YouTube/Music split), only replaced by a Takeout upload | the code path was already the new one; the data was not |
 | 2026-11-18: profile quality changes inside the fixed taxonomy: category reservation in consolidation (up to 2 of the top-20 slots per top category, no extra calls), core-name identity pairs (still confirmed by the model), merged names kept as aliases, deterministic quality stage with conservative label caps (one channel / thin support / one dominating record), echo descriptions replaced by an evidence summary, alias calls skipped for single-track profiles | real samples: 13/15 media interests, cross-track duplicates, labels trusting raw support; caps only lower labels, so a capped interest needs 맞아요 before it is used |
 | 2026-11-18: no profile build starts while a microphone streams into a session (409 `live_conversation`; OAuth syncs wait); `run_llm.sh` gains `LLM_NICE` | with GPU 0 nearly full both local models run partly on the CPU; during a build every recommendation round hit its 60 s timeout (measured twice); `nice` alone did not help (memory bandwidth), so the two must not overlap |
@@ -281,4 +279,6 @@ guide line, labels; unit-tested).
 | 2026-11-19: disconnect and profile deletion report Google's revocation answer separately (`revoked` / `already_invalid` / `failed` / `none`); the local token is deleted in every case and the UI says when the grant may remain | a deleted local token must not read as a revoked grant (network errors were swallowed before) |
 | 2026-11-19: build model stays qwen3:8b; `PROFILE_LLM_CONCURRENCY` (order-preserving concurrent calls) exists but defaults to 1 | measured on the real samples: 92 % of a build is token generation on CPU-resident layers; concurrency 2 −2 % (noise); qwen3:4b fails (repetition); the same 8B over GPU 1+2 (34/37 layers) is 3.6–4.7× faster with equivalent quality metrics. More VRAM is the lever, not the code |
 | 2026-11-19: diarization venv keeps lightning 2.4.0 / hydra-core 1.3.2 / fsspec 2025.12 despite advisories | NeMo 3.0.0 pins them; the advisories need untrusted checkpoints / configs, and the worker only loads two fixed NVIDIA checkpoints and local PCM |
+| 2026-11-19: the operator's interest map is the **Interest Universe**: server-side layout cached per profile revision (`usermodel/universe.py`, ids + coordinates only, deleted with the profile), one canvas on the dashboard | the 5-circle SVG map was sparse and meaningless inside a category. Fixed categories stay the regions (never reassigned); position inside a region from names / aliases / related words (char-bigram TF-IDF), shared sources and stored relations; classical MDS + stress layout instead of UMAP (15–60 points: UMAP's neighbourhood graph is unreliable at this size and it needs numba); no embedding model is installed and no LLM is called. Each dot is one recorded play of a stored evidence record (each record once, ≤ 160 dots), never generated |
+| 2026-11-19: the 추천 설명 tab, the DEMO personas, the operator's DEMO script and the explanation endpoints (`POST …/explain`, `GET …/evidence/{id}`, `GET …/explanation/{id}`) are removed | user decision. The phone's "왜?" sheet keeps the reason (cited turns, interest, partner link); the operator sees used interests highlighted on the Interest Universe. The typed-turn route stays for tests and tools (no screen sends it). Synthetic personas live only in `backend/tests/fixtures/personas.json` (tests, golden replay) |
 | 2026-11-18: the recommendation explanation and the profile show evidence strength as dots / words and data sources in words (no percentages, no IMPORTED / LIVE on screens people read) | the values are rank values, not probabilities; the phone is read by participants |

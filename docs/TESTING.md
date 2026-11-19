@@ -13,7 +13,7 @@ PROFILE_OLLAMA_BASE_URL=http://127.0.0.1:11435 .venv/bin/python -m pytest -m int
                                                              # interest profiler on qwen3:8b (LLM_MODEL=qwen3:8b scripts/run_llm.sh)
 .venv/bin/python ../scripts/term_golden.py replay --out DIR  # recommendation path: byte-identical prompts + outputs
 .venv/bin/python -m app.voice.term_eval data/diar_eval/ko_conv_1.wav --base http://127.0.0.1:8001 \
-    --bind A=demo:demo_a --bind B=demo:demo_b                # real audio end to end on a running server
+    --bind A=profile:<slot id> --bind B=profile:<slot id>    # real audio end to end on a running server
 TOPICFLOW_TOKEN=... .venv/bin/python ../scripts/bench_live.py --token-env TOPICFLOW_TOKEN \
     --url ws://localhost:8001/api/voice/ws data/diar_eval/ko_conv_2.wav   # voice pipeline latency + resources
 .venv/bin/python ../scripts/profile_eval.py build --takeout "<시청 기록.html>" --out DIR/s1.json --cache DIR/cache
@@ -25,7 +25,8 @@ cd ../frontend && npm test && npx tsc -b && npm run lint && npm run build && npm
 ```
 
 * `term_golden.py record --endpoint http://127.0.0.1:11434 --out DIR` records real model exchanges once (shared-session
-  API: DEMO personas bound, the demo conversation turn by turn, personalization off/on, refresh, evidence as A / B /
+  API: two synthetic test personas (`tests/fixtures/personas.json`) seeded into a temporary profile directory and
+  bound as ordinary profiles, a fixed conversation turn by turn, personalization off/on, refresh, the session as phone /
   operator, the live-voice append + background path). `replay` answers only from that recording: a changed prompt is a
   hard failure; `--ignore-keys` lists response fields removed on purpose. Recordings stay out of git.
 * `term_eval` plays one WAV at real time as one phone microphone, enrolls both voices (B first by default, so voice
@@ -40,12 +41,42 @@ cd ../frontend && npm test && npx tsc -b && npm run lint && npm run build && npm
 
 | Suite | Count | Covers |
 |---|---|---|
-| Backend unit (`pytest`) | 324 | interest profiler engine (55 ported from `feat/interest-profiler`: Takeout parsing KO/EN, period filter, aggregation, consolidation, identity, culture, chunked inference with a fake model; + local Ollama client, cancellation, upload: zip/NFD/English/errors), profile service (Takeout → profile, evidence provenance, minimal storage, cache, answers carried across rebuilds and renames, 숨기기, versions, schema 1→2 migration, cancel (operator cancel keeps the last version), deletion incl. a model call in flight during deletion (no cache / slot recreated), no description call for dropped clusters, unreadable files, size limit, no titles in logs), profile → recommendation end to end (aliases, rejected/hidden never in the prompt incl. roll-up members, revision recorded, no-profile fallback), sessions (active session, explicit new session, resume/end/archive/erase, history, restart restore from the database, monotonic version, read-only ended sessions), QR mobile join (expiry, reuse, invalid, rate limit, restart, schema-1 migration) + roles (every route walked for a mobile token, other session, operator view/stream refused) + revocation (API, event stream, voice socket), access token, limits, CORS, removed endpoints are gone + exact API surface, interest validation (stored, survives restart, rejected never in the prompt, model revision recorded), recommendation pipeline (prompt, retrieval per participant, ranking, provenance, trigger policy, personalization on/off), voice protocol/session/VAD/STT scheduler, diarization attribution + revisions, voice→session bridge (enrollment, U, revisions, slow rounds), profiles, OAuth (mocked Google: PKCE, minimal scope, refresh, quota, empty data, disconnect + erase, slot delete revokes, Google's revocation answer reported separately from local deletion, no tokens in app logs), duplicate handling (containment merges vs broad/narrow, taste nesting, roll-up member links, hidden nested taste), concurrent builds (same profile, exact counts, stop writes nothing) |
+| Backend unit (`pytest`) | 331 | interest profiler engine (55 ported from `feat/interest-profiler`: Takeout parsing KO/EN, period filter, aggregation, consolidation, identity, culture, chunked inference with a fake model; + local Ollama client, cancellation, upload: zip/NFD/English/errors), profile service (Takeout → profile, evidence provenance, minimal storage, cache, answers carried across rebuilds and renames, 숨기기, versions, schema 1→2 migration, cancel (operator cancel keeps the last version), deletion incl. a model call in flight during deletion (no cache / slot recreated), no description call for dropped clusters, unreadable files, size limit, no titles in logs), profile → recommendation end to end (aliases, rejected/hidden never in the prompt incl. roll-up members, revision recorded, no-profile fallback), sessions (active session, explicit new session, resume/end/archive/erase, history, restart restore from the database, monotonic version, read-only ended sessions), QR mobile join (expiry, reuse, invalid, rate limit, restart, schema-1 migration) + roles (every route walked for a mobile token, other session, operator view/stream refused) + revocation (API, event stream, voice socket), access token, limits, CORS, removed endpoints are gone + exact API surface, interest validation (stored, survives restart, rejected never in the prompt, model revision recorded), recommendation pipeline (prompt, retrieval per participant, ranking, provenance, trigger policy, personalization on/off), voice protocol/session/VAD/STT scheduler, diarization attribution + revisions, voice→session bridge (enrollment, U, revisions, slow rounds), profiles, OAuth (mocked Google: PKCE, minimal scope, refresh, quota, empty data, disconnect + erase, slot delete revokes, Google's revocation answer reported separately from local deletion, no tokens in app logs), duplicate handling (containment merges vs broad/narrow, taste nesting, roll-up member links, hidden nested taste), concurrent builds (same profile, exact counts, stop writes nothing) |
 | Backend integration (`-m integration`) | 18 | 9 real Ollama (Korean multi-turn, topic shift, short context, repetition, prompt injection, LLM down, interest profiler build on qwen3:8b, personalization on/off) + 9 GPU (STT fixtures, diarization, a voice session closed before any audio) |
-| Frontend (`npm test`) | 56 | routes (no session in the URL), cards, stable card order, phone guide line, topic radar, demo steps, SSE parsing, reconnect, phone presentation policy, bounded transcript, auth (token gate), user-model view, Google revocation notice, mic capture, PCM, voice client |
-| Golden replay | 13 model exchanges, 21 sections | recommendation path end to end with real model outputs |
+| Frontend (`npm test`) | 58 | routes (no session in the URL), cards, stable card order, phone guide line, topic radar, progress steps, Interest Universe geometry (fit / zoom / label placement / hit-test), SSE parsing, reconnect, phone presentation policy, bounded transcript, auth (token gate), user-model view, Google revocation notice, mic capture, PCM, voice client |
+| Golden replay | 13 model exchanges, 19 sections (re-recorded 2026-11-19 with fixture personas as profiles) | recommendation path end to end with real model outputs |
 
-## 3. Results of the 2026-11-19 round (duplicates, build performance, dependencies, OAuth revocation)
+## 3. Results of the 2026-11-19 Interest Universe round and the removal of the explanation tab / DEMO data
+
+Interest Universe (operator profile map; `usermodel/universe.py`, `components/profile/InterestUniverse.tsx`). Measured
+on a test server `:8001` (own `PROFILE_DIR` / `SESSION_DB_PATH`, voice off) with synthetic profiles shaped like the real
+samples (`tests/universe_support.py`: 41 interests with a 24-member K-pop roll-up, and 16), headless Chromium 1440 x 960:
+
+| Check | Result | Label |
+|---|---|---|
+| Layout + regions, server (uncached) | 16 interests ~90 ms, 41 interests ~190 ms (numpy, no model call); API 127 ms cold, 28 ms cached (server compute 2.8 ms) | real stack |
+| Map open → first frame | ~0.7–0.8 s (incl. a 300 ms settle in the script); target < 2 s | headless browser |
+| Pan (60 drag steps) | frame time median 16.7 ms (60 fps), p95 33 ms (software rendering, no GPU in the headless browser) | headless browser |
+| Search → centred, detail panel open | ~0.23 s; target < 0.3 s | headless browser |
+| Correctness | deterministic; fixed categories never reassigned; hidden / rejected absent (nodes, records, neighbours); every dot a recorded play of a cited stored record, each record once; every node inside its own region and no other; no names / titles in the cache file (0600); warm start moves the median node < 5 % of the map after an edit; never recreates a deleted slot; deletion removes the cache | automated (7 backend, 4 frontend tests) |
+| Screens | overview, zoomed, selected (centred, halo, its records highlighted, roll-up links), filtered (fit to the remaining category), phone width (no overflow, minimap hidden) reviewed by eye | headless browser |
+
+Removed on the user's request: the 추천 설명 tab (Interest Map of one suggestion), the phone's "노트북에서 근거 지도 보기",
+"왜 이 주제?" in 기록, the DEMO personas (`usermodel/demo.py`, `demo_personas.json`), the operator's DEMO script, the
+`demo` participant kind, and `POST …/explain`, `GET …/evidence/{id}`, `GET …/explanation/{id}`. Tests that used the
+personas now seed the same synthetic data (moved to `tests/fixtures/personas.json`) into ordinary profile slots.
+Golden replay: the old recording bound the DEMO personas, so it cannot replay any more; re-recorded on the system Ollama
+(qwen2.5:7b-instruct, 13 exchanges, 212 s) with the personas bound as profiles: replay 0 misses, 19/19 identical. Model
+outputs differ from the old recording in 15 of 19 sections (new inputs: no DEMO wording, other labels): a new baseline,
+not a regression signal. For sessions bound to real profiles the only code change on the path is the removed DEMO
+wording branch in `topics/rank.py`.
+
+| Suite | Result |
+|---|---|
+| Backend unit | 331 passed (incl. a session stored with a DEMO binding restores without data) |
+| Frontend | 58 passed; `tsc -b` clean; lint 1 pre-existing warning; build ok |
+
+## 4. Results of the 2026-11-19 round (duplicates, build performance, dependencies, OAuth revocation)
 
 Environment: private Ollama 0.34.2, qwen3:8b Q4_K_M (GPU 2 had ~4.1–4.5 GB free: **15 of 37 layers** on the GPU, the
 rest on 32 CPU cores), real samples 1 (858 events) and 2 (23,520 events), period 2026-07-13…10-13, fresh model-output
@@ -108,7 +139,7 @@ while the voice stack is not running; otherwise build profiles ahead of the demo
 | Backend unit / integration / frontend | 324 passed / diarization 3 passed / 56 passed; `tsc -b` clean; lint 1 pre-existing warning; build ok | automated + real stack |
 | Golden replay | 0 misses, 21/21 identical | real model outputs, deterministic replay |
 
-## 4. Results of the 2026-11-18 follow-up round (deletion race, cancel, build cost; commits `9101990`–)
+## 5. Results of the 2026-11-18 follow-up round (deletion race, cancel, build cost; commits `9101990`–)
 
 Environment: qwen3:8b on the private Ollama (GPU 2 had ~4.1 GB free: 2.9 of 7.2 GB on the GPU, the rest on the CPU;
 load average ~17–19 from other jobs), real samples 1 and 2, analysis period 2026-07-13…10-13, counts only.
@@ -119,17 +150,17 @@ load average ~17–19 from other jobs), real samples 1 and 2, analysis period 20
 | Operator cancel (`POST /api/usermodel/rebuild/cancel`) | unit test (status `cancelled`, no new version, same model) + headless Chromium on a test server `:8001` (synthetic profiles, real qwen3 queue): 6/6 — rebuild running → "분석 취소" shown → cancelled message → API `cancelled`, version count and revision unchanged; desktop 1440 and narrow 760 px screenshots reviewed; server log: no Korean text, no token | automated + real stack, scripted browser |
 | Where a build's time goes (sample 1, before this round's change) | 55 calls, 462 s: candidates 3 calls 120 s · categories 17 / 59 s · **descriptions 19 / 228 s** · culture 13 / 46 s · person kind 2 / 6 s · topic check 1 / 3 s | real stack |
 | Drops decided before the description call (sample 1, cache-only replay of the same cache with the previous and the new code) | profile **identical** (no cache miss, so every kept prompt is byte-identical); calls 55 → 52 (3 descriptions ≈ 36 s at ~12 s each); the previous code's replay reproduces the real run exactly | real model outputs, deterministic replay |
-| Sample 2, same check | sample 2 (23,520 events): new code 136 calls, 1,517 s — candidates 12 calls 682 s · music list 1 / 302 s · descriptions 21 / 247 s · culture 34 / 121 s · categories 20 / 73 s · aliases 37 / 49 s · person kind 6 / 25 s · same-entity 4 / 13 s · topic 1 / 4 s. Previous code replayed on the same cache (its 2 extra descriptions asked the real model): **identical profile**, 138 calls → 136. Profile: 41 interests (34 media, 4 culture, 3 hobbies), 3 likely-duplicate pairs, 30 roll-up ↔ member links, grounded 90%, labels 5/31/5, evidence valid 100%. Total time 1,517 s vs 2,284–3,155 s in §5–6: different machine load, **not attributed** to code | real stack |
+| Sample 2, same check | sample 2 (23,520 events): new code 136 calls, 1,517 s — candidates 12 calls 682 s · music list 1 / 302 s · descriptions 21 / 247 s · culture 34 / 121 s · categories 20 / 73 s · aliases 37 / 49 s · person kind 6 / 25 s · same-entity 4 / 13 s · topic 1 / 4 s. Previous code replayed on the same cache (its 2 extra descriptions asked the real model): **identical profile**, 138 calls → 136. Profile: 41 interests (34 media, 4 culture, 3 hobbies), 3 likely-duplicate pairs, 30 roll-up ↔ member links, grounded 90%, labels 5/31/5, evidence valid 100%. Total time 1,517 s vs 2,284–3,155 s in §6–7: different machine load, **not attributed** to code | real stack |
 | Golden replay (recording of `6a0c10e`) | 0 misses, 21/21 identical | real model outputs, deterministic replay |
 | Backend unit / frontend | 292 passed / 55 passed; `tsc -b` clean; lint 1 pre-existing warning; build JS 356.9 kB (gzip 112.3 kB) | automated |
 | `npm audit` / `pip-audit` | 0 / the known transitive pins (certifi, filelock, opentelemetry-api; fixes available, not bumped this round) | automated, **open** |
 
-Sample 1 profile (baseline run of this round, same model and data as §5's v2 run): 16 interests (13 media — all of
+Sample 1 profile (baseline run of this round, same model and data as §6's v2 run): 16 interests (13 media — all of
 them music artists — 2 culture roll-ups, 1 learning), 0 redundant pairs, 13 roll-up ↔ member links, 1 generic name,
 grounded 88%, labels high 4 / medium 5 / low 7 (the low ones rest on one channel or thin support and are used only
-after 맞아요), evidence valid 100%. 13 → 16 interests vs §5's v2 run with unchanged code: run-to-run spread of the model.
+after 맞아요), evidence valid 100%. 13 → 16 interests vs §6's v2 run with unchanged code: run-to-run spread of the model.
 
-## 5. Results of the 2026-11-18 quality round (audit, profiler quality, workspace UI; commits `87feb2e`–)
+## 6. Results of the 2026-11-18 quality round (audit, profiler quality, workspace UI; commits `87feb2e`–)
 
 **Audit.** One profiling pipeline is active (`app/profiler` via `usermodel/service.py`; the label/group pipeline,
 extract import and extractor are gone, `grep` finds no caller). But the running instance's only profile was a model
@@ -178,7 +209,7 @@ only; legacy = retired pipeline at `6a0c10e` with its own extractor and qwen2.5:
 | Recommendation during a CPU-offloaded profile build | 60 s timeouts again (2/2 rounds) even with the build's Ollama at nice 10 (memory bandwidth) → builds now refused while a microphone streams into a session | real stack |
 | Google OAuth with a real account; real phone camera / touch; dark mode screenshots | **not verified** | — |
 
-## 6. Results of the 2026-11-18 interest-profiler replacement (branch `feat/term-refactor`, commits `a3d4da3`–)
+## 7. Results of the 2026-11-18 interest-profiler replacement (branch `feat/term-refactor`, commits `a3d4da3`–)
 
 Source: teammate branch `origin/feat/interest-profiler` (e3bbdc2, standalone `profiler/`, based on the old `main`);
 its own suite: 74 passed in a scratch venv before porting. Environment: profile builds on `qwen3:8b` (Ollama 0.34.2,
@@ -201,7 +232,7 @@ GPU and the rest on the CPU); recommendations unchanged on the system Ollama `qw
 | Google OAuth with a real participant account, real YouTube collection | **not verified** (no participant account in this session; mocked Google in tests) | — |
 | Dashboard 프로필 tab in a browser (upload, evidence, versions, disconnect options) | **not verified** visually (no browser on this server); typed, unit-tested, built | — |
 
-## 7. Results of the 2026-11-14 QR mobile join + roles (branch `feat/term-refactor`, commits `838ac13`–`3667de9`)
+## 8. Results of the 2026-11-14 QR mobile join + roles (branch `feat/term-refactor`, commits `838ac13`–`3667de9`)
 
 | Check | Result | Label |
 |---|---|---|
@@ -213,7 +244,7 @@ GPU and the rest on the CPU); recommendations unchanged on the system Ollama `qw
 | Test server logs | no tokens or transcript text; DB file 0600 | real stack |
 | Scanning with a real phone camera, phone browser UI, QR readability on a projector | **not verified** (no phone on this server) | — |
 
-## 8. Results of the 2026-11-13 persistence / UX refactor (branch `feature/term-cleanup`, commits `83eb4d7`, `16aa1d2`)
+## 9. Results of the 2026-11-13 persistence / UX refactor (branch `feature/term-cleanup`, commits `83eb4d7`, `16aa1d2`)
 
 | Check | Result | Label |
 |---|---|---|
@@ -237,7 +268,7 @@ What is kept and what restarts:
 | Backend restart | same (database); version continues | microphone, voice enrollment (embeddings are memory-only by design) |
 | "새 세션" | previous session ended and kept as history | the conversation (new session) |
 
-## 9. Results of the 2026-11-13 cleanup (branch `feature/term-cleanup`)
+## 10. Results of the 2026-11-13 cleanup (branch `feature/term-cleanup`)
 
 Environment: RTX 3090 server; STT faster-whisper large-v3-turbo fp16 on GPU 1; Streaming Sortformer v2.1 + TitaNet
 on GPU 2; system Ollama `qwen2.5:7b-instruct` (prompt `rec-v3`) on GPU 0, shared with other jobs.
@@ -271,7 +302,7 @@ pre-cleanup code, files 1–4, published in the archived evaluation notes):
 * Cards shown in these runs were conversation-only (the read-speech content — news, real estate — does not touch the
   DEMO personas' interests), as in earlier runs.
 
-## 10. Earlier measurements still valid (unchanged code paths)
+## 11. Earlier measurements still valid (unchanged code paths)
 
 | What | Result | Date |
 |---|---|---|
@@ -281,7 +312,7 @@ pre-cleanup code, files 1–4, published in the archived evaluation notes):
 | Term app voice path, files 1–4 | named single-speaker turns 74/74, overlap turns marked U 8/8, enrollment worked in both orders | 2026-11-13 (pre-cleanup) |
 | Typed check with a real Takeout profile (retired label/group pipeline) | "요즘은 일본 노래를 자주 들어요" → "J-POP 아티스트" from A's J-POP interest (exact match, evidence endpoint returned 8 records) | 2026-11-13 (pre-cleanup) |
 
-## 11. Functional checklist (term project)
+## 12. Functional checklist (term project)
 
 | Function | Status |
 |---|---|
@@ -293,14 +324,14 @@ pre-cleanup code, files 1–4, published in the archived evaluation notes):
 | Live audio → STT → automatic diarization → turns | real stack (`term_eval`, recorded audio streamed as one microphone) |
 | Live phone microphone in a real conversation | **not verified** (no phone in this session; needs two people and a phone) |
 | Conversation context / current topic | real stack (integration, `term_eval`) |
-| Personalized recommendations | real stack (integration personalization on/off; golden replay with DEMO personas) |
+| Personalized recommendations | real stack (integration personalization on/off; golden replay with fixture personas bound as profiles) |
 | Phone ↔ laptop state sync (event stream) | automated (`test_shared` streams) |
 | QR mobile join (single-use 5-min token → session-bound device token, revocation, survives restart) | automated + real stack (incl. voice socket and event stream); phone camera / browser **not verified** |
 | Mobile role limited server-side (allowlist, own session, phone view) | automated (every route) + real stack |
 | Session persistence / restore after reload and backend restart | automated + real stack (real restart) |
 | Validation (맞아요/아니에요/잘 모르겠어요, 숨기기) stored, rejected/hidden excluded (also as roll-up members), versions kept, revisions recorded | automated (incl. restart) + real stack (real Takeout profiles) |
-| Interest Map explanation from stored data | automated + headless browser (screenshot reviewed) |
-| No manual speaker selection anywhere | automated (API: no per-person viewer; typed turns only from the DEMO script); UI by code review |
+| Interest Universe (profile map) from stored data | automated (layout, cache, privacy, geometry) + headless browser on synthetic profiles shaped like the real samples (screenshots reviewed); real profiles **not yet** (no completed real profile on the server this round) |
+| No manual speaker selection anywhere | automated (API: no per-person viewer); no screen sends typed turns (the route is for tests / tools); UI by code review |
 | Mobile layout | headless Chromium at 390 px (screenshots); a real phone (camera, touch, safe areas) **not verified** |
 
 ### Manual checks that need a person (not done by Claude: no account, no phone)
@@ -332,7 +363,7 @@ forwarding; the server is never exposed):
 6. End the session on the laptop: the phone shows "이 대화는 노트북에서 끝났어요"; the session is in 기록 with its turns.
 7. Check readability: safe areas (notch, home bar), the keyboard does not cover the input, buttons ≥ 44 px, cards readable.
 
-## 12. Known issues
+## 13. Known issues
 
 * Voice enrollment has to be repeated whenever the microphone stream restarts (speaker embeddings are never stored).
 * The phone and dashboard UIs were checked in a headless Chromium (user-level libraries and CJK fonts from conda-forge in
@@ -352,9 +383,12 @@ forwarding; the server is never exposed):
   do not build profiles during a live session.
 * One likely cross-script duplicate on sample 2 (a Hangul name and an English-word artist name) is not merged: the
   8B model's alias step does not know the other spelling, and its same-entity check is unreliable on arbitrary pairs
-  (§3). The person can hide one of the two.
-* The Interest Map's labels are too small to read on a phone-width screen (it is a laptop operator view).
-* Profiler quality limits (measured on the real samples, §3–5): media-heavy histories still give few non-media
+  (§4). The person can hide one of the two.
+* Interest Universe: checked on synthetic profiles shaped like the real samples; not yet on a real profile. Labels show
+  progressively with zoom (8 at the overview); on a phone-width screen the minimap is hidden.
+* A profile build stops at the first invalid model answer ("inference error", seen on 2026-11-19 on the 23,520-event
+  upload on :8000); it has to be started again (cached answers are reused).
+* Profiler quality limits (measured on the real samples, §4–6): media-heavy histories still give few non-media
   interests (most non-media candidates have one day of support); the model's same-entity check sometimes keeps two
   spellings apart ('에스파 직캠' / 'aespa' on synthetic data, one drama pair on sample 2); evidence trimming is lexical;
   specific interests match casual talk less often than broad labels did. Capped interests (`low`) are used only
