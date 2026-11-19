@@ -113,7 +113,9 @@ class Interest(BaseModel):
     support_days: int | None = None  # sum of the evidence's active days (deterministic strength signal)
     sub_category: str | None = Field(default=None, max_length=40)  # fine label (음악, 게임, ...) or the genre
     culture: str | None = Field(default=None, max_length=40)  # culture sphere of a media interest (K-pop, ...)
-    includes: list[str] = Field(default_factory=list, max_length=20)  # Cultural Affinities: names it groups
+    # Cultural Affinities: names it groups. 40 (was 20 until 2026-11-19): the real sample 2's K-pop roll-up has 24
+    # members, and a clipped member lost its link to the roll-up (no map edge, looked like a duplicate of it)
+    includes: list[str] = Field(default_factory=list, max_length=40)
     aliases: list[str] = Field(default_factory=list, max_length=10)  # other spellings ('IU' for '아이유')
     source: str | None = None  # youtube | youtube_music | mixed (both tracks)
     description: str | None = Field(default=None, max_length=500)  # model-written, shown to the person only

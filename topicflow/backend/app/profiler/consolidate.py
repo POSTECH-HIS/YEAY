@@ -7,8 +7,9 @@ category names). So the merge is done in code:
 1. drop generic names ("게임 콘텐츠", "예능 프로그램")
 2. trim evidence to items that lexically mention the interest, when any do
 3. merge candidates that are the same interest (same normalised name, one name
-   containing the other, or heavily overlapping evidence), then trim the merged
-   evidence again against all of the cluster's names
+   containing the other when only decoration words differ or the evidence is shared,
+   or heavily overlapping evidence), then trim the merged evidence again against all
+   of the cluster's names
 4. drop interests resting on a single one-off view, rank by support
    (distinct evidence active days) and keep the top N
 Category is a majority vote; confidence comes from how often and how strongly
@@ -28,6 +29,7 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass, field
 
+from .identity import core_key
 from .quality import GENERIC_WORDS, is_generic, name_words, norm_name
 from .schema import TOP_OF, Evidence, LLMCandidate
 
@@ -74,15 +76,41 @@ def trim_evidence(names: str | list[str], ids: list[str], lookup: dict[str, Evid
     return grounded or valid
 
 
-def _same(a: Cluster, b: Cluster) -> bool:
+def _overlap(a: Cluster, b: Cluster) -> float:
+    ea, eb = set(a.evidence_ids), set(b.evidence_ids)
+    return len(ea & eb) / min(len(ea), len(eb)) if ea and eb else 0.0
+
+
+def _text(e: Evidence) -> str:
+    return f"{e.label} {e.detail or ''}".lower().replace(" ", "")
+
+
+def _used_together(short: Cluster, extra: str, lookup: dict[str, Evidence] | None) -> bool:
+    """The shorter name's own records mostly carry the longer name's extra words too: the two names are used for the
+    same thing (real sample 2: 3 of 5 records of the short name contain the extra word, 3 of 4 of the long name's
+    contain the short name). Extra parts under 2 characters never count ('러닝' + '화' would match '영화')."""
+    if lookup is None or len(extra) < 2:
+        return False
+    texts = [_text(lookup[i]) for i in short.evidence_ids if i in lookup]
+    return bool(texts) and 2 * sum(extra in t for t in texts) >= len(texts)
+
+
+def _same(a: Cluster, b: Cluster, lookup: dict[str, Evidence] | None = None) -> bool:
+    """Same interest under two names. One name containing the other is not enough on its own (2026-11-19): '러닝' ⊂
+    '러닝화', '커피' ⊂ '커피 브루잉' are a broad interest and a narrower one, and merging them loses the narrower one.
+    A containment pair is merged when
+    - the longer name only adds decoration / generic words ('에스파 직캠', '아이유 노래': same core name), or
+    - the two cite largely the same records (>= half of the smaller one's evidence), or
+    - the shorter name's records mostly mention the longer name's extra words as well (`_used_together`)."""
     ka, kb = a.key(), b.key()
     if ka == kb:
         return True
-    short, long_ = sorted((ka, kb), key=len)
-    if len(short) >= 2 and short in long_:  # '리센느' ⊂ '리센느원이'
-        return True
-    ea, eb = set(a.evidence_ids), set(b.evidence_ids)
-    return bool(ea and eb) and len(ea & eb) / min(len(ea), len(eb)) >= 0.75
+    (short_c, short), (_, long_) = sorted(((a, ka), (b, kb)), key=lambda x: len(x[1]))
+    if len(short) >= 2 and short in long_:
+        ca, cb = core_key(a.name), core_key(b.name)
+        return (bool(ca) and ca == cb or _overlap(a, b) >= 0.5
+                or _used_together(short_c, long_.replace(short, "", 1), lookup))
+    return _overlap(a, b) >= 0.75
 
 
 def _support(ids: list[str], lookup: dict[str, Evidence]) -> int:
@@ -139,7 +167,7 @@ def consolidate_detailed(
         new = Cluster(names=Counter({c.name.strip(): 1}), categories=Counter({c.category: 1}),
                       evidence_ids=ids, mentions=1)
         for cl in clusters:
-            if _same(cl, new):
+            if _same(cl, new, lookup):
                 cl.names.update(new.names)
                 cl.categories.update(new.categories)
                 cl.evidence_ids = list(dict.fromkeys(cl.evidence_ids + ids))

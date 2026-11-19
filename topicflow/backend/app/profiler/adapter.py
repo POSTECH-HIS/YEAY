@@ -147,7 +147,7 @@ def to_interest(pi: PInterest, evidence_ids: list[str], evidence: list[Evidence]
         confidence=conf.label_score(pi.confidence), confidence_label=pi.confidence,
         engagement_type=engagement_for([category], evidence),  # type: ignore[arg-type]
         support_days=pi.support_days, sub_category=(pi.sub_category or None) and pi.sub_category[:40],
-        culture=(pi.culture or None) and pi.culture[:40], includes=_clip_list([names[m] for m in pi.member_ids if m in names], 20, 40),
+        culture=(pi.culture or None) and pi.culture[:40], includes=_clip_list([names[m] for m in pi.member_ids if m in names], 40, 40),
         aliases=aliases, source=pi.source, description=pi.description[:500] or None, rationale=pi.rationale[:700] or None,
         quality=dict(pi.quality),
         inferred_at=now, updated_at=now,

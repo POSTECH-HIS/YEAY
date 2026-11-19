@@ -119,3 +119,26 @@ def roll_up(
             support_days=sum(m.support_days for m in members),
         ))
     return out
+
+
+def nest_tastes(interests: list[Interest], rollups: list[Interest]) -> list[Interest]:
+    """A music taste ('2010년대 K-pop 걸그룹': artists of one era/genre, already a Cultural Affinity) whose artists
+    mostly belong to a culture roll-up ('K-pop') is a narrower leaning inside it: it becomes one of the roll-up's
+    members, so the hierarchy is explicit (includes, map edge) instead of reading as a duplicate. Both stay, in the
+    same category; nothing is merged and no evidence moves (app addition 2026-11-19, real sample 2).
+    Rule: >= 2 shared artists and at least half of the taste's artists; the roll-up sharing the most wins."""
+    out = []
+    for r in rollups:
+        out.append(r)
+    for t in interests:
+        if t.category != "Cultural Affinities" or t.sub_category != "음악 장르·시대" or not t.member_ids:
+            continue
+        mine = set(t.member_ids)
+        best, shared = None, 0
+        for n, r in enumerate(out):
+            k = len(mine & set(r.member_ids))
+            if k > shared:
+                best, shared = n, k
+        if best is not None and shared >= 2 and 2 * shared >= len(mine) and t.id not in out[best].member_ids:
+            out[best] = out[best].model_copy(update={"member_ids": [*out[best].member_ids, t.id]})
+    return out

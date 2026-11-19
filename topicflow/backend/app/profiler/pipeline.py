@@ -332,7 +332,7 @@ def _add_cultures(llm, interests: list[Interest], cache_dir, result, progress) -
         d = call(prompts.DESCRIBE_SYSTEM, prompts.describe_message(name, sub, lines), LLMDescription)
         return d.description, d.rationale
 
-    return interests + cult.roll_up(interests, describe)
+    return interests + cult.nest_tastes(interests, cult.roll_up(interests, describe))
 
 
 def _evidence_lines(ids: list[str], lookup: dict) -> list[str]:
