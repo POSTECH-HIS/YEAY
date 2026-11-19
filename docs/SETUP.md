@@ -67,8 +67,14 @@ cd ~/projects/termproj/topicflow && scripts/run_llm.sh        # GPU 2, 127.0.0.1
 
 ```bash
 LLM_MODEL=qwen3:8b LLM_NICE=10 scripts/run_llm.sh              # GPU 2, 127.0.0.1:11435, 낮은 CPU 우선순위
+LLM_MODEL=qwen3:8b LLM_GPU=1,2 scripts/run_llm.sh              # GPU 1+2에 나눠 올림: 3.6~4.7배 빠름 (아래 주의)
 # backend/.env: PROFILE_OLLAMA_BASE_URL=http://127.0.0.1:11435  (비우면 OLLAMA_BASE_URL을 씀)
 ```
+
+분석 시간의 92%는 모델이 글자를 생성하는 시간이고, 그 속도는 GPU에 올라간 비율로 정해집니다(측정: GPU 2만 쓰면
+23,520개 기록에 약 24분, GPU 1+2에 나누면 약 7분, 품질 지표는 같음 — `TESTING.md` §3). `LLM_GPU=1,2`는 **음성 스택(STT가
+GPU 1 사용)이 꺼져 있을 때만** 쓰고, 분석이 끝나면 Ctrl-C로 꺼서 GPU 1을 비워 주세요. 더 작은 `qwen3:4b`는 지금 프롬프트에서
+분석이 실패하므로 쓰지 않습니다. `PROFILE_LLM_CONCURRENCY`(기본 1)는 이 서버에서는 빨라지지 않았습니다.
 
 | 키 | 기본값 | 뜻 |
 |---|---|---|
@@ -101,7 +107,9 @@ LLM_MODEL=qwen3:8b LLM_NICE=10 scripts/run_llm.sh              # GPU 2, 127.0.0.
 7. 계정 연결로 읽는 것은 **구독 채널·좋아요 영상·내 재생목록**뿐입니다(읽기 전용 권한 하나). 시청 기록·검색 기록·나중에 볼
    동영상은 YouTube API로 읽을 수 없습니다. 그래서 관심사의 **주 데이터는 Google Takeout 시청 기록**이고(5-1절), 계정 연결은
    보조 데이터로 같은 분석에 함께 들어갑니다. 토큰은 서버의 프로필 폴더에만(0600) 저장되고 화면·로그에 나오지 않습니다.
-   **연결 해제**는 Google의 권한도 취소하고 토큰을 지웁니다. **해제하고 기록 삭제**는 계정으로 읽은 기록까지 지웁니다.
+   **연결 해제**는 서버의 토큰을 지우고 Google에 권한 취소를 요청합니다. **해제하고 기록 삭제**는 계정으로 읽은 기록까지
+   지웁니다. 화면에 Google의 답이 따로 표시됩니다: "권한도 취소했어요"(성공), "이미 만료되었거나 취소된 상태"(이미 없음),
+   "확인하지 못했어요"(네트워크 오류 등 — 이때는 myaccount.google.com/permissions에서 직접 해제). 프로필 삭제도 같습니다.
 
 ## 5-1. Google Takeout 시청 기록 (관심사의 주 데이터)
 
