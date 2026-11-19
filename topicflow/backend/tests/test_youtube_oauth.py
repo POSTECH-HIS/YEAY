@@ -8,6 +8,7 @@ import time
 from urllib.parse import parse_qs, urlparse
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 
 from app.chat.participants import slot_kind
@@ -38,6 +39,8 @@ class FakeGoogle:
         self.refresh_ok = True
         self.quota = False
         self.empty = False
+        self.revoke_status: int | None = 200  # None: the revoke request fails at the network level
+        self.revoked: list[str] = []
 
     @property
     def word(self) -> str:  # a topic word the fake profiler model recognizes (tests/profiler_support.EXPLICIT_INTEREST)
@@ -56,7 +59,11 @@ class FakeGoogle:
                                              "refresh_token": "rt-" + self.person if form["grant_type"] == "authorization_code" else None,
                                              "scope": SCOPE, "token_type": "Bearer"})
         if url.path == "/revoke":
-            return httpx.Response(200)
+            if self.revoke_status is None:
+                raise httpx.ConnectError("unreachable", request=request)
+            if self.revoke_status == 200:
+                self.revoked.append(parse_qs(request.content.decode())["token"][0])
+            return httpx.Response(self.revoke_status, json={} if self.revoke_status == 200 else {"error": "invalid_token"})
         assert request.headers["Authorization"].startswith("Bearer at-")
         q = dict(url.params)
         if self.quota and not url.path.endswith("/channels"):
@@ -293,3 +300,38 @@ def test_deleting_a_slot_revokes_its_token(tmp_path):
     wait_built(um, slot)
     assert client.delete(f"/api/profiles/{slot}", headers=AUTH).status_code == 200
     assert "/revoke" in google.calls and not lib.store(slot).dir.exists()
+
+
+
+@pytest.mark.parametrize("answer,expected", [(200, "revoked"), (400, "already_invalid"), (503, "failed"), (None, "failed")])
+def test_google_revocation_is_reported_separately_from_local_deletion(tmp_path, answer, expected):
+    """A deleted local token never claims a revoked grant: Google's answer is reported as it is."""
+    google = FakeGoogle("A")
+    client, lib, um, _ = app_with(tmp_path, google)
+    slot, q = connect(client)
+    client.get(f"/api/oauth/youtube/callback?state={q['state']}&code=c", follow_redirects=False)
+    wait_built(um, slot)
+    store = TokenStore(lib.store(slot).dir)
+    google.revoke_status = answer
+    r = client.delete(f"/api/oauth/youtube/{slot}", headers=AUTH).json()
+    assert r["local_token_deleted"] is True and not store.path.exists() and r["connected"] is False
+    assert r["google_revocation"] == expected
+    assert google.revoked == (["rt-A"] if answer == 200 else [])  # the refresh token (the long-lived grant) is revoked
+    # the deleted token is not used again: a sync now needs a new connection
+    assert client.post(f"/api/oauth/youtube/{slot}/sync", headers=AUTH).json()["result"]["error"] == "not_connected"
+
+
+@pytest.mark.parametrize("answer,expected", [(200, "revoked"), (None, "failed")])
+def test_profile_deletion_reports_google_revocation_and_deletes_everything_locally(tmp_path, answer, expected):
+    google = FakeGoogle("A")
+    client, lib, um, _ = app_with(tmp_path, google)
+    slot, q = connect(client)
+    client.get(f"/api/oauth/youtube/callback?state={q['state']}&code=c", follow_redirects=False)
+    wait_built(um, slot)
+    google.revoke_status = answer
+    r = client.delete(f"/api/profiles/{slot}", headers=AUTH)
+    assert r.status_code == 200 and r.json()["google_revocation"] == expected
+    assert not lib.store(slot).dir.exists() and slot not in {s["id"] for s in r.json()["profiles"]}
+    # a profile without a YouTube connection: nothing to revoke, and the response says so
+    other = client.post("/api/profiles", json={"name": "B"}, headers=AUTH).json()["profiles"][-1]["id"]
+    assert client.delete(f"/api/profiles/{other}", headers=AUTH).json()["google_revocation"] == "none"

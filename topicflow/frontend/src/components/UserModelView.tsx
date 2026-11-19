@@ -454,6 +454,7 @@ export function UserModelView() {
   return (
     <div className="pf">
       {error && <div className="pf-alert" role="alert"><span>{error}</span><button type="button" className="pf-x" onClick={ops.dismissError} aria-label="닫기">×</button></div>}
+      {ops.notice && <div className={`pf-alert ${ops.notice.warn ? 'pf-alert--soft' : 'pf-alert--ok'}`} role="status"><span>{ops.notice.text}</span><button type="button" className="pf-x" onClick={ops.dismissNotice} aria-label="닫기">×</button></div>}
       <Header state={state} ops={ops} view={view} setView={setView} />
       {view === 'data' && <DataView state={state} ops={ops} />}
       {view === 'versions' && (model ? <Versions current={model.revision} ops={ops} /> : <p className="pf-muted">아직 버전이 없어요.</p>)}

@@ -483,6 +483,7 @@ button.ph-card__why { grid-column: 2; grid-row: 1 / span 2; min-width: 56px; min
 .pf-alert { display: flex; gap: var(--s2); justify-content: space-between; align-items: flex-start; margin: 0; padding: var(--s2) var(--s3);
   border-radius: var(--radius-sm); background: var(--danger-bg); color: var(--danger); font-size: var(--t-sm); }
 .pf-alert--soft { background: var(--warn-bg); color: var(--warn); }
+.pf-alert--ok { background: var(--ok-bg); color: var(--ok); }
 .pf-x { border: 0; background: transparent; color: var(--muted); font-size: 1.25rem; line-height: 1; padding: 0 var(--s1); }
 .pf-badge { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 999px; font-size: var(--t-xs); font-weight: 600;
   background: var(--surface-2); color: var(--muted); vertical-align: middle; }
@@ -570,6 +571,10 @@ button.ph-card__why { grid-column: 2; grid-row: 1 / span 2; min-width: 56px; min
 .pf-quick button.is-on.pf-quick__confirmed { background: var(--ok); border-color: var(--ok); color: #fff; }
 .pf-quick button.is-on.pf-quick__unsure { background: var(--a); border-color: var(--a); color: #fff; }
 .pf-quick button.is-on.pf-quick__rejected { background: var(--danger); border-color: var(--danger); color: #fff; }
+@media (pointer: coarse) { /* touch: the validation answers get finger-sized targets (mouse layout unchanged) */
+  .pf-quick { gap: 6px; }
+  .pf-quick button { min-height: 40px; min-width: 56px; padding: 0 12px; font-size: var(--t-sm); }
+}
 .pf-add { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; }
 .pf-add input { flex: 1 1 220px; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 6px 10px; font: inherit; font-size: var(--t-md); background: var(--surface); color: var(--text); }
 .pf-add select { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 6px; font: inherit; font-size: var(--t-sm); background: var(--surface); color: var(--text); }

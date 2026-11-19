@@ -25,7 +25,7 @@ def _clean(text: str, limit: int) -> str:
 
 
 class ProfileService:
-    def __init__(self, library: ProfileLibrary, enabled: bool, before_delete: Callable[[str], Awaitable[None]] | None = None):
+    def __init__(self, library: ProfileLibrary, enabled: bool, before_delete: Callable[[str], Awaitable[str | None]] | None = None):
         self.library = library
         self._enabled = enabled
         self.before_delete = before_delete  # e.g. cancel a User Model build of that slot
@@ -63,9 +63,12 @@ class ProfileService:
         except KeyError:
             raise ProfileSlotNotFound() from None
 
-    async def delete_slot(self, slot_id: str) -> None:
+    async def delete_slot(self, slot_id: str) -> str | None:
+        """Returns what before_delete reports (the Google revocation result), None without a hook."""
         if slot_id not in {s["id"] for s in self.library.slots()}:
             raise ProfileSlotNotFound()
+        result = None
         if self.before_delete is not None:
-            await self.before_delete(slot_id)
+            result = await self.before_delete(slot_id)
         self.library.remove(slot_id)
+        return result

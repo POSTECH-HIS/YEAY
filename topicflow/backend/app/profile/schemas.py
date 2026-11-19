@@ -18,6 +18,9 @@ class ProfileOut(BaseModel):
     enabled: bool
     active_id: str | None = None
     profiles: list[ProfileSlotOut] = Field(default_factory=list)
+    # only on DELETE: Google's answer to revoking the deleted profile's YouTube grant (the local token and data are
+    # deleted regardless): none | revoked | already_invalid | failed
+    google_revocation: str | None = None
 
 
 class ProfileSlotIn(BaseModel):

@@ -60,3 +60,16 @@ test('profiler interests: label instead of a percentage, support days in the sum
   assert.equal(interestBand({ ...low, user_confirmed: true, confidence: 0.9 }, 0.35), 'high')
   assert.equal(LABEL_TEXT.medium, '근거 보통')
 })
+
+test('google revocation: only a confirmed answer reads as revoked; a failure says the grant may remain', async () => {
+  const { revocationNotice } = await import('../src/api/revocation.ts')
+  assert.equal(revocationNotice('none'), null)
+  assert.equal(revocationNotice(null), null)
+  assert.equal(revocationNotice('revoked')?.warn, false)
+  assert.match(revocationNotice('revoked')!.text, /취소했어요/)
+  assert.equal(revocationNotice('already_invalid')?.warn, false)
+  const failed = revocationNotice('failed')!
+  assert.equal(failed.warn, true)
+  assert.doesNotMatch(failed.text, /취소했어요/)
+  assert.match(failed.text, /myaccount\.google\.com\/permissions/)
+})

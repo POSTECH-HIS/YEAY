@@ -53,5 +53,5 @@ def add_profile_routes(app: FastAPI, profiles: ProfileService) -> None:
     async def delete_profile_slot(profile_id: str = PROFILE_ID):
         if not profiles.enabled:
             return disabled()
-        await profiles.delete_slot(profile_id)
-        return profiles.state()
+        revocation = await profiles.delete_slot(profile_id)
+        return {**profiles.state().model_dump(), "google_revocation": revocation}

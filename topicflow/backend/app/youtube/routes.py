@@ -166,9 +166,9 @@ def add_youtube_routes(app: FastAPI, oauth: OAuthService, usermodel: UserModelSe
             return err("profile_disabled", 403)
         if slot_id not in slot_ids():
             return err("profile_not_found", 404)
-        await oauth.revoke(tokens(slot_id))
+        revocation = await oauth.revoke(tokens(slot_id))
         erased = await usermodel.erase_account_records(slot_id) if erase else None
-        log.info("youtube disconnect: erase=%s result=%s", erase, erased)
-        return {**status(slot_id), "erased": erased}
+        log.info("youtube disconnect: google=%s erase=%s result=%s", revocation, erase, erased)
+        return {**status(slot_id), "erased": erased, "local_token_deleted": True, "google_revocation": revocation}
 
     app.state.youtube_tasks = set()

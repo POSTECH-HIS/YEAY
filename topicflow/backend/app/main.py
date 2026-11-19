@@ -182,9 +182,11 @@ def create_app(
     if oauth is None:
         oauth = OAuthService(_oauth_client(settings), settings.youtube_oauth_redirect_uri)
     if profiles.before_delete is None:
-        async def before_delete(slot: str) -> None:  # a deleted slot: stop its build, revoke its YouTube token
+        async def before_delete(slot: str) -> str:  # a deleted slot: stop its build, revoke its YouTube token
             await usermodel.cancel_slot(slot)
-            await oauth.revoke(TokenStore(profiles.library.store(slot).dir))
+            result = await oauth.revoke(TokenStore(profiles.library.store(slot).dir))
+            logger.info("profile deleted: google revocation=%s", result)
+            return result
 
         profiles.before_delete = before_delete
     app.state.youtube_max_items = settings.youtube_oauth_max_items

@@ -3,6 +3,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { api, errorMessage, type Evidence, type InterestCreate, type InterestPatch, type ModelVersion, type UserModelState } from '../api/client'
+import { revocationNotice } from '../api/revocation'
 
 const MAX_UPLOAD_BYTES = 256 * 1024 * 1024 // server default TAKEOUT_MAX_UPLOAD_BYTES
 
@@ -12,6 +13,7 @@ export function useUserModel(active: boolean) {
   const [error, setError] = useState<string | null>(null)
   const [evidence, setEvidence] = useState<Record<string, Evidence[]>>({})
   const [versions, setVersions] = useState<ModelVersion[] | null>(null)
+  const [notice, setNotice] = useState<{ text: string; warn: boolean } | null>(null) // e.g. the Google side of a deletion
 
   const load = useCallback(async () => {
     try {
@@ -98,7 +100,14 @@ export function useUserModel(active: boolean) {
     createSlot: (name: string) => act(() => api.createProfileSlot(name), true),
     activateSlot: (id: string) => act(() => api.activateProfileSlot(id), true),
     renameSlot: (id: string, name: string) => act(() => api.renameProfileSlot(id, name), true),
-    deleteSlot: (id: string) => act(() => api.deleteProfileSlot(id), true),
+    deleteSlot: (id: string) =>
+      act(async () => {
+        const r = await api.deleteProfileSlot(id)
+        setNotice(revocationNotice(r.google_revocation))
+        return r
+      }, true),
+    notice,
+    dismissNotice: () => setNotice(null),
     dismissError: () => setError(null),
   }
 }

@@ -7,7 +7,9 @@
   10 minutes; PKCE (S256) protects the code exchange.
 * Refresh: the access token is refreshed with the refresh token when it expires. Google keeps refresh tokens of apps
   in "Testing" publishing status for 7 days only; after that the person must connect again.
-* Disconnect revokes the token at Google and deletes the token file. Data already collected stays (it becomes CACHED).
+* Disconnect deletes the token file and revokes the grant at Google; the result of each is reported separately
+  (`revoke` returns Google's outcome: a deleted local token never claims a revoked grant). Data already collected
+  stays (it becomes CACHED).
 """
 
 import base64
@@ -194,16 +196,27 @@ class OAuthService:
         store.save(new)
         return new["access_token"]
 
-    async def revoke(self, store: TokenStore) -> None:
+    async def revoke(self, store: TokenStore) -> str:
+        """Deletes the local token, then revokes the grant at Google. The two are separate results: the local token
+        is always gone afterwards, but only Google's answer says whether the grant is gone too.
+
+        Returns "none" (no token was stored), "revoked" (Google answered 200), "already_invalid" (400: the token was
+        already revoked or expired, so no grant remains for it) or "failed" (network error / other answer: the grant
+        may still exist; the person can remove it under the Google account's third-party access)."""
         token = store.load()
         store.delete()
         if not token:
-            return
+            return "none"
         try:
             async with self.http() as http:
-                await http.post(REVOKE_URL, data={"token": token.get("refresh_token") or token.get("access_token")})
+                r = await http.post(REVOKE_URL, data={"token": token.get("refresh_token") or token.get("access_token")})
         except httpx.HTTPError:
-            pass  # the local token is gone either way; Google also lists the app under the account's permissions
+            return "failed"
+        if r.status_code == 200:
+            return "revoked"
+        if r.status_code == 400:
+            return "already_invalid"
+        return "failed"
 
 
 def public_status(store: TokenStore) -> dict:

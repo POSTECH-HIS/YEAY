@@ -4,6 +4,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { api, errorMessage, type YouTubeConfig, type YouTubeSlotStatus } from '../../api/client'
+import { revocationNotice } from '../../api/revocation'
 
 const COUNT_LABEL: Record<string, string> = { subscription: '구독 채널', liked_video: '좋아요 영상', playlist_item: '재생목록 영상', playlists: '내 재생목록' }
 const SYNC_ERROR: Record<string, string> = {
@@ -20,6 +21,7 @@ export function YouTubeConnect({ slotId, slotName, returnTo, compact = false }: 
   const [status, setStatus] = useState<YouTubeSlotStatus | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<{ text: string; warn: boolean } | null>(null) // Google's answer to the last disconnect
   const load = useCallback(async () => {
     try {
       const [c, st] = await Promise.all([api.youtubeConfig(), api.youtubeStatus()])
@@ -49,6 +51,10 @@ export function YouTubeConnect({ slotId, slotName, returnTo, compact = false }: 
       setBusy(false)
     }
   }
+  const disconnect = (erase: boolean) => run(async () => {
+    const r = await api.youtubeDisconnect(slotId!, erase)
+    setNotice(revocationNotice(r.google_revocation))
+  })
   const connect = () => run(async () => {
     const r = await api.youtubeStart(slotId ? { slot_id: slotId, return_to: returnTo } : { name: slotName ?? '', return_to: returnTo })
     window.location.assign(r.auth_url) // Google sign-in with this person's own account
@@ -69,9 +75,9 @@ export function YouTubeConnect({ slotId, slotName, returnTo, compact = false }: 
           {sync?.status === 'error' && <span className="op-warn">{SYNC_ERROR[sync.error ?? ''] ?? sync.error}</span>}
           <button type="button" className="btn btn--ghost btn--small" disabled={busy || status.syncing || !slotId} onClick={() => void run(() => api.youtubeSync(slotId!))}>다시 읽기</button>
           <button type="button" className="btn btn--ghost btn--small" disabled={busy || !slotId}
-            onClick={() => window.confirm('YouTube 계정 연결을 해제할까요? Google의 권한도 취소돼요. 이미 읽은 기록은 남아요(‘예전 연결’로 표시).') && void run(() => api.youtubeDisconnect(slotId!))}>연결 해제</button>
+            onClick={() => window.confirm('YouTube 계정 연결을 해제할까요? Google의 권한도 취소돼요. 이미 읽은 기록은 남아요(‘예전 연결’로 표시).') && void disconnect(false)}>연결 해제</button>
           <button type="button" className="btn btn--ghost btn--small" disabled={busy || !slotId}
-            onClick={() => window.confirm('연결을 해제하고, 계정 연결로 읽은 기록(구독·좋아요·재생목록)도 서버에서 지울까요? Takeout 시청 기록이 있으면 그것만으로 다시 분석해요.') && void run(() => api.youtubeDisconnect(slotId!, true))}>해제하고 기록 삭제</button>
+            onClick={() => window.confirm('연결을 해제하고, 계정 연결로 읽은 기록(구독·좋아요·재생목록)도 서버에서 지울까요? Takeout 시청 기록이 있으면 그것만으로 다시 분석해요.') && void disconnect(true)}>해제하고 기록 삭제</button>
         </>
       ) : (
         <button type="button" className="btn btn--small" disabled={busy} onClick={() => void connect()}>
@@ -79,6 +85,7 @@ export function YouTubeConnect({ slotId, slotName, returnTo, compact = false }: 
         </button>
       )}
       {!compact && <p className="op-small">본인 Google 계정으로 로그인해 읽기 권한(youtube.readonly, 읽기만)에 동의하면 구독 채널·좋아요 영상·내 재생목록을 읽어 Takeout 시청 기록과 함께 분석해요. 시청 기록·검색 기록·나중에 볼 동영상은 API로 읽을 수 없어요. 토큰은 서버에만 저장되고 화면에는 오지 않아요. 테스트 모드 앱은 7일 뒤 다시 연결해야 해요.</p>}
+      {notice && <span className={notice.warn ? 'op-warn' : 'op-small'} role="status">{notice.text}</span>}
       {error && <span className="op-warn">{error}</span>}
     </div>
   )

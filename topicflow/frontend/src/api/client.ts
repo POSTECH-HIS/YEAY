@@ -1,6 +1,7 @@
 // Typed client for the TopicFlow backend. Mirrors backend/app/chat/schemas.py.
 
 import { authHeaders, reportUnauthorized } from './auth'
+import type { GoogleRevocation } from './revocation'
 
 export { accessToken, deviceToken, needsTokenGate, onUnauthorized } from './auth'
 
@@ -628,7 +629,8 @@ export const api = {
   youtubeSync: (slotId: string) => request<YouTubeSlotStatus>('POST', `/oauth/youtube/${encodeURIComponent(slotId)}/sync`),
   /** erase: also delete what was read through the connection (interests are rebuilt from the Takeout history, if any) */
   youtubeDisconnect: (slotId: string, erase = false) =>
-    request<YouTubeSlotStatus & { erased: string | null }>('DELETE', `/oauth/youtube/${encodeURIComponent(slotId)}${erase ? '?erase=true' : ''}`),
+    request<YouTubeSlotStatus & { erased: string | null; local_token_deleted: boolean; google_revocation: GoogleRevocation }>(
+      'DELETE', `/oauth/youtube/${encodeURIComponent(slotId)}${erase ? '?erase=true' : ''}`),
 
 
   // User Model of the active profile slot
@@ -648,7 +650,7 @@ export const api = {
   createProfileSlot: (name: string) => request<unknown>('POST', '/profiles', { name }),
   activateProfileSlot: (id: string) => request<unknown>('POST', `/profiles/${encodeURIComponent(id)}/activate`),
   renameProfileSlot: (id: string, name: string) => request<unknown>('PATCH', `/profiles/${encodeURIComponent(id)}`, { name }),
-  deleteProfileSlot: (id: string) => request<unknown>('DELETE', `/profiles/${encodeURIComponent(id)}`),
+  deleteProfileSlot: (id: string) => request<{ google_revocation: GoogleRevocation | null }>('DELETE', `/profiles/${encodeURIComponent(id)}`),
 }
 
 const ERROR_MESSAGES: Record<string, string> = {
@@ -706,3 +708,4 @@ export function errorMessage(err: unknown): string {
   }
   return '알 수 없는 오류가 발생했어요.'
 }
+
