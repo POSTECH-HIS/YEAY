@@ -382,3 +382,22 @@ def test_clusters_that_will_be_dropped_get_no_description_call(tmp_path, monkeyp
     described = [first for name, first in llm.calls if name == "LLMDescription"]
     assert described == ["관심사: CookCh 요리 (음식/요리)"]  # only the kept interest
     assert [first for name, first in llm.calls if name == "LLMCategory"] == ["관심사: CookCh 요리", "관심사: 주말 브런치"]
+
+
+def test_ollama_yields_mid_stream_and_unloads():
+    from app.profiler.llm import Preempted
+
+    sent = []
+
+    def handler(request):
+        sent.append((request.url.path, _json.loads(request.content)))
+        if request.url.path == "/api/generate":
+            return httpx.Response(200, json={})
+        return httpx.Response(200, text="\n".join(_json.dumps({"message": {"content": "x"}}) for _ in range(40)))
+    llm = OllamaInterestLLM("http://o", model="q", transport=httpx.MockTransport(handler))
+    llm.yield_to = lambda: True
+    with pytest.raises(Preempted):
+        llm.infer("s", "u")
+    assert llm.calls == 0  # a dropped answer is not counted or used
+    llm.unload()
+    assert sent[-1] == ("/api/generate", {"model": "q", "keep_alive": 0})

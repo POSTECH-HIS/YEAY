@@ -18,7 +18,9 @@ export function formatDuration(ms: number): string {
 export function jobHeadline(job: BuildJob): { title: string; tone: Tone } {
   switch (job.status) {
     case 'running':
-      return job.waiting === 'live_conversation' ? { title: '잠시 멈춤 — 대화 녹음 중', tone: 'wait' } : { title: '분석 중', tone: 'run' }
+      if (job.waiting === 'live_conversation') return { title: '잠시 멈춤 — 대화 녹음 중', tone: 'wait' }
+      if (job.waiting === 'model_busy') return { title: '대기 중 — 분석 모델 사용 중', tone: 'wait' }
+      return { title: '분석 중', tone: 'run' }
     case 'cancelling': return { title: '취소하는 중', tone: 'wait' }
     case 'done': return { title: '분석 완료', tone: 'ok' }
     case 'error': return { title: '분석 실패', tone: 'bad' }
@@ -34,6 +36,9 @@ export function jobActivity(job: BuildJob, now: number): { text: string; warn: b
   if (job.status !== 'running') return null
   if (job.waiting === 'live_conversation') {
     return { text: '대화를 녹음하는 동안에는 모델 호출을 멈춰요 (실시간 추천이 먼저). 녹음이 끝나면 이어서 해요.', warn: false }
+  }
+  if (job.waiting === 'model_busy') {
+    return { text: '같은 분석 모델 서버에서 다른 분석(다른 화면이나 테스트 서버)이 돌고 있어요. 동시에 돌리면 둘 다 느려져서, 끝나면 바로 시작해요.', warn: false }
   }
   const quiet = job.updated_at ? now - Date.parse(job.updated_at) : 0
   const calls = job.model_calls ?? 0

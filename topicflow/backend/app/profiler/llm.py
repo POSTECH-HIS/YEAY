@@ -46,6 +46,11 @@ class Cancelled(InferenceError):
     """The build was cancelled (slot deleted / data erased) between two calls."""
 
 
+class Preempted(Exception):
+    """A higher-priority user of the machine (a live conversation) needs it: the call was dropped mid-answer and is
+    asked again later. Not an inference error: nothing of the dropped answer is used or cached."""
+
+
 class LLMUnavailable(InferenceError):
     """Ollama is not reachable or answered with an HTTP error."""
 
@@ -127,6 +132,8 @@ class OllamaInterestLLM:
         self.cancel = cancel or threading.Event()
         # activity(tokens) is called while an answer streams in (the build's heartbeat; never sees content)
         self.activity = activity
+        # yield_to() -> True drops the call in flight (Preempted): set by the build's scheduler (live conversation)
+        self.yield_to = None
         self.retries: Counter = Counter()  # per error kind: retried answers
         self.last_usage = None
         self.calls = 0
@@ -176,6 +183,8 @@ class OllamaInterestLLM:
                     for line in r.iter_lines():
                         if self.cancel.is_set():  # leaving the block closes the stream: generation stops
                             raise Cancelled("cancelled")
+                        if self.yield_to is not None and tokens % 8 == 0 and self.yield_to():
+                            raise Preempted()
                         if not line.strip():
                             continue
                         part = json.loads(line)
@@ -209,6 +218,15 @@ class OllamaInterestLLM:
             return schema.model_validate_json("".join(content))
         except ValueError as exc:
             raise InvalidOutput("model returned invalid JSON") from exc
+
+    def unload(self) -> None:
+        """Asks Ollama to drop this model from memory now (keep_alive 0), so a live voice stack sharing the GPU gets the
+        VRAM back; the next call loads it again (8-9 s measured on this server). Best effort."""
+        try:
+            with httpx.Client(timeout=10, transport=self.transport) as http:
+                http.post(f"{self.base_url}/api/generate", json={"model": self.model_id, "keep_alive": 0})
+        except httpx.HTTPError:
+            pass
 
     def _count_usage(self, schema_name: str, resp: dict, prompt_tokens: int) -> None:
         u = self.usage.setdefault(schema_name, Counter())

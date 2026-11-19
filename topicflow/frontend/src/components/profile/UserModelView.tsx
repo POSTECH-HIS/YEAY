@@ -100,7 +100,7 @@ function Header({ state, ops, view, setView }: { state: UserModelState; ops: Ops
       {building && job && (
         <button type="button" className="pf-jobline" onClick={() => setView('data')}>
           <span className="an__dot an__dot--run" aria-hidden />
-          {job.status === 'cancelling' ? '분석 취소하는 중' : job.waiting ? '분석 잠시 멈춤 — 대화 녹음 중' : `분석 중 · ${activeStage?.label ?? job.stage ?? ''}${activeStage?.total ? ` ${activeStage.done}/${activeStage.total}` : ''}`}
+          {job.status === 'cancelling' ? '분석 취소하는 중' : job.waiting === 'model_busy' ? '분석 대기 — 분석 모델을 다른 분석이 쓰는 중' : job.waiting ? '분석 잠시 멈춤 — 대화 녹음 중' : `분석 중 · ${activeStage?.label ?? job.stage ?? ''}${activeStage?.total ? ` ${activeStage.done}/${activeStage.total}` : ''}`}
           <span className="pf-jobline__go">자세히</span>
         </button>
       )}

@@ -20,6 +20,13 @@ MODELS="${OLLAMA_MODELS:-/usr/share/ollama/.ollama/models}"
 MODEL="${LLM_MODEL:-qwen2.5:7b-instruct}"
 NICE="${LLM_NICE:-0}"  # 0..19; CPU priority of this instance (the system Ollama / recommender keeps its own)
 PARALLEL="${LLM_PARALLEL:-1}"  # requests decoded together (profile builds: PROFILE_LLM_CONCURRENCY uses it)
+# MiB per GPU that Ollama leaves free when it places layers (OLLAMA_GPU_OVERHEAD): headroom for the live voice stack
+# on a shared GPU (faster-whisper allocates working memory per decode, the diarization worker per chunk)
+RESERVE="${LLM_RESERVE_MIB:-0}"
+# flash attention + 8-bit KV cache: about half the KV memory and smaller compute buffers, so more layers fit in the
+# same free VRAM (KV_CACHE_TYPE needs flash attention). Off by default; see docs/TESTING.md for the measured effect.
+FLASH="${LLM_FLASH:-0}"
+KV="${LLM_KV:-f16}"
 NEED_MIB=6000  # model at num_ctx 8192 (the recommender's context) + CUDA context
 
 die() { echo "run_llm: $*" >&2; exit 1; }
@@ -39,8 +46,11 @@ if command -v nvidia-smi >/dev/null; then
   fi
 fi
 
-echo "Private LLM: ${MODEL} on GPU ${GPU}, http://127.0.0.1:${PORT}, nice ${NICE}, parallel ${PARALLEL}, models from ${MODELS}"
+echo "Private LLM: ${MODEL} on GPU ${GPU}, http://127.0.0.1:${PORT}, nice ${NICE}, parallel ${PARALLEL}, reserve ${RESERVE} MiB/GPU, models from ${MODELS}"
 case "${NICE}" in ''|*[!0-9]*) die "LLM_NICE must be 0..19";; esac
 case "${PARALLEL}" in [1-4]) ;; *) die "LLM_PARALLEL must be 1..4";; esac
+case "${KV}" in f16|q8_0|q4_0) ;; *) die "LLM_KV must be f16, q8_0 or q4_0";; esac
+case "${RESERVE}" in ''|*[!0-9]*) die "LLM_RESERVE_MIB must be a number of MiB";; esac
 exec nice -n "${NICE}" env CUDA_VISIBLE_DEVICES="${GPU}" OLLAMA_HOST="127.0.0.1:${PORT}" OLLAMA_MODELS="${MODELS}" \
-  OLLAMA_NUM_PARALLEL="${PARALLEL}" OLLAMA_MAX_LOADED_MODELS=1 OLLAMA_KEEP_ALIVE=30m ollama serve
+  OLLAMA_NUM_PARALLEL="${PARALLEL}" OLLAMA_MAX_LOADED_MODELS=1 OLLAMA_KEEP_ALIVE=30m \
+  OLLAMA_GPU_OVERHEAD=$((RESERVE * 1024 * 1024)) OLLAMA_FLASH_ATTENTION="${FLASH}" OLLAMA_KV_CACHE_TYPE="${KV}" ollama serve

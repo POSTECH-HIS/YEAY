@@ -9,8 +9,11 @@ The person's answers (맞아요 / 아니에요 / 잘 모르겠어요), hidden in
 """
 
 import asyncio
+import fcntl
+import hashlib
 import logging
 import shutil
+import tempfile
 import threading
 import time
 from collections.abc import Callable
@@ -24,7 +27,7 @@ from ..profile.store import ProfileLibrary
 from ..profiler.adapter import ENGINE, build_user_model, event_rows
 from ..profiler.filtering import FilterConfig
 from ..profiler.llm import (Cancelled, InferenceError, InterestLLM, InvalidOutput, LLMUnavailable, OllamaInterestLLM,
-                            OutputCapped, PromptTooLong)
+                            OutputCapped, Preempted, PromptTooLong)
 from ..profiler.pipeline import WriteGuard
 from ..profiler.upload import UploadError, read_takeout
 from ..text import clean_name
@@ -102,26 +105,76 @@ class ProfileEngine:
                                  concurrency=self.concurrency, activity=activity)
 
 
+class EndpointLock:
+    """One profile build at a time per analysis model server, across processes (the user's instance and a test
+    server on the same machine share the Ollama endpoint by default). Two builds on one Ollama slow each other down
+    and make it switch runners between context sizes (seen 2026-11-19: an operator build and a test build overlapped
+    for 25 minutes). An advisory file lock in the system temp directory, keyed by the endpoint URL; released when
+    the build ends or the process dies."""
+
+    def __init__(self, base_url: str):
+        key = hashlib.sha1(base_url.rstrip("/").encode()).hexdigest()[:10]
+        self.path = Path(tempfile.gettempdir()) / f"topicflow-analysis-{key}.lock"
+        self._fh = None
+        self._guard = threading.Lock()
+
+    def try_acquire(self) -> bool:
+        with self._guard:
+            if self._fh is not None:
+                return True
+            fh = open(self.path, "a")
+            try:
+                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                fh.close()
+                return False
+            self._fh = fh
+            return True
+
+    def release(self) -> None:
+        with self._guard:
+            if self._fh is not None:
+                fcntl.flock(self._fh, fcntl.LOCK_UN)
+                self._fh.close()
+                self._fh = None
+
+
 class ScheduledLLM:
     """The build's model, with the resource policy in front of every call: while a conversation is being recorded
     the build pauses between two calls (live recommendations and transcription come first; measured 2026-11-18:
     rounds hit their 60 s timeout during a build) and says so; it continues when the conversation stops. A call
     already streaming finishes. Reports each call to the job (heartbeat)."""
 
-    def __init__(self, llm: InterestLLM, tracker: JobTracker, live: Callable[[], bool], cancel: threading.Event):
-        self._llm, self._tracker, self._live, self._cancel = llm, tracker, live, cancel
+    def __init__(self, llm: InterestLLM, tracker: JobTracker, live: Callable[[], bool], cancel: threading.Event,
+                 lock: EndpointLock | None = None):
+        self._llm, self._tracker, self._live, self._cancel, self._lock = llm, tracker, live, cancel, lock
+        self.preemptions = 0
+        if hasattr(llm, "yield_to"):
+            llm.yield_to = live  # a recording that starts mid-call drops the call at its next tokens
 
     def __getattr__(self, name):  # model_id, cache_id, concurrency, retries, usage ...
         return getattr(self._llm, name)
 
     def infer(self, system, user, schema=None, **kw):
-        while self._live() and not self._cancel.is_set():
-            self._tracker.waiting("live_conversation")
-            self._cancel.wait(WAIT_POLL_S)
-        if self._cancel.is_set():
-            raise Cancelled("cancelled")
-        self._tracker.call_started()
-        return self._llm.infer(system, user, schema=schema, **kw) if schema is not None else self._llm.infer(system, user, **kw)
+        while True:
+            # the endpoint lock is taken at the first real model call (a rebuild from cached answers never waits)
+            while self._lock is not None and not self._lock.try_acquire() and not self._cancel.is_set():
+                self._tracker.waiting("model_busy")
+                self._cancel.wait(WAIT_POLL_S)
+            unloaded = False
+            while self._live() and not self._cancel.is_set():
+                self._tracker.waiting("live_conversation")
+                if not unloaded and hasattr(self._llm, "unload"):
+                    self._llm.unload()  # give the GPU memory back to the voice stack while the conversation runs
+                    unloaded = True
+                self._cancel.wait(WAIT_POLL_S)
+            if self._cancel.is_set():
+                raise Cancelled("cancelled")
+            self._tracker.call_started()
+            try:
+                return self._llm.infer(system, user, schema=schema, **kw) if schema is not None else self._llm.infer(system, user, **kw)
+            except Preempted:
+                self.preemptions += 1  # asked again once the conversation stops; nothing of the dropped answer is kept
 
 
 def _error_code(exc: BaseException) -> str:
@@ -363,11 +416,12 @@ class UserModelService:
         store = self.store(slot)
         assert store is not None
         previous = store.load()
+        lock = EndpointLock(self.engine.base_url)
         try:
             rows, accounts = store.watch_events(), store.account_records()
             takeout = store.takeout_summary() or {}
             takeout_at = datetime.fromisoformat(takeout["uploaded_at"]) if takeout.get("uploaded_at") else None
-            llm = ScheduledLLM(self.engine.llm(cancel, activity=tracker.tokens), tracker, self.live_conversation, cancel)
+            llm = ScheduledLLM(self.engine.llm(cancel, activity=tracker.tokens), tracker, self.live_conversation, cancel, lock)
             model, evidence = await asyncio.to_thread(
                 build_user_model, rows, accounts, llm, self.engine.period, self.library.store(slot).dir / CACHE_DIR,
                 tracker.progress, previous.rejected if previous else [], takeout_at, guard=guard)
@@ -380,8 +434,9 @@ class UserModelService:
             self._cache.pop(slot, None)
             self.job = tracker.finish("done")
             log.info("user model built: engine=%s revision=%d interests=%d events=%d account=%d llm_calls=%d "
-                     "retries=%d splits=%d ms=%s", ENGINE, revision, len(model.interests), len(rows), len(accounts),
-                     model.build.llm_calls, model.build.llm_retries, model.build.split_calls, model.build.duration_ms)
+                     "retries=%d splits=%d preempted=%d ms=%s", ENGINE, revision, len(model.interests), len(rows), len(accounts),
+                     model.build.llm_calls, model.build.llm_retries, model.build.split_calls, llm.preemptions,
+                     model.build.duration_ms)
         except (asyncio.CancelledError, Cancelled):
             # `_cancel_build` writes the final state; a cancel by deletion leaves no job file behind
             pass
@@ -390,6 +445,8 @@ class UserModelService:
             self.job = tracker.finish("error", ERRORS[code], code)
             log.warning("user model build failed: %s (%s, stage=%s, calls=%d)", code, type(exc).__name__,
                         next((st.key for st in tracker.job.stages if st.state == "stopped"), "-"), tracker.job.model_calls)
+        finally:
+            lock.release()
 
     @staticmethod
     def _carry_edits(previous: UserModel, model: UserModel) -> list[Interest]:

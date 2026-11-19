@@ -18,6 +18,8 @@ test('job: headline and activity come only from what the server reported', () =>
   const quiet = jobActivity({ ...base, updated_at: new Date(now - QUIET_WARN_MS - 1000).toISOString() }, now)!
   assert.equal(quiet.warn, true)  // long silence is said plainly, never shown as progress
   assert.match(jobActivity({ ...base, waiting: 'live_conversation' }, now)!.text, /녹음/)
+  assert.equal(jobHeadline({ ...base, waiting: 'model_busy' }).tone, 'wait')
+  assert.match(jobActivity({ ...base, waiting: 'model_busy' }, now)!.text, /끝나면 바로 시작/)
   assert.equal(jobActivity({ ...base, status: 'done' }, now), null)
   assert.equal(formatDuration(689_285), '11분 29초')
   assert.equal(formatDuration(42_000), '42초')

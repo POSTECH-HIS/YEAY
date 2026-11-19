@@ -6,6 +6,7 @@ import asyncio
 import json
 import re
 import threading
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -184,3 +185,75 @@ def test_job_endpoint_is_small_and_operator_only(tmp_path):
     r = client.get("/api/usermodel/job", headers=AUTH).json()
     assert r["job"]["status"] == "idle" and r["building_slot"] is None and "model" not in r
     assert set(json.dumps(r)) and LLMUnavailable  # imported names used
+
+
+def test_two_instances_on_one_model_server_take_turns(tmp_path):
+    """The user's instance and a test server share an Ollama endpoint: the second build waits (shown as queued) until
+    the first one ends, instead of both running at half speed."""
+    gate = threading.Event()
+    a, lib_a, _ = service(tmp_path / "a", gate=gate)
+    b, lib_b, made_b = service(tmp_path / "b")
+
+    async def go():
+        await upload(a, tmp_path / "a")
+        while a.job.model_calls == 0:  # A holds the model server (its first call is in flight)
+            await asyncio.sleep(0.01)
+        await upload(b, tmp_path / "b")
+        for _ in range(100):
+            await asyncio.sleep(0.05)
+            if b.job.waiting == "model_busy":
+                break
+        assert b.job.status == "running" and b.job.waiting == "model_busy" and made_b[0].calls == []
+        gate.set()
+        await a.wait()
+        await b.wait()
+    (tmp_path / "a").mkdir(); (tmp_path / "b").mkdir()
+    asyncio.run(go())
+    assert a.job.status == "done" and b.job.status == "done" and made_b[0].calls
+
+
+class YieldingLLM(FakeProfilerLLM):
+    """Like the streamed Ollama client: a call in flight checks yield_to() between tokens and is dropped when it says
+    so; unload() is recorded."""
+
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.yield_to = None
+        self.unloads = 0
+        self.dropped = 0
+
+    def unload(self):
+        self.unloads += 1
+
+    def infer(self, system, user, schema=LLMInterestList):
+        from app.profiler.llm import Preempted
+        for _ in range(20):  # ~0.2 s of "tokens"
+            if self.yield_to is not None and self.yield_to():
+                self.dropped += 1
+                raise Preempted()
+            time.sleep(0.01)
+        return super().infer(system, user, schema)
+
+
+def test_a_recording_drops_the_call_in_flight_frees_the_model_and_asks_again_after(tmp_path):
+    svc, lib, made = service(tmp_path, llm_cls=YieldingLLM)
+    live = threading.Event()
+    svc.live_conversation = live.is_set
+
+    async def go():
+        await upload(svc, tmp_path)
+        while svc.job.model_calls == 0:
+            await asyncio.sleep(0.005)
+        live.set()  # the microphone starts while a call is generating
+        for _ in range(100):
+            await asyncio.sleep(0.02)
+            if svc.job.waiting == "live_conversation":
+                break
+        llm = made[0]
+        assert llm.dropped >= 1 and llm.unloads == 1  # dropped mid-answer, model memory released once
+        await asyncio.sleep(0.3)
+        assert llm.unloads == 1  # not unloaded again while waiting
+        live.clear()
+        await svc.wait()
+    asyncio.run(go())
+    assert svc.job.status == "done" and svc.model().interests  # the dropped call was asked again

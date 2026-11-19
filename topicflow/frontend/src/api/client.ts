@@ -404,7 +404,7 @@ export interface BuildJob {
   stage: string | null
   progress: number
   stages?: JobStage[]
-  waiting?: 'live_conversation' | null
+  waiting?: 'live_conversation' | 'model_busy' | null
   started_at?: string | null
   updated_at?: string | null
   finished_at?: string | null
