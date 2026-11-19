@@ -6,6 +6,7 @@ private temporary file in the slot directory, parsed, and deleted before the res
 TAKEOUT_MAX_UPLOAD_BYTES (main.py: BodySizeLimitMiddleware override for this path).
 """
 
+import asyncio
 import logging
 import os
 import tempfile
@@ -137,6 +138,14 @@ def add_usermodel_routes(app: FastAPI, service: UserModelService) -> None:
         if not service.enabled:
             return disabled()
         return {"interest_id": interest_id, "evidence": [e.model_dump(mode="json") for e in service.evidence_for(interest_id)]}
+
+    @app.get("/api/usermodel/universe")
+    async def universe():
+        """Interest Universe geometry of the active profile: cached per revision, computed off the event loop (no model
+        call). Ids and coordinates only; names come from GET /api/usermodel."""
+        if not service.enabled:
+            return disabled()
+        return await asyncio.to_thread(service.universe)
 
     @app.get("/api/usermodel/versions")
     async def versions():

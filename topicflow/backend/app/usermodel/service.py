@@ -13,6 +13,7 @@ import logging
 import re
 import shutil
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
@@ -210,6 +211,18 @@ class UserModelService:
                        "period": [str(self.engine.period.start), str(self.engine.period.end)] if self.engine else None},
             "min_confidence": conf.MIN_CONFIDENCE_FOR_RECOMMENDATION,
         }
+
+    def universe(self) -> dict[str, Any]:
+        """Interest Universe geometry of the active profile (cached per revision; ids and coordinates only)."""
+        from . import universe
+
+        model, store = self._require()
+        ids = sorted({e for i in universe.visible(model) for e in i.evidence_ids})
+        evidence = {e.evidence_id: e for e in store.evidence(ids)} if ids else {}
+        t0 = time.perf_counter()
+        geometry, cached = universe.build(model, evidence, store.dir)
+        return {"revision": model.revision, "algorithm": universe.ALGORITHM, "from_cache": cached,
+                "compute_ms": round((time.perf_counter() - t0) * 1000, 1), **geometry}
 
     def evidence_for(self, interest_id: str) -> list[Evidence]:
         model, store = self._require()

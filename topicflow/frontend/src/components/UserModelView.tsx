@@ -9,7 +9,7 @@
 import { useEffect, useMemo, useState, type ChangeEvent } from 'react'
 import { ValidationButtons } from './term/ProfileValidation'
 import { YouTubeConnect } from './term/YouTubeConnect'
-import { ProfileMap } from './profile/ProfileMap'
+import { InterestUniverse } from './profile/InterestUniverse'
 import type { Category, Evidence, InterestPatch, TakeoutSummary, UserInterest, UserModelState } from '../api/client'
 import { useUserModel } from '../hooks/useUserModel'
 import {
@@ -223,7 +223,9 @@ function EvidenceList({ items }: { items: Evidence[] | undefined }) {
   )
 }
 
-function Detail({ i, state, ops, onClose }: { i: UserInterest; state: UserModelState; ops: Ops; onClose: () => void }) {
+function Detail({ i, state, ops, onClose, related = [], onPick }: {
+  i: UserInterest; state: UserModelState; ops: Ops; onClose: () => void; related?: UserInterest[]; onPick?: (id: string) => void
+}) {
   const st = interestState(i)
   const lock = ops.busy || state.job.status === 'running'
   const evidence = ops.evidence[i.interest_id]
@@ -258,6 +260,16 @@ function Detail({ i, state, ops, onClose }: { i: UserInterest; state: UserModelS
         {(i.includes ?? []).length > 0 && <><dt>묶인 관심사</dt><dd>{i.includes!.join(' · ')}</dd></>}
         {i.related_topics.length > 0 && <><dt>대화 연결어</dt><dd>{i.related_topics.join(' · ')}</dd></>}
       </dl>
+      {related.length > 0 && (
+        <div className="pf-related">
+          <h4>가까운 관심사 <span className="pf-muted">(이름·연결어·같은 출처·묶음 관계가 비슷한 순)</span></h4>
+          <div>{related.map((r) => (
+            <button key={r.interest_id} type="button" className="uv__chip" onClick={() => onPick?.(r.interest_id)}>
+              <i className={`uv__dot uv__dot--${r.categories[0]}`} />{r.canonical_name}
+            </button>
+          ))}</div>
+        </div>
+      )}
       <h4>근거 기록</h4>
       <EvidenceList items={evidence} />
       {i.rationale && <p className="pf-note">모델이 쓴 추론 이유(틀릴 수 있어요): {i.rationale}</p>}
@@ -434,11 +446,15 @@ function Versions({ current, ops }: { current: number; ops: Ops }) {
 
 // ---------------------------------------------------------------- page
 
-export function UserModelView() {
+export function UserModelView({ focus = null, liveUsed = [] }: {
+  focus?: string | null // an interest to centre on (from a recommendation's explanation)
+  liveUsed?: { ref: string; id: string }[] // interests the current recommendations used, per profile slot
+} = {}) {
   const ops = useUserModel(true)
   const { state, error } = ops
-  const [view, setView] = useState<View>('board')
+  const [view, setView] = useState<View>(focus ? 'map' : 'board')
   const [selected, setSelected] = useState<string | null>(null)
+  const [neighbours, setNeighbours] = useState<Record<string, string[]>>({}) // from the Interest Universe layout
 
   if (!state) return <div className="pf">{error ? <p className="pf-alert">{error}</p> : <div className="skeleton" aria-busy="true" />}</div>
   if (!state.enabled) {
@@ -469,10 +485,14 @@ export function UserModelView() {
           <div className="pf-work__main">
             {view === 'board'
               ? <Board state={state} ops={ops} selected={selected} onSelect={setSelected} />
-              : <ProfileMap interests={model.interests} min={state.min_confidence} selected={selected} onSelect={setSelected} />}
+              : <InterestUniverse interests={model.interests} revision={model.revision} min={state.min_confidence} selected={selected}
+                  onSelect={setSelected} onNeighbours={setNeighbours} focus={focus}
+                  highlight={liveUsed.filter((x) => x.ref === state.active_id).map((x) => x.id)} />}
             <p className="pf-foot">{model.note} 근거 등급(●●●)은 확률이 아니라 근거의 양과 다양성이에요.</p>
           </div>
-          {current && <Detail key={current.interest_id} i={current} state={state} ops={ops} onClose={() => setSelected(null)} />}
+          {current && <Detail key={current.interest_id} i={current} state={state} ops={ops} onClose={() => setSelected(null)}
+            related={(neighbours[current.interest_id] ?? []).map((id) => model.interests.find((x) => x.interest_id === id)).filter((x): x is UserInterest => !!x)}
+            onPick={setSelected} />}
         </div>
       ))}
     </div>

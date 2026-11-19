@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { UserInterest } from '../src/api/client.ts'
-import { layoutMap } from '../src/usermodel/mapLayout.ts'
 import { coverageText, interestState, stateCounts, strengthDots, strengthReasons, usableNow } from '../src/usermodel/view.ts'
 
 const CATS = ['hobbies_activities', 'entertainment_media', 'learning', 'cultural', 'lifestyle'] as const
@@ -15,34 +14,6 @@ function mk(n: number, extra: Partial<UserInterest> = {}): UserInterest {
     inferred_at: '', updated_at: '', confidence_label: 'medium', support_days: 2 + (n % 30), ...extra,
   }
 }
-
-test('map: all five fixed categories, every interest placed once, no overlapping nodes in a 41-interest profile', () => {
-  // like real sample 2: 36 media, 4 cultural, 1 hobby
-  const items = [...Array.from({ length: 36 }, (_, n) => mk(n)), ...[36, 37, 38, 39].map((n) => mk(n, { categories: ['cultural'] })),
-    mk(40, { categories: ['hobbies_activities'] })]
-  const m = layoutMap(items)
-  assert.deepEqual(m.clusters.map((c) => c.category), [...CATS])
-  assert.equal(m.clusters.find((c) => c.category === 'learning')!.count, 0)  // empty categories stay visible
-  assert.equal(new Set(m.nodes.map((n) => n.id)).size, 41)
-  for (let a = 0; a < m.nodes.length; a++) {
-    for (let b = a + 1; b < m.nodes.length; b++) {
-      const p = m.nodes[a], q = m.nodes[b]
-      assert.ok(Math.hypot(p.x - q.x, p.y - q.y) >= p.r + q.r, `${p.id} overlaps ${q.id}`)
-    }
-  }
-  assert.equal(m.nodes.filter((n) => n.label).length <= 5 * 5, true)  // labels bounded per cluster
-  const [x0, y0, w, h] = m.viewBox
-  for (const n of m.nodes) assert.ok(n.x - n.r >= x0 && n.x + n.r <= x0 + w && n.y - n.r >= y0 && n.y + n.r + 14 <= y0 + h, `${n.id} outside`)
-})
-
-test('map: edges only from roll-up members that exist, by name or alias', () => {
-  const kpop = mk(1, { canonical_name: 'K-pop', categories: ['cultural'], includes: ['에스파', 'IU', '없는 관심사'] })
-  const esp = mk(2, { canonical_name: '에스파' })
-  const iu = mk(3, { canonical_name: '아이유', aliases: ['IU'] })
-  const run = mk(4, { canonical_name: '러닝', categories: ['hobbies_activities'] })
-  const { edges } = layoutMap([kpop, esp, iu, run])
-  assert.deepEqual(edges, [{ from: 'i_1', to: 'i_2' }, { from: 'i_1', to: 'i_3' }])  // nothing invented, none for 러닝
-})
 
 test('states, usability and strength reasons follow the server data', () => {
   const hidden = mk(1, { status: 'disabled', validation: 'confirmed' })

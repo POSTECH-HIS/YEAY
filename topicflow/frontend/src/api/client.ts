@@ -638,6 +638,7 @@ export const api = {
   /** The Takeout .zip or watch-history .html itself, streamed; the server keeps only the parsed events of the period */
   uploadTakeout: (file: Blob) => request<UserModelState>('POST', '/usermodel/takeout', undefined, file),
   deleteTakeout: () => request<UserModelState>('DELETE', '/usermodel/takeout'),
+  universe: () => request<Universe>('GET', '/usermodel/universe'),
   modelVersions: () => request<{ versions: ModelVersion[] }>('GET', '/usermodel/versions'),
   rebuildUserModel: () => request<UserModelState>('POST', '/usermodel/rebuild'),
   cancelUserModelBuild: () => request<UserModelState>('POST', '/usermodel/rebuild/cancel'),
@@ -709,3 +710,30 @@ export function errorMessage(err: unknown): string {
   return '알 수 없는 오류가 발생했어요.'
 }
 
+
+/** Interest Universe geometry (GET /api/usermodel/universe): world coordinates, cached per profile revision on the
+ *  server. Ids and coordinates only: names, descriptions and states come from the User Model itself. */
+export interface UniverseNode { interest_id: string; x: number; y: number; r: number; category: Category }
+export interface UniverseRecord {
+  evidence_id: string
+  interest_id: string
+  kind: string
+  days: number // active days of the record
+  plays?: number // recorded plays (one dot each, at most 160 drawn)
+  x: number
+  y: number
+  spread?: number // radius of the record's dot cloud (world units)
+  dots: [number, number][]
+}
+export interface Universe {
+  revision: number
+  algorithm: string
+  from_cache: boolean
+  compute_ms: number
+  nodes: UniverseNode[]
+  records: UniverseRecord[]
+  regions: Partial<Record<Category, [number, number][][]>>
+  cores?: Partial<Record<Category, [number, number][][]>> // inner density contours (texture)
+  anchors: Partial<Record<Category, [number, number, number]>>
+  neighbours: Record<string, string[]>
+}

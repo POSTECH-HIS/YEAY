@@ -205,6 +205,6 @@ def test_api_surface_is_the_term_app():
         "/api/usermodel", "/api/usermodel/edits", "/api/usermodel/interests",
         "/api/usermodel/interests/{interest_id}", "/api/usermodel/interests/{interest_id}/evidence", "/api/usermodel/rebuild",
         "/api/usermodel/rebuild/cancel",
-        "/api/usermodel/takeout", "/api/usermodel/versions", "/api/usermodel/versions/{revision}",
+        "/api/usermodel/takeout", "/api/usermodel/universe", "/api/usermodel/versions", "/api/usermodel/versions/{revision}",
         "/api/voice/status", "/api/voice/ws",
     ])

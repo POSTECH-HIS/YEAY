@@ -264,6 +264,21 @@ export function Dashboard({ route, go, health }: { route: TermRoute; go: (h: str
       window.alert(errorMessage(err))
     }
   }
+  // a recommendation's interest -> its owner's profile, Interest Universe centred on it
+  const openInterest = async (slotRef: string, interestId: string) => {
+    try {
+      await api.activateProfileSlot(slotRef)
+      nav({ tab: 'profile', id: interestId })
+    } catch (err) {
+      window.alert(errorMessage(err))
+    }
+  }
+  // interests the current round's recommendations used, per profile slot (ids are name hashes: the slot decides)
+  const liveUsed = (s?.recommendation?.used_interests ?? []).flatMap((pid) => {
+    const [sp, ...rest] = pid.split(':')
+    const ref = s?.recommendation?.model_versions?.[sp]?.ref
+    return ref && rest.length ? [{ ref, id: rest.join(':') }] : []
+  })
   const explain = (id: string) => {
     void sh.explain(id)
     nav({ tab: 'explain', id })
@@ -307,7 +322,7 @@ export function Dashboard({ route, go, health }: { route: TermRoute; go: (h: str
         <main className="op">
           {route.id && (route.session ?? sid) ? (
             <>
-              <InterestMap sessionId={(route.session ?? sid)!} suggestionId={route.id} />
+              <InterestMap sessionId={(route.session ?? sid)!} suggestionId={route.id} onOpenInterest={(ref, id) => void openInterest(ref, id)} />
               <button type="button" className="btn btn--ghost" onClick={() => { void sh.explain(null); nav({ tab: 'live', id: null }) }}>진행 화면으로</button>
             </>
           ) : (
@@ -332,7 +347,7 @@ export function Dashboard({ route, go, health }: { route: TermRoute; go: (h: str
         </main>
       )}
 
-      {tab === 'profile' && <main className="main main--scroll"><UserModelView /></main>}
+      {tab === 'profile' && <main className="main main--scroll"><UserModelView focus={route.id} liveUsed={liveUsed} /></main>}
       {tab === 'devices' && <main className="op"><Devices currentSession={sid} /></main>}
     </div>
   )

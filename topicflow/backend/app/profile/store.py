@@ -31,6 +31,7 @@ class ProfileStore:
 
         UserModelStore(self.dir).delete()
         shutil.rmtree(self.dir / "profiler_cache", ignore_errors=True)  # model outputs of the interest profiler
+        (self.dir / "universe.json").unlink(missing_ok=True)  # Interest Universe layout cache (ids + coordinates)
         for tmp in self.dir.glob(".takeout-*"):  # an upload interrupted by a crash
             tmp.unlink(missing_ok=True)
         # files of the retired v1 profile / Takeout-extract import, if a slot still has them

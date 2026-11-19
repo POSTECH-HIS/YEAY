@@ -17,7 +17,11 @@ function short(text: string, n = 22) {
   return text.length > n ? `${text.slice(0, n - 1)}…` : text
 }
 
-export function InterestMap({ sessionId, suggestionId }: { sessionId: string; suggestionId: string }) {
+export function InterestMap({ sessionId, suggestionId, onOpenInterest }: {
+  sessionId: string; suggestionId: string
+  /** jump to the used interest in its owner's Interest Universe (profile slot ref, raw interest id) */
+  onOpenInterest?: (slotRef: string, interestId: string) => void
+}) {
   const [data, setData] = useState<{ id: string; e: Explanation } | null>(null)
   const [error, setError] = useState<string | null>(null)
   useEffect(() => {
@@ -79,6 +83,15 @@ export function InterestMap({ sessionId, suggestionId }: { sessionId: string; su
     <div className="im">
       <div className="im-head">
         <h2>왜 “{e.suggestion.topic}”?</h2>
+        {used && owner && onOpenInterest && (() => {
+          const v = e.model_versions?.[owner]
+          const raw = used.id.includes(':') ? used.id.split(':').slice(1).join(':') : used.id
+          return v?.ref && v.kind !== 'demo' ? (
+            <button type="button" className="btn btn--small im-open" onClick={() => onOpenInterest(v.ref!, raw)}>
+              관심사 지도에서 보기 · {owner} 프로필 v{e.people[owner]?.revision_used ?? v.revision ?? '?'}
+            </button>
+          ) : null
+        })()}
         <p>{e.suggestion.explanation ?? (used ? '관심사와 지금 대화의 연결' : '지금 대화에서 이어지는 주제')}
           {e.suggestion.created_at && <span className="im-when"> · {new Date(e.suggestion.created_at).toLocaleTimeString('ko-KR')} 추천{e.suggestion.status === 'replaced' ? ' (지금은 다른 추천으로 바뀜)' : ''}</span>}</p>
       </div>
