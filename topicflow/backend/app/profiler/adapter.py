@@ -31,7 +31,7 @@ from ..usermodel.taxonomy import aliases_of, canonical, engagement_for, interest
 from .culture import ROLLUP_NAME
 from .filtering import FilterConfig
 from .inputs import ExplicitItem
-from .llm import InterestLLM
+from .llm import CHUNK_SIZE, InterestLLM
 from .models import WatchEvent
 from .pipeline import InferenceResult, WriteGuard, infer_interests
 from .schema import Evidence as PEvidence
@@ -174,7 +174,7 @@ def build_user_model(
     if not events and not explicit:
         raise ValueError("no_items")
     res: InferenceResult = infer_interests(events, llm, cache_dir=cache_dir, progress=progress, explicit=explicit,
-                                           chunk_size=60, guard=guard)
+                                           chunk_size=CHUNK_SIZE, guard=guard)
     by_key = {a.evidence_id: a for a in accounts}
     names = {pi.id: pi.name for pi in res.interests}
     rejected_keys = {norm_key(r) for r in (rejected or [])}

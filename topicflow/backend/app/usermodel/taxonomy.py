@@ -10,13 +10,6 @@ from typing import Literal
 
 Category = Literal["hobbies_activities", "entertainment_media", "learning", "cultural", "lifestyle"]
 CATEGORIES: tuple[Category, ...] = ("hobbies_activities", "entertainment_media", "learning", "cultural", "lifestyle")
-CATEGORY_LABELS: dict[str, str] = {
-    "hobbies_activities": "취미·활동",
-    "entertainment_media": "엔터테인먼트·미디어",
-    "learning": "학습",
-    "cultural": "문화적 취향",
-    "lifestyle": "라이프스타일",
-}
 
 EngagementType = Literal["content_consumption", "learning_exploration", "activity_interest", "confirmed_participation", "unknown"]
 ENGAGEMENT_LABELS: dict[str, str] = {
@@ -74,27 +67,6 @@ def canonical(name: str) -> str:
 
 def aliases_of(canon: str) -> list[str]:
     return list(_ALIAS_GROUPS.get(canon, []))
-
-
-# ---- deterministic category seeds (used when the model gives none, and to validate its choice) ----
-CATEGORY_SEEDS: dict[str, Category | tuple[Category, ...]] = {
-    "러닝": "hobbies_activities", "마라톤": "hobbies_activities", "등산": "hobbies_activities",
-    "요리": ("hobbies_activities", "lifestyle"), "사진": ("hobbies_activities", "learning"),
-    "게임": ("hobbies_activities", "entertainment_media"), "헬스·피트니스": "hobbies_activities",
-    "그림": "hobbies_activities", "케이팝": ("cultural", "entertainment_media"),
-    "애니메이션": ("cultural", "entertainment_media"), "J-POP": ("cultural", "entertainment_media"), "한국 드라마": ("cultural", "entertainment_media"),
-    "여행": "lifestyle", "일본 여행": ("lifestyle", "cultural"), "프로그래밍": "learning", "인공지능": "learning",
-    "영어 공부": "learning", "패션": "lifestyle", "인테리어": "lifestyle", "독서": "lifestyle",
-    "음악": "entertainment_media", "영화": "entertainment_media", "축구": ("entertainment_media", "hobbies_activities"),
-    "야구": "entertainment_media", "카페": "lifestyle", "맛집": "lifestyle",
-}
-
-
-def seed_categories(canon: str) -> list[Category]:
-    seed = CATEGORY_SEEDS.get(canon)
-    if seed is None:
-        return []
-    return [seed] if isinstance(seed, str) else list(seed)
 
 
 # ---- sensitive topics: hard filter (never stored as an interest, never recommended) ----

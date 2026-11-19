@@ -1,5 +1,5 @@
 """Ported from feat/interest-profiler (tests/test_filter_aggregate.py, e3bbdc2): the interest profiler engine (app/profiler)."""
-from datetime import date, datetime
+from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 

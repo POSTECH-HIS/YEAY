@@ -28,6 +28,13 @@ def clean_topic(topic: str) -> str:
 # C0/C1 control characters except tab/newline (which are folded to spaces below)
 _CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f​-‏ -‮⁠-⁯﻿]")
 _WHITESPACE = re.compile(r"\s+")
+_NAME_DROP = re.compile(r"[\x00-\x1f\x7f<>]")
+
+
+def clean_name(text: str, limit: int) -> str:
+    """A name a person typed (profile, interest, related topic): no control characters or angle brackets, single
+    spaces, at most `limit` characters."""
+    return _WHITESPACE.sub(" ", _NAME_DROP.sub("", text)).strip()[:limit]
 
 
 def normalize_text(text: str) -> str:

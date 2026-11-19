@@ -4,9 +4,9 @@ Each slot holds that person's User Model (app/usermodel, built by the interest p
 /api/usermodel) and, if connected, the YouTube account token (app/youtube).
 """
 
-import re
 from collections.abc import Awaitable, Callable
 
+from ..text import clean_name
 from ..usermodel.store import UserModelStore
 from .schemas import ProfileOut, ProfileSlotOut
 from .store import ProfileLibrary
@@ -18,10 +18,6 @@ class ProfileSlotNotFound(Exception):
 
 class TooManyProfiles(Exception):
     pass
-
-
-def _clean(text: str, limit: int) -> str:
-    return re.sub(r"\s+", " ", re.sub(r"[\x00-\x1f\x7f]", "", text)).strip()[:limit]
 
 
 class ProfileService:
@@ -47,7 +43,7 @@ class ProfileService:
 
     def create_slot(self, name: str) -> None:
         try:
-            self.library.create(_clean(name, 20) or "프로필")
+            self.library.create(clean_name(name, 20) or "프로필")
         except ValueError:
             raise TooManyProfiles() from None
 
@@ -59,7 +55,7 @@ class ProfileService:
 
     def rename_slot(self, slot_id: str, name: str) -> None:
         try:
-            self.library.rename(slot_id, _clean(name, 20) or "프로필")
+            self.library.rename(slot_id, clean_name(name, 20) or "프로필")
         except KeyError:
             raise ProfileSlotNotFound() from None
 

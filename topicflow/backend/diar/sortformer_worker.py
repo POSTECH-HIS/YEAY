@@ -38,7 +38,6 @@ import argparse
 import glob
 import json
 import logging
-import math
 import os
 import queue
 import struct

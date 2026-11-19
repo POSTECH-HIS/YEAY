@@ -3,7 +3,6 @@ interests reaching the recommender. The backend "restart" is a second app on the
 
 import asyncio
 import json
-import os
 
 from fastapi.testclient import TestClient
 

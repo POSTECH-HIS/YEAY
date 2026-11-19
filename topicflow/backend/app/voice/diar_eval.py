@@ -290,7 +290,7 @@ def main() -> None:
     args = p.parse_args()
     files = args.files or sorted(EVAL_DIR.glob("*.wav"))
     if not files:
-        raise SystemExit(f"no recordings; run scripts/fetch_diar_eval.py or pass WAV files (with .json references)")
+        raise SystemExit("no recordings; run scripts/fetch_diar_eval.py or pass WAV files (with .json references)")
     if args.e2e:
         for f in files:
             print(json.dumps(asyncio.run(run_e2e(args.e2e, args.origin, f, args.speed)), ensure_ascii=False))

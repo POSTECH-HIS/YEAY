@@ -44,13 +44,6 @@ TopCategory = Literal[
     "Lifestyle",              # travel, fashion, food, wellbeing, home
 ]
 TOP_CATEGORIES: tuple[str, ...] = TopCategory.__args__  # type: ignore[attr-defined]
-TOP_CATEGORY_KO = {
-    "Hobbies & Activities": "취미·활동",
-    "Entertainment & Media": "즐겨 보는 콘텐츠",
-    "Learning Interests": "배우고 싶은 주제",
-    "Cultural Affinities": "문화·장르 취향",
-    "Lifestyle": "라이프스타일",
-}
 # Fine label -> top category. Cultural Affinities is never assigned per item:
 # it is built by rolling up items that share a culture (see inference/culture.py),
 # or from music genre/era tastes.

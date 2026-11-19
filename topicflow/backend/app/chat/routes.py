@@ -19,10 +19,11 @@ import json
 from typing import Literal
 
 from fastapi import FastAPI, Path, Query, Request, Response
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..config import Settings
+from ..errors import error, map_errors
 from ..topics import flow
 from ..usermodel.service import UserModelService
 from .devices import OPERATOR_PRINCIPAL, DeviceRegistry, JoinError, Principal
@@ -79,7 +80,6 @@ Viewer = Literal["phone", "operator"]
 STREAM_KEEPALIVE_S = 15.0
 STREAM_MAX_S = 600.0  # a stream ends after this; the client reconnects with ?since=<version>
 MAX_STREAMS = 16
-MAP_INTERESTS = 8  # per participant, besides the ones the suggestion used
 
 
 class BindIn(BaseModel):
@@ -204,21 +204,12 @@ def shared_out(session: Session, debug: bool, viewer: str, voice: dict | None = 
 
 def add_error_handlers(app: FastAPI) -> None:
     """Domain errors -> short machine-readable details (never internals or user input)."""
-    @app.exception_handler(SessionNotFound)
-    async def _not_found(_: Request, __: SessionNotFound):
-        return JSONResponse({"detail": "session_not_found"}, status_code=404)
-
-    @app.exception_handler(SessionEnded)
-    async def _ended(_: Request, __: SessionEnded):
-        return JSONResponse({"detail": "session_ended"}, status_code=409)
-
-    @app.exception_handler(TurnLimitReached)
-    async def _too_many_turns(_: Request, __: TurnLimitReached):
-        return JSONResponse({"detail": "turn_limit_reached"}, status_code=409)
-
-    @app.exception_handler(InvalidTurn)
-    async def _invalid_turn(_: Request, exc: InvalidTurn):
-        return JSONResponse({"detail": exc.reason}, status_code=422)
+    map_errors(app, {
+        SessionNotFound: ("session_not_found", 404),
+        SessionEnded: ("session_ended", 409),
+        TurnLimitReached: ("turn_limit_reached", 409),
+        InvalidTurn: (lambda exc: exc.reason, 422),
+    })
 
 
 def add_shared_routes(app: FastAPI, service: ConversationService, usermodel: UserModelService, settings: Settings,
@@ -377,7 +368,7 @@ def add_shared_routes(app: FastAPI, service: ConversationService, usermodel: Use
         else:
             slot = next((x for x in profiles() if x["id"] == body.ref), None)
             if slot is None:
-                return JSONResponse({"detail": "unknown_profile" if usermodel.enabled else "profiles_disabled"}, status_code=404)  # type: ignore[return-value]
+                return error("unknown_profile" if usermodel.enabled else "profiles_disabled", 404)  # type: ignore[return-value]
             p = Participant(speaker=speaker, kind=slot["kind"], ref=slot["id"], label=slot["name"],
                             source=SlotSource(usermodel, slot["id"], slot["name"]))
         session.participants[speaker] = p  # type: ignore[index]
@@ -399,7 +390,7 @@ def add_shared_routes(app: FastAPI, service: ConversationService, usermodel: Use
         session = service.open(session_id)
         live = voice.sessions.get(body.voice_session_id) if voice is not None else None
         if bridge is None or live is None:
-            return JSONResponse({"detail": "voice_session_not_found"}, status_code=404)  # type: ignore[return-value]
+            return error("voice_session_not_found", 404)  # type: ignore[return-value]
         bridge.attach(session.id, body.voice_session_id, live.diarizer is not None)
         store.db.event(session_id, "recording", body.voice_session_id[:12])
         return sout(session, viewer)
@@ -409,7 +400,7 @@ def add_shared_routes(app: FastAPI, service: ConversationService, usermodel: Use
         session = service.open(session_id)
         result = bridge.start_enrollment(session.id, body.participant) if bridge is not None else {"error": "voice_not_attached"}
         if "error" in result:
-            return JSONResponse({"detail": result["error"]}, status_code=409)  # type: ignore[return-value]
+            return error(result["error"], 409)  # type: ignore[return-value]
         return sout(session, viewer)
 
     @app.delete("/api/shared/{session_id}/enroll", response_model=SessionOut, responses=errors)
@@ -452,7 +443,7 @@ def add_shared_routes(app: FastAPI, service: ConversationService, usermodel: Use
             """Operator: a QR join token (+ fallback code) for this open session. Does not change the active session or
             create one; a new token cancels the session's previous unused one."""
             if settings.access_token is None:
-                return JSONResponse({"detail": "auth_not_configured"}, status_code=409)  # type: ignore[return-value]
+                return error("auth_not_configured", 409)  # type: ignore[return-value]
             service.open(session_id)  # 404 / 409 for unknown or ended sessions
             token, code, expires_at = devices.issue_join(session_id)
             store.db.event(session_id, "join_token")
@@ -472,13 +463,13 @@ def add_shared_routes(app: FastAPI, service: ConversationService, usermodel: Use
             phone keeps it). Single use, short-lived; wrong attempts are rate-limited. Never creates or switches a
             session."""
             if (body.token is None) == (body.code is None):
-                return JSONResponse({"detail": "invalid_request"}, status_code=422)  # type: ignore[return-value]
+                return error("invalid_request", 422)  # type: ignore[return-value]
             if not devices.join_allowed():
-                return JSONResponse({"detail": "too_many_attempts"}, status_code=429)  # type: ignore[return-value]
+                return error("too_many_attempts", 429)  # type: ignore[return-value]
             try:
                 p, token = devices.join(token=body.token, code=body.code, label=body.label, session_open=session_open)
             except JoinError as exc:
-                return JSONResponse({"detail": f"join_{exc.reason}"}, status_code=JOIN_ERRORS[exc.reason])  # type: ignore[return-value]
+                return error(f"join_{exc.reason}", JOIN_ERRORS[exc.reason])  # type: ignore[return-value]
             store.db.event(p.session_id or "", "mobile_joined", p.device_id)
             return {"device_id": p.device_id, "device_token": token, "label": p.label, "session_id": p.session_id,
                     "role": p.role, "expires_at": p.expires_at}
@@ -513,7 +504,7 @@ def add_shared_routes(app: FastAPI, service: ConversationService, usermodel: Use
         async def revoke_device(device_id: str = Path(pattern=r"^[a-f0-9]{12}$")) -> Response:
             """Operator: disconnect a phone. Its token stops working at once; its event stream and microphone end."""
             if not devices.revoke(device_id):
-                return JSONResponse({"detail": "device_not_found"}, status_code=404)  # type: ignore[return-value]
+                return error("device_not_found", 404)  # type: ignore[return-value]
             return Response(status_code=204)
 
     # ---- event stream ----
@@ -525,7 +516,7 @@ def add_shared_routes(app: FastAPI, service: ConversationService, usermodel: Use
         last version it saw and gets the current state at once if anything changed meanwhile."""
         store.get(session_id)  # 404 before the stream starts
         if streams["open"] >= MAX_STREAMS:
-            return JSONResponse({"detail": "too_many_streams"}, status_code=429)
+            return error("too_many_streams", 429)
 
         who = principal(request)
 

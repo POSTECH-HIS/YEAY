@@ -3,9 +3,10 @@
 The User Model itself (import, interests, evidence, edits) is under /api/usermodel (app/usermodel/routes.py).
 """
 
-from fastapi import FastAPI, Path, Request
+from fastapi import FastAPI, Path
 from fastapi.responses import JSONResponse
 
+from ..errors import error, map_errors
 from .schemas import ProfileOut, ProfileSlotIn
 from .service import ProfileService, ProfileSlotNotFound, TooManyProfiles
 
@@ -13,16 +14,10 @@ PROFILE_ID = Path(pattern=r"^[a-f0-9]{8}$")
 
 
 def add_profile_routes(app: FastAPI, profiles: ProfileService) -> None:
-    @app.exception_handler(ProfileSlotNotFound)
-    async def _no_slot(_: Request, __: ProfileSlotNotFound):
-        return JSONResponse({"detail": "profile_not_found"}, status_code=404)
-
-    @app.exception_handler(TooManyProfiles)
-    async def _too_many(_: Request, __: TooManyProfiles):
-        return JSONResponse({"detail": "too_many_profiles"}, status_code=409)
+    map_errors(app, {ProfileSlotNotFound: ("profile_not_found", 404), TooManyProfiles: ("too_many_profiles", 409)})
 
     def disabled() -> JSONResponse:
-        return JSONResponse({"detail": "profile_disabled"}, status_code=403)
+        return error("profile_disabled", 403)
 
     @app.get("/api/profile", response_model=ProfileOut)
     async def get_profile():

@@ -14,9 +14,10 @@ import re
 from datetime import datetime, timezone
 
 from fastapi import FastAPI, Query
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..errors import error
 from ..usermodel.service import Busy, UserModelService
 from ..usermodel.sources import SourceError
 from .collect import CollectError, collect
@@ -37,9 +38,6 @@ class StartIn(BaseModel):
 def add_youtube_routes(app: FastAPI, oauth: OAuthService, usermodel: UserModelService) -> None:
     lib = usermodel.library
     syncing: set[str] = set()
-
-    def err(code: str, status: int = 409) -> JSONResponse:
-        return JSONResponse({"detail": code}, status_code=status)
 
     def slot_ids() -> set[str]:
         return {s["id"] for s in lib.slots()}
@@ -109,19 +107,19 @@ def add_youtube_routes(app: FastAPI, oauth: OAuthService, usermodel: UserModelSe
     @app.post("/api/oauth/youtube/start")
     async def start(body: StartIn) -> dict:
         if not usermodel.enabled:
-            return err("profile_disabled", 403)
+            return error("profile_disabled", 403)
         slot = body.slot_id
         if slot is None:
             try:
                 slot = lib.create((body.name or "").strip() or f"프로필 {len(lib.slots()) + 1}")["id"]
             except ValueError:
-                return err("too_many_profiles")
+                return error("too_many_profiles", 409)
         elif slot not in slot_ids():
-            return err("profile_not_found", 404)
+            return error("profile_not_found", 404)
         try:
             url = oauth.start(slot, body.return_to if RETURN_TO.match(body.return_to) else "#profile")
         except OAuthError as exc:
-            return err(exc.code)
+            return error(exc.code, 409)
         return {"auth_url": url, "slot_id": slot}
 
     @app.get("/api/oauth/youtube/callback", include_in_schema=False)
@@ -150,11 +148,11 @@ def add_youtube_routes(app: FastAPI, oauth: OAuthService, usermodel: UserModelSe
     @app.post("/api/oauth/youtube/{slot_id}/sync")
     async def resync(slot_id: str) -> dict:
         if not usermodel.enabled:
-            return err("profile_disabled", 403)
+            return error("profile_disabled", 403)
         if slot_id not in slot_ids():
-            return err("profile_not_found", 404)
+            return error("profile_not_found", 404)
         if slot_id in syncing:
-            return err("sync_in_progress")
+            return error("sync_in_progress", 409)
         result = await sync(slot_id)
         return {**status(slot_id), "result": result}
 
@@ -163,9 +161,9 @@ def add_youtube_routes(app: FastAPI, oauth: OAuthService, usermodel: UserModelSe
         """Revokes the grant at Google and deletes the token. erase=true also deletes the records read through the
         connection (the interests are rebuilt from the Takeout history if there is one, otherwise deleted)."""
         if not usermodel.enabled:
-            return err("profile_disabled", 403)
+            return error("profile_disabled", 403)
         if slot_id not in slot_ids():
-            return err("profile_not_found", 404)
+            return error("profile_not_found", 404)
         revocation = await oauth.revoke(tokens(slot_id))
         erased = await usermodel.erase_account_records(slot_id) if erase else None
         log.info("youtube disconnect: google=%s erase=%s result=%s", revocation, erase, erased)

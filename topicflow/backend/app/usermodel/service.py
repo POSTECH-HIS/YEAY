@@ -25,9 +25,10 @@ from pydantic import BaseModel
 from ..profile.store import ProfileLibrary
 from ..profiler.adapter import ENGINE, build_user_model, event_rows
 from ..profiler.filtering import FilterConfig
-from ..profiler.pipeline import WriteGuard
 from ..profiler.llm import Cancelled, InferenceError, InterestLLM, LLMUnavailable, OllamaInterestLLM
+from ..profiler.pipeline import WriteGuard
 from ..profiler.upload import UploadError, read_takeout
+from ..text import clean_name
 from . import confidence as conf
 from .schemas import Evidence, Interest, InterestCreate, InterestPatch, UserModel
 from .sources import SourceError
@@ -112,10 +113,6 @@ class ProfileEngine:
             return self.llm_factory(cancel)
         return OllamaInterestLLM(self.base_url, self.model, timeout=self.timeout_s, cancel=cancel,
                                  concurrency=self.concurrency)
-
-
-def _clean(text: str, limit: int) -> str:
-    return re.sub(r"\s+", " ", re.sub(r"[\x00-\x1f\x7f<>]", "", text)).strip()[:limit]
 
 
 def _now() -> datetime:
@@ -414,7 +411,7 @@ class UserModelService:
         fields = patch.model_dump(exclude_none=True)
         edited = set(interest.user_edited_fields)
         if patch.canonical_name is not None:
-            name = _clean(patch.canonical_name, 40)
+            name = clean_name(patch.canonical_name, 40)
             if not name or sensitive_reason(name):
                 raise Rejected()
             interest.canonical_name = name
@@ -423,7 +420,7 @@ class UserModelService:
             interest.categories = list(dict.fromkeys(patch.categories))
             edited.add("categories")
         if patch.related_topics is not None:
-            interest.related_topics = [t for t in dict.fromkeys(_clean(t, 30) for t in patch.related_topics) if t and not sensitive_reason(t)][:12]
+            interest.related_topics = [t for t in dict.fromkeys(clean_name(t, 30) for t in patch.related_topics) if t and not sensitive_reason(t)][:12]
             edited.add("related_topics")
         if patch.status is not None:  # "disabled" = 숨기기: correct, but not to be used for recommendations
             interest.status = patch.status
@@ -454,7 +451,7 @@ class UserModelService:
 
     def add_interest(self, body: InterestCreate) -> UserModel:
         model, store = self._require()
-        name = canonical(_clean(body.canonical_name, 40))
+        name = canonical(clean_name(body.canonical_name, 40))
         if not name or sensitive_reason(name):
             raise Rejected()
         if any(norm_key(i.canonical_name) == norm_key(name) for i in model.interests):
@@ -462,7 +459,7 @@ class UserModelService:
         now = _now()
         interest = Interest(
             interest_id=interest_id_for("manual:" + name), canonical_name=name, categories=list(dict.fromkeys(body.categories)),
-            related_topics=[t for t in dict.fromkeys(_clean(t, 30) for t in body.related_topics) if t and not sensitive_reason(t)][:12],
+            related_topics=[t for t in dict.fromkeys(clean_name(t, 30) for t in body.related_topics) if t and not sensitive_reason(t)][:12],
             confidence=conf.CONFIRMED_FLOOR, user_confirmed=True, validation="confirmed", validated_at=now, origin="manual",
             engagement_type="confirmed_participation" if body.participation_confirmed else "unknown",
             inferred_at=now, updated_at=now,

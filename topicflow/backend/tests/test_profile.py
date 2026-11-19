@@ -164,3 +164,9 @@ def test_v1_layout_still_moves_into_a_slot_but_needs_a_new_takeout_upload(tmp_pa
         um.rebuild()
     asyncio.run(um.delete_data())
     assert not extract.exists()  # "데이터 삭제" removes the old file too
+
+
+def test_typed_names_drop_control_characters_and_angle_brackets():
+    from app.text import clean_name
+    assert clean_name("  사람\x00 <A>\n  B ", 20) == "사람 A B"
+    assert clean_name("가" * 30, 20) == "가" * 20

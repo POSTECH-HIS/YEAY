@@ -99,10 +99,6 @@ class ProfileLibrary:
     def store(self, slot_id: str) -> ProfileStore:
         return ProfileStore(self.dir / "profiles" / slot_id)
 
-    def active_store(self) -> ProfileStore | None:
-        active = self.active_id()
-        return self.store(active) if active else None
-
     def create(self, name: str) -> dict:
         index = self._load()
         if len(index["profiles"]) >= self.MAX_PROFILES:
