@@ -1,16 +1,18 @@
 // Interest Universe: the operator's map of one profile. Fixed categories are the coloured regions; inside a region,
 // related interests sit close together; every small dot is one day on which a stored evidence record was watched or
 // played (a real observation, never generated). Geometry comes precomputed from the server (cached per revision);
-// this component only draws it: one canvas for regions, dots, links, nodes and labels (no React work during pan /
-// zoom), DOM for the controls. Hidden and rejected interests are not part of the universe.
+// this component owns the data, view state and input; painting is usermodel/universePaint.ts (one canvas, no React
+// work during pan / zoom), geometry usermodel/universe.ts; DOM for the controls. Hidden and rejected interests are not
+// part of the universe.
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { api, errorMessage, type Category, type Universe, type UniverseNode, type UserInterest } from '../../api/client'
 import {
-  CATEGORY_VAR, MAX_K, bounds, centreOn, clampK, easeInOut, fit, hit, labelBudget, lerpTransform, placeLabels,
-  regionTitleAt, toWorld, withAlpha, zoomAt, type Box, type PlacedLabel, type Transform,
+  CATEGORY_VAR, MAX_K, bounds, centreOn, clampK, easeInOut, fit, lerpTransform, nodeAt, recordAt, rollupLinks, toWorld,
+  zoomAt, type PlacedLabel, type Transform,
 } from '../../usermodel/universe'
-import { CATEGORY_LABEL, CATEGORY_ORDER, EVIDENCE_KIND_LABEL, STATE_LABEL, interestState, usableNow } from '../../usermodel/view'
+import { paintMinimap, paintUniverse, type Scene, type View } from '../../usermodel/universePaint'
+import { CATEGORY_LABEL, CATEGORY_ORDER, EVIDENCE_KIND_LABEL, STATE_LABEL, interestState } from '../../usermodel/view'
 
 type Props = {
   interests: UserInterest[]
@@ -21,11 +23,6 @@ type Props = {
   onNeighbours?: (n: Record<string, string[]>) => void
   focus?: string | null // e.g. the interest a recommendation used: centred once when it arrives
   highlight?: string[] // interests used by live recommendations
-}
-
-/** Node radius on screen: grows slower than the zoom, so dots and labels keep the room around it. */
-function nodeR(r: number, k: number): number {
-  return Math.max(3.5, Math.min(24, r * Math.pow(k, 0.6) * 0.62))
 }
 
 const MINI_W = 196
@@ -74,20 +71,7 @@ export function InterestUniverse({ interests, revision, min, selected, onSelect,
     return c
   }, [nodes])
   // roll-up -> members (by name / alias), the only links drawn
-  const links = useMemo(() => {
-    const key = (s: string) => s.toLowerCase().replace(/[\s\-·_]+/g, '')
-    const byName = new Map<string, string>()
-    for (const n of nodes) {
-      const i = byId.get(n.interest_id)!
-      for (const name of [i.canonical_name, ...(i.aliases ?? [])]) if (!byName.has(key(name))) byName.set(key(name), n.interest_id)
-    }
-    const out: [string, string][] = []
-    for (const n of nodes) for (const m of byId.get(n.interest_id)!.includes ?? []) {
-      const to = byName.get(key(m))
-      if (to && to !== n.interest_id) out.push([n.interest_id, to])
-    }
-    return out
-  }, [nodes, byId])
+  const links = useMemo(() => rollupLinks(nodes.map((n) => byId.get(n.interest_id)!)), [nodes, byId])
   const world = useMemo(() => bounds([
     ...nodes, ...(u?.records ?? []).map((r) => ({ x: r.x, y: r.y, r: (r.spread ?? 2.4 * Math.sqrt(r.dots.length)) + 6 })),
     ...Object.values(u?.regions ?? {}).flatMap((rings) => (rings ?? []).flatMap((ring) => ring.map(([x, y]) => ({ x, y })))),
@@ -97,7 +81,7 @@ export function InterestUniverse({ interests, revision, min, selected, onSelect,
     return (i.support_days ?? i.evidence_count) + (i.includes?.length ? 1000 : 0) + (i.validation === 'confirmed' ? 50 : 0)
   }, [byId])
 
-  // ---- drawing ----
+  // ---- drawing (usermodel/universePaint.ts) ----
   const colors = useRef<Record<string, string>>({})
   const readColors = useCallback(() => {
     const cs = getComputedStyle(document.documentElement)
@@ -107,258 +91,21 @@ export function InterestUniverse({ interests, revision, min, selected, onSelect,
     c.font = getComputedStyle(document.body).fontFamily || 'sans-serif'
     colors.current = c
   }, [])
-
-  // ---- minimap ----
+  const scene = useMemo<Scene | null>(() => (u ? { u, nodes, nodeById, byId, links, counts, min, priority } : null),
+    [u, nodes, nodeById, byId, links, counts, min, priority])
   const miniT = useRef<Transform>({ k: 1, x: 0, y: 0 })
-  const drawMini = useCallback(() => {
-    const cv = mini.current
-    if (!cv || !u) return
-    const ctx = cv.getContext('2d')
-    if (!ctx) return
-    const dpr = window.devicePixelRatio || 1
-    const col = colors.current
-    const mt = fit(world, MINI_W, MINI_H, 8)
-    miniT.current = mt
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    ctx.clearRect(0, 0, MINI_W, MINI_H)
-    ctx.fillStyle = col['--surface'] || '#fff'
-    ctx.fillRect(0, 0, MINI_W, MINI_H)
-    ctx.save(); ctx.translate(mt.x, mt.y); ctx.scale(mt.k, mt.k)
-    for (const cat of CATEGORY_ORDER) {
-      const rings = u.regions[cat]
-      if (!rings) continue
-      ctx.globalAlpha = alpha.current[cat] ?? 1
-      ctx.beginPath()
-      for (const ring of rings) { ring.forEach(([x, y], n) => (n ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath() }
-      ctx.fillStyle = withAlpha(col[cat], 0.22); ctx.fill()
-    }
-    for (const n of nodes) {
-      ctx.globalAlpha = alpha.current[n.category] ?? 1
-      ctx.beginPath(); ctx.arc(n.x, n.y, Math.max(n.r * 0.7, 2.2 / mt.k), 0, Math.PI * 2)
-      ctx.fillStyle = col[n.category]; ctx.fill()
-    }
-    ctx.restore()
-    ctx.globalAlpha = 1
-    const tr = t.current
-    const [wx0, wy0] = toWorld(tr, 0, 0)
-    const [wx1, wy1] = toWorld(tr, size.current.w, size.current.h)
-    const x = wx0 * mt.k + mt.x, y = wy0 * mt.k + mt.y
-    ctx.lineWidth = 1.5
-    ctx.strokeStyle = col['--text'] || '#16181d'
-    ctx.fillStyle = 'rgba(59, 91, 219, 0.06)'
-    ctx.beginPath(); ctx.rect(x, y, (wx1 - wx0) * mt.k, (wy1 - wy0) * mt.k); ctx.fill(); ctx.stroke()
-  }, [u, nodes, world])
 
   const draw = useCallback(() => {
     frame.current = null
-    const cv = canvas.current
-    if (!cv || !u) return
-    const ctx = cv.getContext('2d')
-    if (!ctx) return
+    const ctx = canvas.current?.getContext('2d')
+    if (!ctx || !scene) return
     const dpr = window.devicePixelRatio || 1
-    const { w, h } = size.current
-    const tr = t.current
-    const col = colors.current
-    const sel = selected
-    const hov = hoverRef.current
-    const focusSet = new Set<string>()
-    if (sel) { focusSet.add(sel); for (const [a, b] of links) { if (a === sel) focusSet.add(b); if (b === sel) focusSet.add(a) } }
-    const lit = new Set(highlight)
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    ctx.clearRect(0, 0, w, h)
-    ctx.fillStyle = col['--surface'] || '#fff'
-    ctx.fillRect(0, 0, w, h)
-    const A = (cat: string) => alpha.current[cat] ?? 1
-
-    ctx.save()
-    ctx.translate(tr.x, tr.y)
-    ctx.scale(tr.k, tr.k)
-    // regions: soft fill, a glow inside the border, a thin border
-    for (const cat of CATEGORY_ORDER) {
-      const rings = u.regions[cat]
-      if (!rings || !rings.length || A(cat) < 0.01) continue
-      const path = new Path2D()
-      for (const ring of rings) {
-        ring.forEach(([x, y], n) => (n ? path.lineTo(x, y) : path.moveTo(x, y)))
-        path.closePath()
-      }
-      ctx.globalAlpha = A(cat)
-      ctx.fillStyle = withAlpha(col[cat], 0.075)
-      ctx.fill(path)
-      ctx.save()
-      ctx.clip(path)
-      ctx.lineWidth = 26 / tr.k
-      ctx.strokeStyle = withAlpha(col[cat], 0.07)
-      ctx.stroke(path)
-      ctx.lineWidth = 10 / tr.k
-      ctx.strokeStyle = withAlpha(col[cat], 0.08)
-      ctx.stroke(path)
-      ctx.restore()
-      ctx.lineWidth = 1.2 / tr.k
-      ctx.strokeStyle = withAlpha(col[cat], 0.42)
-      ctx.stroke(path)
-      const cores = u.cores?.[cat]
-      if (cores?.length) { // where the evidence clouds are thick: a slightly deeper tint and a hairline, like contours
-        const core = new Path2D()
-        for (const ring of cores) { ring.forEach(([x, y], n) => (n ? core.lineTo(x, y) : core.moveTo(x, y))); core.closePath() }
-        ctx.fillStyle = withAlpha(col[cat], 0.06)
-        ctx.fill(core)
-        ctx.lineWidth = 0.8 / tr.k
-        ctx.strokeStyle = withAlpha(col[cat], 0.16)
-        ctx.stroke(core)
-      }
-    }
-    ctx.globalAlpha = 1
-    // roll-up links: faint; strong for the selected / hovered interest
-    for (const [a, b] of links) {
-      const na = nodeById.get(a), nb = nodeById.get(b)
-      if (!na || !nb) continue
-      const on = sel === a || sel === b || hov === a || hov === b
-      const fade = Math.min(A(na.category), A(nb.category))
-      if (fade < 0.01) continue
-      ctx.globalAlpha = fade * (on ? 0.8 : 0.035)
-      ctx.strokeStyle = col[na.category]
-      ctx.lineWidth = (on ? 1.6 : 1) / tr.k
-      const mx = (na.x + nb.x) / 2, my = (na.y + nb.y) / 2
-      const dx = nb.x - na.x, dy = nb.y - na.y
-      ctx.beginPath()
-      ctx.moveTo(na.x, na.y)
-      ctx.quadraticCurveTo(mx - dy * 0.18, my + dx * 0.18, nb.x, nb.y)
-      ctx.stroke()
-    }
-    // evidence dots, batched per category (one path per colour)
-    const dotR = Math.min(3.4, Math.max(1.4, 1.5 * Math.sqrt(tr.k))) / tr.k
-    for (const cat of CATEGORY_ORDER) {
-      if (A(cat) < 0.01) continue
-      for (const pass of [0, 1]) { // 0: background dots, 1: dots of the selected / hovered interest
-        ctx.beginPath()
-        let any = false
-        for (const r of u.records) {
-          const n = nodeById.get(r.interest_id)
-          if (!n || n.category !== cat) continue
-          const strong = r.interest_id === sel || r.interest_id === hov
-          if ((pass === 1) !== strong) continue
-          for (const [x, y] of r.dots) { ctx.moveTo(x + dotR, y); ctx.arc(x, y, dotR, 0, Math.PI * 2) }
-          any = true
-        }
-        if (!any) continue
-        ctx.globalAlpha = A(cat) * (pass ? 0.95 : sel ? 0.28 : 0.55)
-        ctx.fillStyle = col[cat]
-        ctx.fill()
-      }
-    }
-    ctx.globalAlpha = 1
-    ctx.restore()
-
-    // nodes (screen space, so outlines stay crisp)
-    for (const n of nodes) {
-      const a = A(n.category)
-      if (a < 0.01) continue
-      const i = byId.get(n.interest_id)!
-      const st = interestState(i)
-      const sx = n.x * tr.k + tr.x, sy = n.y * tr.k + tr.y
-      if (sx < -60 || sy < -60 || sx > w + 60 || sy > h + 60) continue
-      const r = nodeR(n.r, tr.k)
-      const dim = sel !== null && !focusSet.has(n.interest_id)
-      ctx.globalAlpha = a * (dim ? 0.35 : 1)
-      const c = col[n.category]
-      if (lit.has(n.interest_id)) { // used by a live recommendation
-        ctx.beginPath(); ctx.arc(sx, sy, r + 9, 0, Math.PI * 2)
-        ctx.fillStyle = withAlpha(c, 0.18); ctx.fill()
-      }
-      if (n.interest_id === sel || n.interest_id === hov) {
-        ctx.beginPath(); ctx.arc(sx, sy, r + 6, 0, Math.PI * 2)
-        ctx.fillStyle = withAlpha(c, n.interest_id === sel ? 0.28 : 0.16); ctx.fill()
-      }
-      ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2)
-      ctx.fillStyle = col['--surface'] || '#fff'; ctx.fill()
-      ctx.fillStyle = withAlpha(c, st === 'confirmed' ? 0.95 : usableNow(i, min) ? 0.62 : 0.3)
-      ctx.fill()
-      ctx.lineWidth = i.includes?.length ? 2.4 : 1.6
-      ctx.strokeStyle = c
-      if (st === 'unsure') ctx.setLineDash([3, 3])
-      ctx.stroke()
-      ctx.setLineDash([])
-      if (i.includes?.length) { // roll-ups: an inner ring
-        ctx.beginPath(); ctx.arc(sx, sy, r * 0.55, 0, Math.PI * 2)
-        ctx.strokeStyle = col['--surface'] || '#fff'; ctx.lineWidth = 1.4; ctx.stroke()
-      }
-    }
-    ctx.globalAlpha = 1
-
-    // category titles at the overview
-    const rel = tr.k / Math.max(fitT.current.k, 1e-6)
-    if (rel < 2.2) {
-      const titles: Box[] = []
-      for (const cat of CATEGORY_ORDER) {
-        const rings = u.regions[cat]
-        if (!rings?.length || A(cat) < 0.01) continue
-        const at = regionTitleAt(rings)
-        if (!at) continue
-        const sx = at.x * tr.k + tr.x, sy = at.y * tr.k + tr.y - 10
-        ctx.globalAlpha = A(cat) * Math.max(0, Math.min(1, (2.2 - rel) / 0.8)) * 0.9
-        ctx.font = `700 13px ${col.font}`
-        ctx.textAlign = 'center'
-        ctx.textBaseline = 'bottom'
-        ctx.fillStyle = col[cat]
-        const title = `${CATEGORY_LABEL[cat as Category]} · ${counts[cat as Category] ?? 0}`
-        const tw = ctx.measureText(title).width
-        let box: Box = { x: sx - tw / 2, y: sy - 16, w: tw, h: 16 }
-        for (let shift = 0; shift < 5 && titles.some((b) => b.x < box.x + box.w + 8 && box.x < b.x + b.w + 8 && b.y < box.y + box.h && box.y < b.y + b.h); shift++) {
-          box = { ...box, y: box.y - 18 } // stack a colliding title above the other one
-        }
-        titles.push(box)
-        ctx.fillText(title, sx, box.y + 16)
-      }
-      ctx.globalAlpha = 1
-    }
-
-    // labels: white boxes with a category marker, placed without overlaps; density follows the zoom
-    const strongFont = `600 12.5px ${col.font}`
-    const weakFont = `500 11.5px ${col.font}`
-    const ranked = [...nodes].filter((n) => A(n.category) > 0.5).sort((a, b) => priority(b) - priority(a))
-    const top = new Set(ranked.slice(0, 6).map((n) => n.interest_id))
-    const cands = ranked.map((n) => {
-      const i = byId.get(n.interest_id)!
-      const name = i.canonical_name.length > 18 ? `${i.canonical_name.slice(0, 17)}…` : i.canonical_name
-      ctx.font = top.has(n.interest_id) ? strongFont : weakFont
-      const r = nodeR(n.r, tr.k)
-      return { id: n.interest_id, name, sx: n.x * tr.k + tr.x, sy: n.y * tr.k + tr.y, r, w: ctx.measureText(name).width + 26, h: top.has(n.interest_id) ? 24 : 21,
-        priority: priority(n), forced: n.interest_id === sel || n.interest_id === hov || focusSet.has(n.interest_id) && !!sel }
-    })
-    const viewport: Box = { x: 4, y: 4, w: w - 8, h: h - 8 }
-    const placed = placeLabels(cands, labelBudget(tr.k, fitT.current.k, cands.length), viewport, cands.map((c) => ({ sx: c.sx, sy: c.sy, r: c.r })))
-    labelsRef.current = placed
-    const candBy = new Map(cands.map((c) => [c.id, c]))
-    for (const p of placed) {
-      const c = candBy.get(p.id)!
-      const n = nodeById.get(p.id)!
-      const dim = sel !== null && !focusSet.has(p.id)
-      ctx.globalAlpha = dim ? 0.45 : 1
-      const { x, y, w: bw, h: bh } = p.box
-      ctx.save()
-      ctx.shadowColor = 'rgba(16, 24, 40, 0.14)'
-      ctx.shadowBlur = 8
-      ctx.shadowOffsetY = 2
-      ctx.beginPath()
-      ctx.roundRect(x, y, bw, bh, 7)
-      ctx.fillStyle = col['--surface'] || '#fff'
-      ctx.fill()
-      ctx.restore()
-      ctx.lineWidth = p.id === sel ? 1.6 : 1
-      ctx.strokeStyle = p.id === sel ? col[n.category] : col['--border'] || '#e3e6eb'
-      ctx.beginPath(); ctx.roundRect(x, y, bw, bh, 7); ctx.stroke()
-      ctx.beginPath(); ctx.arc(x + 11, y + bh / 2, 3.6, 0, Math.PI * 2)
-      ctx.fillStyle = col[n.category]; ctx.fill()
-      ctx.font = top.has(p.id) ? strongFont : weakFont
-      ctx.textAlign = 'left'
-      ctx.textBaseline = 'middle'
-      ctx.fillStyle = col['--text'] || '#16181d'
-      ctx.fillText(c.name, x + 19, y + bh / 2 + 0.5)
-    }
-    ctx.globalAlpha = 1
-    drawMini()
-  }, [u, nodes, nodeById, byId, links, selected, highlight, min, priority, counts, drawMini])
+    const view: View = { t: t.current, fitK: fitT.current.k, ...size.current, selected, hovered: hoverRef.current, highlight,
+      alpha: alpha.current, colors: colors.current }
+    labelsRef.current = paintUniverse(ctx, dpr, scene, view)
+    const mctx = mini.current?.getContext('2d')
+    if (mctx) miniT.current = paintMinimap(mctx, dpr, MINI_W, MINI_H, world, scene, view)
+  }, [scene, world, selected, highlight])
 
   const drawRef = useRef(draw)
   useLayoutEffect(() => { drawRef.current = draw }) // animations and input always draw with the latest selection / data
@@ -467,6 +214,7 @@ export function InterestUniverse({ interests, revision, min, selected, onSelect,
       return { x: e.clientX - r.left, y: e.clientY - r.top }
     }
     const stop = () => { if (anim.current !== null) { cancelAnimationFrame(anim.current); anim.current = null } }
+    const shown = () => nodes.filter((n) => (alpha.current[n.category] ?? 1) > 0.5) // nodes of categories not filtered out
     const onWheel = (e: WheelEvent) => {
       e.preventDefault()
       stop()
@@ -510,14 +258,12 @@ export function InterestUniverse({ interests, revision, min, selected, onSelect,
       }
       // hover (mouse only)
       const [wx, wy] = toWorld(t.current, p.x, p.y)
-      const visible = nodes.filter((n) => (alpha.current[n.category] ?? 1) > 0.5)
-      const n = hit(visible.map((v) => ({ ...v, r: nodeR(v.r, t.current.k) / t.current.k })), wx, wy, 4 / t.current.k)
+      const n = nodeAt(shown(), t.current.k, wx, wy, 4)
       const id = n?.interest_id ?? null
       if (id !== hoverRef.current) { hoverRef.current = id; schedule() }
       if (n) { setHover({ kind: 'node', id: n.interest_id, sx: p.x, sy: p.y, maxX: size.current.w - 230 }); cv.style.cursor = 'pointer'; return }
       // a record's dot cloud: kind and number of days only (titles stay in the detail panel)
-      const rec = u?.records.find((r) => (alpha.current[nodeById.get(r.interest_id)?.category ?? ''] ?? 1) > 0.5
-        && Math.hypot(r.x - wx, r.y - wy) <= (r.spread ?? 2.4 * Math.sqrt(r.dots.length)) * 0.8 + 3 / t.current.k)
+      const rec = recordAt((u?.records ?? []).filter((r) => (alpha.current[nodeById.get(r.interest_id)?.category ?? ''] ?? 1) > 0.5), t.current.k, wx, wy)
       if (rec) {
         setHover({ kind: 'record', evidence: rec.evidence_id, interest: rec.interest_id, label: EVIDENCE_KIND_LABEL[rec.kind as keyof typeof EVIDENCE_KIND_LABEL] ?? '기록', days: rec.days, plays: rec.plays ?? rec.days, sx: p.x, sy: p.y, maxX: size.current.w - 230 })
         cv.style.cursor = 'pointer'
@@ -533,10 +279,9 @@ export function InterestUniverse({ interests, revision, min, selected, onSelect,
         if (!down.moved) {
           const p = local(e)
           const [wx, wy] = toWorld(t.current, p.x, p.y)
-          const visible = nodes.filter((n) => (alpha.current[n.category] ?? 1) > 0.5)
-          const n = hit(visible.map((v) => ({ ...v, r: nodeR(v.r, t.current.k) / t.current.k })), wx, wy, (e.pointerType === 'touch' ? 14 : 4) / t.current.k)
+          const n = nodeAt(shown(), t.current.k, wx, wy, e.pointerType === 'touch' ? 14 : 4)
           const label = labelsRef.current.find((l) => p.x >= l.box.x && p.x <= l.box.x + l.box.w && p.y >= l.box.y && p.y <= l.box.y + l.box.h)
-          const rec = !n && !label ? u?.records.find((r) => Math.hypot(r.x - wx, r.y - wy) <= (r.spread ?? 2.4 * Math.sqrt(r.dots.length)) * 0.8 + 3 / t.current.k) : null
+          const rec = !n && !label ? recordAt(u?.records ?? [], t.current.k, wx, wy) : null
           const id = n?.interest_id ?? label?.id ?? rec?.interest_id ?? null
           onSelect(id && id === selected ? null : id)
         }

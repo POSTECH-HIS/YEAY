@@ -126,6 +126,35 @@ export function hit<T extends { x: number; y: number; r: number }>(nodes: T[], w
   return best
 }
 
+/** Node radius on screen: grows slower than the zoom, so dots and labels keep the room around it. */
+export function nodeR(r: number, k: number): number {
+  return Math.max(3.5, Math.min(24, r * Math.pow(k, 0.6) * 0.62))
+}
+
+/** Node under the world point at zoom k (screen-size discs, `slackPx` extra in screen px). */
+export function nodeAt<T extends { x: number; y: number; r: number }>(nodes: T[], k: number, wx: number, wy: number, slackPx: number): T | null {
+  const n = hit(nodes.map((v) => ({ v, x: v.x, y: v.y, r: nodeR(v.r, k) / k })), wx, wy, slackPx / k)
+  return n ? n.v : null
+}
+
+/** Evidence record whose dot cloud contains the world point at zoom k. */
+export function recordAt<T extends { x: number; y: number; dots: unknown[]; spread?: number }>(records: T[], k: number, wx: number, wy: number): T | null {
+  return records.find((r) => Math.hypot(r.x - wx, r.y - wy) <= (r.spread ?? 2.4 * Math.sqrt(r.dots.length)) * 0.8 + 3 / k) ?? null
+}
+
+/** Roll-up -> member links (members found by name or alias, ignoring case, spaces and separators). */
+export function rollupLinks(items: { interest_id: string; canonical_name: string; aliases?: string[]; includes?: string[] }[]): [string, string][] {
+  const key = (s: string) => s.toLowerCase().replace(/[\s\-·_]+/g, '')
+  const byName = new Map<string, string>()
+  for (const i of items) for (const name of [i.canonical_name, ...(i.aliases ?? [])]) if (!byName.has(key(name))) byName.set(key(name), i.interest_id)
+  const out: [string, string][] = []
+  for (const i of items) for (const m of i.includes ?? []) {
+    const to = byName.get(key(m))
+    if (to && to !== i.interest_id) out.push([i.interest_id, to])
+  }
+  return out
+}
+
 /** Area-weighted centroid and top of a category's region rings (for its title). */
 export function regionTitleAt(rings: [number, number][][]): { x: number; y: number } | null {
   let a = 0, cx = 0, cy = 0, top = Infinity

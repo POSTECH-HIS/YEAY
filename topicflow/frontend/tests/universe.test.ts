@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   MAX_K, MIN_K, bounds, centreOn, fit, hit, labelBudget, lerpTransform, overlaps, placeLabels, regionTitleAt, toWorld,
-  withAlpha, zoomAt, type LabelCandidate,
+  nodeAt, recordAt, rollupLinks, withAlpha, zoomAt, type LabelCandidate,
 } from '../src/usermodel/universe.ts'
 
 test('universe: fit shows the whole world centred; zoom keeps the pointer fixed and stays clamped', () => {
@@ -53,4 +53,20 @@ test('universe: hit-testing picks the closest node within its radius; helpers', 
   assert.equal(withAlpha('#3b5bdb', 0.5), 'rgba(59, 91, 219, 0.5)')
   const at = regionTitleAt([[[0, 0], [10, 0], [10, 10], [0, 10]]])
   assert.ok(at && Math.abs(at.x - 5) < 1e-9 && at.y === 0)
+})
+
+test('universe: roll-up links by name or alias; node and record picking at a zoom', () => {
+  const links = rollupLinks([
+    { interest_id: 'r', canonical_name: 'K-pop', includes: ['아이유', 'new jeans', 'nobody'] },
+    { interest_id: 'a', canonical_name: '아이유' },
+    { interest_id: 'b', canonical_name: 'NewJeans', aliases: ['뉴진스'] },
+  ])
+  assert.deepEqual(links, [['r', 'a'], ['r', 'b']]) // case / spaces ignored; unknown members draw no link
+  const nodes = [{ id: 'a', x: 0, y: 0, r: 4 }, { id: 'b', x: 40, y: 0, r: 4 }]
+  assert.equal(nodeAt(nodes, 1, 2, 0, 0)?.id, 'a')
+  assert.equal(nodeAt(nodes, 1, 20, 0, 4), null)
+  assert.equal(nodeAt(nodes, 4, 41, 0, 0)?.id, 'b') // screen-size discs: still hit when zoomed in
+  const recs = [{ id: 'e', x: 100, y: 100, dots: new Array(16).fill([0, 0]) }]
+  assert.equal(recordAt(recs, 1, 105, 100)?.id, 'e')
+  assert.equal(recordAt(recs, 1, 130, 100), null)
 })
