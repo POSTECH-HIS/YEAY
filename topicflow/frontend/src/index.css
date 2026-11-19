@@ -545,7 +545,7 @@ button.ph-card__why { grid-column: 2; grid-row: 1 / span 2; min-width: 56px; min
 .an__dot--ok { background: var(--ok); }
 .an__dot--bad { background: var(--danger); }
 @keyframes an-pulse { 50% { opacity: 0.35; } }
-.an__stages { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 2px var(--s4); }
+.an__stages { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 2px var(--s4); }
 .an__stage { display: grid; grid-template-columns: 18px 1fr auto; align-items: center; gap: var(--s2); padding: 5px 0; font-size: var(--t-sm); color: var(--faint); }
 .an__mark { width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid var(--border-strong); display: grid; place-items: center; font-size: 10px; font-weight: 700; }
 .an__count { font-variant-numeric: tabular-nums; font-size: var(--t-xs); color: var(--muted); }

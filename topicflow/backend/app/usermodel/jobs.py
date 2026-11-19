@@ -142,7 +142,7 @@ class JobTracker:
             self.job.model_tokens = 0
             self.job.waiting = None
             self.job.updated_at = _now()
-        self._persist()
+        self._persist(force=True)  # calls are seconds apart; the count must survive a crash
 
     def tokens(self, n: int) -> None:
         with self._lock:
@@ -227,13 +227,13 @@ def recover_interrupted(slot_dir: Path) -> Job | None:
     job = read_job(slot_dir)
     if job is None or job.status not in ACTIVE:
         return job
-    now = _now()
     for st in job.stages:
         if st.state == "active":
             st.state = "stopped"
+    last = job.updated_at or job.started_at  # the last activity the dead process recorded: when it really stopped
     job = job.model_copy(update={
         "status": "interrupted" if job.status == "running" else "cancelled", "stage": "중단됨", "waiting": None,
-        "model_tokens": 0, "finished_at": now, "updated_at": now, "error_code": "interrupted",
+        "model_tokens": 0, "finished_at": last, "error_code": "interrupted",
         "error": "서버가 다시 시작되어 분석이 중단됐어요. 이미 받은 모델 답은 저장돼 있어 다시 분석하면 그 부분은 바로 지나가요."
         if job.status == "running" else None})
     write_job(slot_dir, job.model_dump_json())

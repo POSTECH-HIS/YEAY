@@ -95,7 +95,7 @@ function Header({ state, ops, view, setView }: { state: UserModelState; ops: Ops
           </div>
         </div>
       ) : (
-        <p className="pf-muted">{state.active_id ? '아직 관심사가 없어요. ‘데이터·분석’에서 Takeout 시청 기록을 올려 주세요.' : '먼저 프로필을 만드세요 (한 사람에 하나).'}</p>
+        <p className="pf-muted">{!state.active_id ? '먼저 프로필을 만드세요 (한 사람에 하나).' : building ? '분석이 끝나면 관심사가 여기에 나타나요.' : state.inputs.takeout ? '아직 관심사가 없어요. ‘데이터·분석’에서 분석을 시작할 수 있어요.' : '아직 관심사가 없어요. ‘데이터·분석’에서 Takeout 시청 기록을 올려 주세요.'}</p>
       )}
       {building && job && (
         <button type="button" className="pf-jobline" onClick={() => setView('data')}>

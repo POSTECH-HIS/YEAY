@@ -1,6 +1,7 @@
 // One confirmation dialog for actions that change or delete data. It says exactly what happens and what stays, the two
 // buttons are equal in size and say what they do, and nothing is pre-selected or hidden (no "are you sure you want to
-// lose …?" wording). Escape / the backdrop / "취소" all cancel.
+// lose …?" wording). Escape / the backdrop / "돌아가기" all dismiss; the dismiss button never reuses the action's verb
+// ("취소" next to "분석 취소" would read as the same thing).
 
 import { useEffect, useRef, type ReactNode } from 'react'
 
@@ -34,7 +35,7 @@ export function ConfirmDialog({ spec, onDone }: { spec: ConfirmSpec; onDone: (ok
           </div>
         ) : null}
         <div className="dlg__actions">
-          <button ref={cancel} type="button" className="btn" onClick={() => onDone(false)}>취소</button>
+          <button ref={cancel} type="button" className="btn" onClick={() => onDone(false)}>돌아가기</button>
           <button type="button" className={`btn ${spec.danger ? 'btn--danger-solid' : 'btn--primary'}`} onClick={() => onDone(true)}>{spec.confirm}</button>
         </div>
       </div>
