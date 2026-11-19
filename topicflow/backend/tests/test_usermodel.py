@@ -20,7 +20,8 @@ from app.profile.store import ProfileLibrary
 from app.profiler.upload import UploadError
 from app.usermodel import confidence as conf
 from app.usermodel.schemas import BuildInfo, Evidence, Interest, InterestCreate, InterestPatch, UserModel
-from app.usermodel.service import NoEvidence, ProfileEngine, Rejected, UserModelService, stage_of
+from app.usermodel.jobs import parse_progress
+from app.usermodel.service import NoEvidence, ProfileEngine, Rejected, UserModelService
 from app.usermodel.sources import SourceError, from_api_response
 from app.usermodel.store import UserModelStore
 from app.usermodel.taxonomy import canonical, engagement_for, interest_id_for, sensitive_reason
@@ -89,11 +90,14 @@ def test_confidence_values_are_rank_values_and_confirmation_raises_them():
 
 
 def test_progress_messages_become_stages_without_names():
-    assert stage_of("youtube: part 3/12") == ("영상 기록에서 관심사 후보 찾는 중", 0.11)
-    stage, value = stage_of("identity: checking 에스파 = aespa")
-    assert "에스파" not in stage and 0.8 <= value <= 0.9
-    assert "IU" not in stage_of("culture: describing IU")[0]
-    assert stage_of("youtube: 40 candidates -> 18 interests") is None  # keeps the current stage
+    assert parse_progress("youtube: part 3/12") == ("candidates", 3, 12)
+    assert parse_progress("youtube: describing 4/20") == ("describe", 4, 20)
+    assert parse_progress("youtube_music: whole list 0/1") == ("music", 0, 1)
+    assert parse_progress("identity: checking 에스파 1/2 = aespa") == ("identity", None, None)  # names never kept
+    assert parse_progress("culture: describing IU 3/4") == ("culture", None, None)
+    assert parse_progress("culture: tagging 2/9") == ("culture", 2, 9)
+    assert parse_progress("youtube: 40 candidates -> 18 interests") == ("candidates", None, None)
+    assert parse_progress("something else") is None
 
 
 # ---------- service ----------
@@ -349,7 +353,7 @@ def test_cancel_stops_a_running_build(tmp_path):
         gate.set()
         await cancel
     asyncio.run(go())
-    assert svc.job.status == "idle" and svc.model() is None
+    assert svc.job.status == "idle" and svc.model() is None  # cancelled by deletion: no job record kept
 
 
 def test_cancel_keeps_the_previous_version_and_reports_cancelled(tmp_path):

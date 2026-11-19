@@ -42,6 +42,11 @@ def add_usermodel_routes(app: FastAPI, service: UserModelService) -> None:
     async def get_state():
         return service.state()
 
+    @app.get("/api/usermodel/job")
+    async def build_job():
+        """The active profile's analysis job (small; the dashboard polls it while a build runs)."""
+        return await asyncio.to_thread(service.job_state)  # may ask Ollama where the model runs (1 s timeout)
+
     @app.post(TAKEOUT_PATH, status_code=202)
     async def upload_takeout(request: Request):
         if not service.enabled:

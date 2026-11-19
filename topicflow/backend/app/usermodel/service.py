@@ -10,7 +10,6 @@ The person's answers (맞아요 / 아니에요 / 잘 모르겠어요), hidden in
 
 import asyncio
 import logging
-import re
 import shutil
 import threading
 import time
@@ -20,16 +19,17 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel
 
 from ..profile.store import ProfileLibrary
 from ..profiler.adapter import ENGINE, build_user_model, event_rows
 from ..profiler.filtering import FilterConfig
-from ..profiler.llm import Cancelled, InferenceError, InterestLLM, LLMUnavailable, OllamaInterestLLM
+from ..profiler.llm import (Cancelled, InferenceError, InterestLLM, InvalidOutput, LLMUnavailable, OllamaInterestLLM,
+                            OutputCapped, PromptTooLong)
 from ..profiler.pipeline import WriteGuard
 from ..profiler.upload import UploadError, read_takeout
 from ..text import clean_name
 from . import confidence as conf
+from .jobs import JOB_FILE, Job, JobTracker, read_job, recover_interrupted
 from .schemas import Evidence, Interest, InterestCreate, InterestPatch, UserModel
 from .sources import SourceError
 from .store import UserModelStore
@@ -40,22 +40,17 @@ log = logging.getLogger("topicflow.usermodel")
 CACHE_DIR = "profiler_cache"
 MAX_ACCOUNT_RECORDS = 30_000
 ERRORS = {
-    "llm_unavailable": "모델에 연결할 수 없어 관심사를 분석하지 못했어요.",
+    "llm_unavailable": "분석 모델(Ollama)에 연결하지 못했어요. 모델 서버가 켜져 있는지 확인한 뒤 다시 분석해 주세요.",
     "no_items": "분석할 기록이 없어요. 분석 기간 안의 시청 기록이 있는지 확인해 주세요.",
+    "output_capped": "모델 답이 길이 한도를 넘었고, 나눠서 다시 물어도 끝나지 않았어요. 이미 받은 답은 저장돼 있어요.",
+    "invalid_output": "모델이 형식에 맞지 않는 답을 냈고, 다시 물어도 같았어요. 이미 받은 답은 저장돼 있어요.",
+    "prompt_too_long": "기록 하나가 모델 입력 한도보다 길어 분석하지 못했어요.",
     "inference": "관심사 분석 중 모델 응답에 문제가 있었어요. 다시 분석해 보세요.",
+    "internal": "관심사 분석 중 오류가 발생했어요.",
 }
+WAIT_POLL_S = 1.0  # how often a paused build checks whether the conversation ended
+CANCEL_WAIT_S = 10.0  # how long a cancel waits for the worker thread before returning (writes are blocked anyway)
 CARRIED = ("user_confirmed", "validation", "validated_at", "status", "visibility")
-# profiler progress message prefix -> (stage shown to the person, start, end of the overall bar)
-PHASES = [
-    ("youtube: part", "영상 기록에서 관심사 후보 찾는 중", 0.0, 0.45),
-    ("youtube: describing", "영상 관심사 정리 중", 0.45, 0.65),
-    ("youtube_music", "음악 기록 분석 중", 0.65, 0.8),
-    ("identity", "같은 대상 합치는 중", 0.8, 0.9),
-    ("culture", "문화·장르 취향 묶는 중", 0.9, 0.99),
-]
-_FRACTION = re.compile(r"(\d+)/(\d+)")
-
-
 class Busy(Exception):
     pass
 
@@ -82,14 +77,6 @@ class Rejected(Exception):
     """A manual interest that the sensitive-topic filter does not allow."""
 
 
-class Job(BaseModel):
-    status: str = "idle"  # idle | running | done | error | cancelled
-    stage: str | None = None
-    progress: float = 0.0
-    error: str | None = None
-    slot: str | None = None
-
-
 @dataclass
 class ProfileEngine:
     """How interest builds run: the local model (Ollama) and the analysis period of the watch history."""
@@ -108,26 +95,51 @@ class ProfileEngine:
                    period=FilterConfig(start=date.fromisoformat(settings.profile_period_start),
                                        end=date.fromisoformat(settings.profile_period_end)))
 
-    def llm(self, cancel: threading.Event) -> InterestLLM:
+    def llm(self, cancel: threading.Event, activity: Callable[[int], None] | None = None) -> InterestLLM:
         if self.llm_factory is not None:
             return self.llm_factory(cancel)
         return OllamaInterestLLM(self.base_url, self.model, timeout=self.timeout_s, cancel=cancel,
-                                 concurrency=self.concurrency)
+                                 concurrency=self.concurrency, activity=activity)
+
+
+class ScheduledLLM:
+    """The build's model, with the resource policy in front of every call: while a conversation is being recorded
+    the build pauses between two calls (live recommendations and transcription come first; measured 2026-11-18:
+    rounds hit their 60 s timeout during a build) and says so; it continues when the conversation stops. A call
+    already streaming finishes. Reports each call to the job (heartbeat)."""
+
+    def __init__(self, llm: InterestLLM, tracker: JobTracker, live: Callable[[], bool], cancel: threading.Event):
+        self._llm, self._tracker, self._live, self._cancel = llm, tracker, live, cancel
+
+    def __getattr__(self, name):  # model_id, cache_id, concurrency, retries, usage ...
+        return getattr(self._llm, name)
+
+    def infer(self, system, user, schema=None, **kw):
+        while self._live() and not self._cancel.is_set():
+            self._tracker.waiting("live_conversation")
+            self._cancel.wait(WAIT_POLL_S)
+        if self._cancel.is_set():
+            raise Cancelled("cancelled")
+        self._tracker.call_started()
+        return self._llm.infer(system, user, schema=schema, **kw) if schema is not None else self._llm.infer(system, user, **kw)
+
+
+def _error_code(exc: BaseException) -> str:
+    if isinstance(exc, LLMUnavailable):
+        return "llm_unavailable"
+    if isinstance(exc, OutputCapped):
+        return "output_capped"
+    if isinstance(exc, InvalidOutput):
+        return "invalid_output"
+    if isinstance(exc, PromptTooLong):
+        return "prompt_too_long"
+    if isinstance(exc, InferenceError):
+        return "inference"
+    return str(exc) if str(exc) in ERRORS else "internal"
 
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
-
-
-def stage_of(message: str) -> tuple[str, float] | None:
-    """Profiler progress line -> (stage text without any interest name, overall fraction); None = not a phase line
-    (e.g. 'youtube: 40 candidates -> 18 interests'), which keeps the current stage."""
-    for prefix, stage, start, end in PHASES:
-        if message.startswith(prefix):
-            m = _FRACTION.search(message)
-            frac = int(m.group(1)) / int(m.group(2)) if m and int(m.group(2)) else 0.0
-            return stage, round(start + (end - start) * min(1.0, frac), 2)
-    return None
 
 
 def score(interest: Interest, evidence: list[Evidence], reference: datetime | None) -> tuple[float, Any]:
@@ -143,11 +155,15 @@ class UserModelService:
     def __init__(self, library: ProfileLibrary, engine: ProfileEngine | None):
         self.library = library
         self.engine = engine
-        self.job = Job()
+        self.job = Job()  # the running build's job, or the last one of this process
+        self._tracker: JobTracker | None = None
+        self._placement: tuple[float, dict | None] | None = None
         self._task: asyncio.Task | None = None
         self._guard: WriteGuard | None = None  # the running build's cancel event + cache-write lock
         self._cache: dict[str, tuple[float, UserModel | None]] = {}  # slot -> (mtime, model)
         self.live_conversation: Callable[[], bool] = lambda: False  # main.py: is any microphone streaming now?
+        for slot in library.slots():  # a job file left "running" by a stopped server is shown as interrupted
+            recover_interrupted(library.store(slot["id"]).dir)
 
     @property
     def enabled(self) -> bool:
@@ -184,19 +200,62 @@ class UserModelService:
     def slot_name(self, slot: str) -> str | None:
         return next((s["name"] for s in self.library.slots() if s["id"] == slot), None)
 
+    def running(self) -> bool:
+        return self.job.status in ("running", "cancelling")
+
+    def job_of(self, slot: str | None) -> Job:
+        """The authoritative job of a slot: the running one, else the last one written to its job file."""
+        if slot is None:
+            return Job()
+        if self.job.slot == slot and (self.running() or self.job.status != "idle"):
+            return self.job
+        return read_job(self.library.store(slot).dir) or Job()
+
+    def job_state(self) -> dict[str, Any]:
+        """Small, pollable: the active slot's job, plus which slot is building if it is another one, and where the
+        analysis model runs while a build is active."""
+        active = self.library.active_id()
+        return {"active_id": active, "job": self.job_of(active).model_dump(),
+                "building_slot": self.job.slot if self.running() else None,
+                "live_conversation": self.live_conversation(),
+                "placement": self.placement() if self.running() else None}
+
+    def placement(self) -> dict[str, Any] | None:
+        """How much of the analysis model Ollama holds in GPU memory (its /api/ps; cached 15 s). A model that does not
+        fit runs its other layers on the CPU, which is what makes a build slow on this server (TESTING.md)."""
+        if self.engine is None or self.engine.llm_factory is not None:
+            return None
+        now = time.monotonic()
+        if self._placement and now - self._placement[0] < 15:
+            return self._placement[1]
+        info = None
+        try:
+            import httpx
+
+            r = httpx.get(f"{self.engine.base_url.rstrip('/')}/api/ps", timeout=1.0)
+            for m in r.json().get("models", []):
+                if m.get("name") == self.engine.model or m.get("model") == self.engine.model:
+                    size, vram = m.get("size") or 0, m.get("size_vram") or 0
+                    info = {"model": self.engine.model, "gpu_share": round(vram / size, 2) if size else None,
+                            "size_mb": size // 2**20, "vram_mb": vram // 2**20}
+        except Exception:  # Ollama busy or unreachable: unknown, not an error of the build
+            info = None
+        self._placement = (now, info)
+        return info
+
     def state(self) -> dict[str, Any]:
         active = self.library.active_id()
         slots = []
         for s in self.library.slots():
             m = self.model(s["id"])
             slots.append({**s, "has_model": m is not None, "interest_count": len(m.interests) if m else 0,
-                          "building": self.job.status == "running" and self.job.slot == s["id"]})
+                          "building": self.running() and self.job.slot == s["id"]})
         store = self.store(active) if active else None
         model = self.model(active) if active else None
         takeout = store.takeout_summary() if store else None
         return {
             "enabled": self.enabled, "active_id": active, "profiles": slots,
-            "job": self.job.model_dump() if self.job.slot == active else Job().model_dump(),
+            "job": self.job_of(active).model_dump(),
             "model": model.model_dump(mode="json") if model else None,
             "legacy_model": model is not None and model.build.engine is None,
             "inputs": {
@@ -246,7 +305,7 @@ class UserModelService:
     # ---- inputs / build ----
 
     def _check_free(self) -> None:
-        if self.job.status == "running":
+        if self.running():
             raise Busy()
         if self.live_conversation():
             raise LiveConversation()
@@ -291,51 +350,46 @@ class UserModelService:
         self._start(slot)
 
     def _start(self, slot: str) -> None:
-        self.job = Job(status="running", stage="대기 중", slot=slot)
+        self._tracker = JobTracker(slot, self.library.store(slot).dir)
+        self.job = self._tracker.job
         self._guard = WriteGuard()
-        self._task = asyncio.get_running_loop().create_task(self._run(slot, self._guard))
+        self._task = asyncio.get_running_loop().create_task(self._run(slot, self._guard, self._tracker))
 
-    async def _run(self, slot: str, guard: WriteGuard) -> None:
+    async def _run(self, slot: str, guard: WriteGuard, tracker: JobTracker) -> None:
+        """One build. The stored profile is replaced only after a complete build; a cancelled or failed build leaves
+        the last completed profile (and its versions) as it was."""
         cancel = guard.cancel
         assert self.engine is not None
         store = self.store(slot)
         assert store is not None
         previous = store.load()
-
-        def progress(message: str) -> None:  # called from the worker thread; never logs or shows interest names
-            phase = stage_of(message)
-            if phase is not None:
-                self.job = Job(status="running", stage=phase[0], progress=phase[1], slot=slot)
-
         try:
             rows, accounts = store.watch_events(), store.account_records()
             takeout = store.takeout_summary() or {}
             takeout_at = datetime.fromisoformat(takeout["uploaded_at"]) if takeout.get("uploaded_at") else None
-            llm = self.engine.llm(cancel)
+            llm = ScheduledLLM(self.engine.llm(cancel, activity=tracker.tokens), tracker, self.live_conversation, cancel)
             model, evidence = await asyncio.to_thread(
                 build_user_model, rows, accounts, llm, self.engine.period, self.library.store(slot).dir / CACHE_DIR,
-                progress, previous.rejected if previous else [], takeout_at, guard=guard)
+                tracker.progress, previous.rejected if previous else [], takeout_at, guard=guard)
             if cancel.is_set():
                 raise Cancelled("cancelled")
+            tracker.stage("save")
             if previous is not None:
                 model.interests = self._carry_edits(previous, model)
             revision = store.save(model, evidence)
             self._cache.pop(slot, None)
-            self.job = Job(status="done", stage="완료", progress=1.0, slot=slot)
-            log.info("user model built: engine=%s revision=%d interests=%d events=%d account=%d llm_calls=%d ms=%s",
-                     ENGINE, revision, len(model.interests), len(rows), len(accounts), model.build.llm_calls,
-                     model.build.duration_ms)
+            self.job = tracker.finish("done")
+            log.info("user model built: engine=%s revision=%d interests=%d events=%d account=%d llm_calls=%d "
+                     "retries=%d splits=%d ms=%s", ENGINE, revision, len(model.interests), len(rows), len(accounts),
+                     model.build.llm_calls, model.build.llm_retries, model.build.split_calls, model.build.duration_ms)
         except (asyncio.CancelledError, Cancelled):
-            self.job = Job()
-        except LLMUnavailable as exc:
-            self.job = Job(status="error", error=ERRORS["llm_unavailable"], slot=slot)
-            log.warning("user model build failed: llm unavailable (%s)", exc)
-        except InferenceError:
-            self.job = Job(status="error", error=ERRORS["inference"], slot=slot)
-            log.warning("user model build failed: inference error")
+            # `_cancel_build` writes the final state; a cancel by deletion leaves no job file behind
+            pass
         except Exception as exc:  # never log record contents
-            self.job = Job(status="error", error=ERRORS.get(str(exc), "관심사 분석 중 오류가 발생했어요."), slot=slot)
-            log.warning("user model build failed: %s", type(exc).__name__)
+            code = _error_code(exc)
+            self.job = tracker.finish("error", ERRORS[code], code)
+            log.warning("user model build failed: %s (%s, stage=%s, calls=%d)", code, type(exc).__name__,
+                        next((st.key for st in tracker.job.stages if st.state == "stopped"), "-"), tracker.job.model_calls)
 
     @staticmethod
     def _carry_edits(previous: UserModel, model: UserModel) -> list[Interest]:
@@ -373,21 +427,33 @@ class UserModelService:
     async def cancel_active(self) -> None:
         """The person stopped the analysis: shown as cancelled; the stored profile and its versions are unchanged."""
         slot = self.library.active_id()
-        if slot is not None and await self._cancel_build(slot):
-            self.job = Job(status="cancelled", stage="취소됨", slot=slot)
+        if slot is not None and await self._cancel_build(slot, deleting=False):
             log.info("user model build cancelled")
 
-    async def _cancel_build(self, slot: str) -> bool:
-        if self.job.status == "running" and self.job.slot == slot and self._task is not None:
-            if self._guard is not None:
-                # the worker thread stops before its next model call, and a call still in flight can no longer
-                # write its answer to the cache: after stop() returns, the caller may delete the slot's files
-                self._guard.stop()
-            self._task.cancel()
-            await asyncio.gather(self._task, return_exceptions=True)
+    async def _cancel_build(self, slot: str, deleting: bool = True) -> bool:
+        """Stops the slot's running build and waits until its worker has returned: no new model call starts, the
+        call streaming now is dropped (Ollama stops generating when the connection closes), and no cache write can
+        happen afterwards, so the caller may delete the slot's files."""
+        if not (self.running() and self.job.slot == slot and self._task is not None):
+            return False
+        tracker = self._tracker
+        if tracker is not None:
+            tracker.cancelling()
+        if self._guard is not None:
+            self._guard.stop()
+        task = self._task
+        try:  # the worker sees the cancel at its next streamed token, or before its next call
+            await asyncio.wait_for(asyncio.shield(asyncio.gather(task, return_exceptions=True)), CANCEL_WAIT_S)
+        except asyncio.TimeoutError:
+            # the model is still reading a long prompt (no token yet); the write guard already blocks every write,
+            # and the worker drops the connection at the first token, which stops the generation in Ollama
+            log.info("user model build: cancelled while the model reads its prompt; the call ends at its first token")
+        if tracker is not None and not deleting:
+            self.job = tracker.finish("cancelled")
+        else:  # data is being deleted: no job record is kept for it
             self.job = Job()
-            return True
-        return False
+            (self.library.store(slot).dir / JOB_FILE).unlink(missing_ok=True)
+        return True
 
     # ---- edits ----
 
@@ -528,4 +594,4 @@ class UserModelService:
 
 
 __all__ = ["Busy", "Job", "LiveConversation", "NoEvidence", "NoModel", "NotFound", "ProfileEngine", "Rejected", "UploadError",
-           "UserModelService", "stage_of"]
+           "UserModelService"]
