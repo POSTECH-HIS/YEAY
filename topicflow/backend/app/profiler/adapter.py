@@ -184,7 +184,8 @@ def build_user_model(
                      period=[str(cfg.start), str(cfg.end)], input_items=dict(res.input_sizes), watch_events=len(events),
                      account_records=len(accounts), llm_calls=res.llm_calls,
                      llm_calls_by_stage=dict(res.calls_by_schema),
-                     llm_seconds_by_stage={k: round(v, 1) for k, v in res.seconds_by_schema.items()})
+                     llm_seconds_by_stage={k: round(v, 1) for k, v in res.seconds_by_schema.items()},
+                     llm_retries=sum(getattr(llm, "retries", {}).values()), split_calls=res.split_fallbacks)
     interests: dict[str, Interest] = {}
     records: dict[str, Evidence] = {}
     for pi in res.interests:

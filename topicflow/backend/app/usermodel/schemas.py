@@ -152,6 +152,8 @@ class BuildInfo(BaseModel):
     llm_calls: int = 0  # calls actually made (cache misses)
     llm_calls_by_stage: dict[str, int] = Field(default_factory=dict)  # per output schema: where the build's cost goes
     llm_seconds_by_stage: dict[str, float] = Field(default_factory=dict)  # wall time of those calls (s)
+    llm_retries: int = 0  # short answers asked again (invalid / looped answer, other sampling)
+    split_calls: int = 0  # calls split in two because the answer did not fit (whole list -> chunked path)
 
 
 class UserModel(BaseModel):

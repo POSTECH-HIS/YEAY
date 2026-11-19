@@ -149,8 +149,8 @@ def test_ollama_parses_and_sets_context():
     tr, calls = _ollama(out.model_dump_json())
     llm = OllamaInterestLLM("http://ollama", model="q", transport=tr)
     assert llm.infer("s", "u") == out
-    assert calls[0]["options"]["num_ctx"] == 12288 and calls[0]["options"]["num_predict"] == 4096
-    assert calls[0]["think"] is False and calls[0]["stream"] is False and calls[0]["options"]["temperature"] == 0
+    assert calls[0]["options"]["num_ctx"] == 12288 and calls[0]["options"]["num_predict"] == 6144
+    assert calls[0]["think"] is False and calls[0]["stream"] is True and calls[0]["options"]["temperature"] == 0
     cand = LLMCandidateList(interests=[LLMCandidate(name="x", category="게임", evidence_ids=["c1"])])
     tr, calls = _ollama(cand.model_dump_json())
     assert OllamaInterestLLM("http://ollama", model="q", transport=tr).infer("s", "u", schema=LLMCandidateList) == cand
@@ -193,6 +193,45 @@ def test_ollama_cancel_stops_before_the_next_call():
         return httpx.Response(200, json={"message": {"content": "{}"}, "prompt_eval_count": 1})
     with pytest.raises(Cancelled):
         OllamaInterestLLM("http://o", model="q", transport=httpx.MockTransport(cancel_during_call), cancel=cancel).infer("s", "u")
+
+
+def test_ollama_streams_reports_activity_and_retries_short_answers_once():
+    import threading
+
+    from app.profiler.schema import LLMDescription
+
+    good = LLMDescription(description="d", rationale="r").model_dump_json()
+    lines = [{"message": {"content": good[:5]}}, {"message": {"content": good[5:]}},
+             {"done": True, "done_reason": "stop", "prompt_eval_count": 10, "eval_count": 2}]
+    tr = httpx.MockTransport(lambda r: httpx.Response(200, text="\n".join(_json.dumps(x) for x in lines)))
+    seen = []
+    out = OllamaInterestLLM("http://o", model="q", transport=tr, activity=seen.append).infer("s", "u", schema=LLMDescription)
+    assert out.description == "d" and seen == [1, 2]  # one heartbeat per streamed piece, never the content
+
+    bodies = []
+
+    def flaky(request):  # first answer is broken, the retry (other sampling) is fine
+        bodies.append(_json.loads(request.content))
+        content = "{broken" if len(bodies) == 1 else good
+        return httpx.Response(200, json={"message": {"content": content}, "prompt_eval_count": 1, "done_reason": "stop"})
+    llm = OllamaInterestLLM("http://o", model="q", transport=httpx.MockTransport(flaky))
+    assert llm.infer("s", "u", schema=LLMDescription).description == "d"
+    assert len(bodies) == 2 and bodies[1]["options"]["temperature"] > 0 and llm.retries["InvalidOutput"] == 1
+    bodies.clear()  # a whole-track list is not retried here: the pipeline splits it instead
+    with pytest.raises(InferenceError):
+        OllamaInterestLLM("http://o", model="q", transport=httpx.MockTransport(flaky)).infer("s", "u")
+    assert len(bodies) == 1
+
+    cancel = threading.Event()
+
+    def stream_then_cancel(request):  # cancelled while tokens arrive: the stream is dropped, nothing returned
+        def gen():
+            yield b'{"message": {"content": "{"}}\n'
+            cancel.set()
+            yield b'{"message": {"content": "x"}}\n'
+        return httpx.Response(200, content=gen())
+    with pytest.raises(Cancelled):
+        OllamaInterestLLM("http://o", model="q", transport=httpx.MockTransport(stream_then_cancel), cancel=cancel).infer("s", "u")
 
 
 def test_chunks_keep_ids_headers_and_lookup():

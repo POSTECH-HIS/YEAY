@@ -21,7 +21,7 @@ from typing import Callable, Iterable
 
 from .aggregate import aggregate_channels, aggregate_music, aggregate_videos
 from . import prompts
-from .llm import Cancelled, InterestLLM, PromptTooLong
+from .llm import UNFIT_ANSWER, Cancelled, InterestLLM
 from .inputs import ExplicitItem, InputLimits, PreparedInput, add_explicit, build_music_input, build_video_input
 from pydantic import BaseModel
 
@@ -116,6 +116,7 @@ class InferenceResult:
     calls_by_schema: Counter = field(default_factory=Counter)  # same, per output schema (stage)
     seconds_by_schema: Counter = field(default_factory=Counter)  # wall time of those calls per output schema
     topic_checks: Counter = field(default_factory=Counter)  # {True: kept, False: dropped} by the topic-support check
+    split_fallbacks: int = 0  # calls split in two because the answer did not fit (UNFIT_ANSWER)
 
 
 def _call_cached(
@@ -380,8 +381,22 @@ def _infer_track(llm, system, prepared, chunk_size, cache_dir, result, progress,
     and the ids of the other interests do not shift), and costs no description call."""
     parts = prepared.chunks(chunk_size)
     if len(parts) == 1:  # fits in one call: full schema directly
-        out, hit = _call_cached(llm, system, prompts.user_message(prepared.text), cache_dir)
+        if progress:
+            progress(f"{source}: whole list 0/1")
+        try:
+            out, hit = _call_cached(llm, system, prompts.user_message(prepared.text), cache_dir)
+        except UNFIT_ANSWER:
+            # the whole list did not come out as one valid answer (too long, or stuck repeating: at temperature 0
+            # asking again gives the same answer): take the chunked path (candidates per half, then per-interest
+            # calls), which keeps every step and needs only short answers
+            if len(prepared.lookup) < 2:
+                raise
+            result.split_fallbacks += 1
+            return _infer_track(llm, system, prepared, (len(prepared.lookup) + 1) // 2, cache_dir, result, progress,
+                                source, merged_names, verify_topic)
         llm.add_call(result, hit)
+        if progress:
+            progress(f"{source}: whole list 1/1")
         return out, hit
     hits = []
 
@@ -394,9 +409,10 @@ def _infer_track(llm, system, prepared, chunk_size, cache_dir, result, progress,
     def candidates(part):
         try:
             out = call(system + prompts.CANDIDATE_SUFFIX, prompts.user_message(part.text), LLMCandidateList)
-        except PromptTooLong:  # long titles: this chunk doesn't fit the context, so halve it
+        except UNFIT_ANSWER:  # long titles / an answer that did not fit: halve this chunk
             if len(part.lookup) <= 1:
                 raise
+            result.split_fallbacks += 1
             return [c for half in part.chunks((len(part.lookup) + 1) // 2) for c in candidates(half)]
         return [c for c in out.interests
                 if any(e in part.lookup for e in c.evidence_ids) and c.name.strip() not in prompts.EXAMPLE_NAMES]
@@ -411,6 +427,8 @@ def _infer_track(llm, system, prepared, chunk_size, cache_dir, result, progress,
             progress(f"{source}: part {done[0]}/{len(parts)}")
         return out
 
+    if progress:
+        progress(f"{source}: part 0/{len(parts)}")
     # chunk order is kept, so consolidation (order-dependent merging) sees exactly the sequential candidate list
     cands = [c for part_cands in llm.map(chunk, parts) for c in part_cands]
 
