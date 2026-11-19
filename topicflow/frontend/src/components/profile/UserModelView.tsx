@@ -7,11 +7,11 @@
 //   버전        every build / edit, never overwritten
 
 import { useEffect, useMemo, useState, type ChangeEvent } from 'react'
-import { ValidationButtons } from './term/ProfileValidation'
-import { YouTubeConnect } from './term/YouTubeConnect'
-import { InterestUniverse } from './profile/InterestUniverse'
-import type { Category, Evidence, InterestPatch, TakeoutSummary, UserInterest, UserModelState } from '../api/client'
-import { useUserModel } from '../hooks/useUserModel'
+import { ValidationButtons } from './ProfileValidation'
+import { YouTubeConnect } from './YouTubeConnect'
+import { InterestUniverse } from './InterestUniverse'
+import type { Category, Evidence, InterestPatch, TakeoutSummary, UserInterest, UserModelState } from '../../api/client'
+import { useUserModel } from '../../hooks/useUserModel'
 import {
   CATEGORY_HINT,
   CATEGORY_LABEL,
@@ -30,7 +30,7 @@ import {
   strengthReasons,
   usableNow,
   type InterestState,
-} from '../usermodel/view'
+} from '../../usermodel/view'
 
 type Ops = ReturnType<typeof useUserModel>
 type View = 'board' | 'map' | 'data' | 'versions'

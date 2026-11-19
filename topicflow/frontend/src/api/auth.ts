@@ -2,47 +2,32 @@
 // Every same-origin API call adds it as a Bearer header; the Live Voice socket sends it inside session.start
 // (never in the URL).
 
-const TOKEN_KEY = 'topicflow.access_token'
-
-export const accessToken = {
-  get(): string | null {
-    try {
-      return localStorage.getItem(TOKEN_KEY)
-    } catch {
-      return null
-    }
-  },
-  set(token: string | null) {
-    try {
-      if (token) localStorage.setItem(TOKEN_KEY, token)
-      else localStorage.removeItem(TOKEN_KEY)
-    } catch {
-      /* storage unavailable */
-    }
-  },
+/** A value kept in this browser's localStorage (null when storage is unavailable). */
+function stored(key: string) {
+  return {
+    get(): string | null {
+      try {
+        return localStorage.getItem(key)
+      } catch {
+        return null
+      }
+    },
+    set(value: string | null) {
+      try {
+        if (value) localStorage.setItem(key, value)
+        else localStorage.removeItem(key)
+      } catch {
+        /* storage unavailable */
+      }
+    },
+  }
 }
+
+export const accessToken = stored('topicflow.access_token')
 
 // Device token: a phone is paired once with a 6-digit code from the operator screen (backend chat/devices.py) and
 // keeps this token; the laptop uses the access token. Either one authenticates every API call and the voice socket.
-const DEVICE_KEY = 'topicflow.device_token'
-
-export const deviceToken = {
-  get(): string | null {
-    try {
-      return localStorage.getItem(DEVICE_KEY)
-    } catch {
-      return null
-    }
-  },
-  set(token: string | null) {
-    try {
-      if (token) localStorage.setItem(DEVICE_KEY, token)
-      else localStorage.removeItem(DEVICE_KEY)
-    } catch {
-      /* storage unavailable */
-    }
-  },
-}
+export const deviceToken = stored('topicflow.device_token')
 
 /** The bearer value this browser sends (HTTP header, and inside the Live Voice session.start). */
 export function currentToken(): string | null {

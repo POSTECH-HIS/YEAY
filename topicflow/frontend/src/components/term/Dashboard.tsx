@@ -11,11 +11,11 @@ import { api, errorMessage, type DeviceInfo, type Health, type SharedOptions, ty
 import { useActiveSession } from '../../hooks/useActiveSession'
 import { useSharedSession } from '../../hooks/useSharedSession'
 import { cardView, enrollmentDone, progressSteps, LIVE_STATUS_LABEL, oauthResultMessage, SOURCE_LABEL, speakerLabel, termHash, type TermRoute } from '../../term/model'
-import { UserModelView } from '../UserModelView'
+import { UserModelView } from '../profile/UserModelView'
 import { ConnectedPhones, MobileConnectModal } from './MobileConnect'
 import { SessionDetail, SessionList } from './SessionHistory'
 import { TopicRadar } from './Visuals'
-import { YouTubeConnect } from './YouTubeConnect'
+import { YouTubeConnect } from '../profile/YouTubeConnect'
 
 type Shared = ReturnType<typeof useSharedSession>
 

@@ -47,27 +47,6 @@ export const SOURCE_LABEL: Record<DataSourceKind, string> = {
   none: '데이터 없음',
 }
 
-/** Data source in words for screens people read (SOURCE_LABEL stays for the operator's compact chips). */
-export const SOURCE_TEXT: Record<DataSourceKind, string> = {
-  live: 'YouTube 기록 (계정 연결)',
-  imported: 'YouTube 기록 (Takeout)',
-  cached: 'YouTube 기록 (예전 계정 연결)',
-  none: '관심사 데이터 없음',
-}
-
-/** Evidence strength of an interest as dots (rank values 0.8 / 0.6 / 0.3 of the profiler; never shown as a %). */
-export function confidenceDots(confidence: number): string {
-  return confidence >= 0.65 ? '●●●' : confidence >= 0.35 ? '●●○' : '●○○'
-}
-
-export const CATEGORY_LABEL: Record<string, string> = {
-  hobbies_activities: '취미·활동',
-  entertainment_media: '엔터·미디어',
-  learning: '학습',
-  cultural: '문화',
-  lifestyle: '라이프스타일',
-}
-
 export const LIVE_STATUS_LABEL: Record<LiveStatus, string> = {
   created: '준비 전',
   ready: '대화 준비 완료',

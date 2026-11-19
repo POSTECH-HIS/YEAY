@@ -38,8 +38,6 @@ export const SOURCE_LABEL: Record<SourceType, string> = {
   user_provided: '직접 입력',
 }
 
-export type ConfidenceBand = 'high' | 'medium' | 'low'
-
 export const EVIDENCE_KIND_LABEL: Record<EvidenceKind, string> = {
   channel: '자주 본 채널',
   video: '본 영상',
@@ -53,63 +51,14 @@ export const EVIDENCE_KIND_LABEL: Record<EvidenceKind, string> = {
  *  the value behind it is a ranking value, not a probability. */
 export const LABEL_TEXT: Record<ConfidenceLabel, string> = { high: '근거 많음', medium: '근거 보통', low: '근거 적음' }
 
-/** Band shown for an interest: its profiler label when it has one (raised to high once the person confirmed it). */
-export function interestBand(i: UserInterest, min: number): ConfidenceBand {
-  if (i.confidence_label) return i.user_confirmed ? 'high' : i.confidence < min ? 'low' : i.confidence_label
-  return confidenceBand(i.confidence, min)
-}
-
-/** Display band; `min` is the server's threshold below which an interest is not used for recommendations. */
-export function confidenceBand(confidence: number, min: number): ConfidenceBand {
-  if (confidence >= 0.65) return 'high'
-  if (confidence >= min) return 'medium'
-  return 'low'
-}
-
-export const BAND_LABEL: Record<ConfidenceBand, string> = { high: '높음', medium: '보통', low: '낮음 (추천에 사용 안 함)' }
-
-/** Interests grouped by category (multi-label: an interest appears under each of its categories), each group
- *  sorted by confidence, active first. Empty categories are kept so the five-way structure stays visible. */
-export function groupByCategory(interests: UserInterest[]): { category: Category; items: UserInterest[] }[] {
-  return CATEGORY_ORDER.map((category) => ({
-    category,
-    items: interests
-      .filter((i) => i.categories.includes(category))
-      .sort((a, b) => Number(a.status === 'disabled') - Number(b.status === 'disabled') || b.confidence - a.confidence),
-  }))
-}
-
-/** Whether the recommender may use this interest (mirrors backend retrieval rules). */
-export function usable(i: UserInterest, min: number): boolean {
-  return i.status === 'active' && i.confidence >= min
-}
-
+/** Evidence in counts only (never titles): profiler interests show their observed days, older ones their channels. */
 export function evidenceSummary(i: UserInterest): string {
-  if (i.support_days != null) {
-    const parts = Object.entries(i.evidence_sources)
-      .filter(([, n]) => (n ?? 0) > 0)
-      .map(([k, n]) => `${SOURCE_LABEL[k as SourceType]} ${n}`)
-    return [`근거 ${i.evidence_count}개`, `관찰 ${i.support_days}일`, parts.length ? `(${parts.join(', ')})` : null].filter(Boolean).join(' · ')
-  }
   const parts = Object.entries(i.evidence_sources)
     .filter(([, n]) => (n ?? 0) > 0)
     .map(([k, n]) => `${SOURCE_LABEL[k as SourceType]} ${n}`)
   const channels = i.confidence_breakdown?.distinct_channels ?? 0
-  return [`근거 ${i.evidence_count}개`, channels ? `채널 ${channels}곳` : null, parts.length ? `(${parts.join(', ')})` : null]
-    .filter(Boolean)
-    .join(' · ')
-}
-
-export function recencyLabel(days: number | null): string {
-  if (days == null) return '날짜 없음'
-  if (days <= 30) return '최근'
-  if (days <= 180) return `${Math.round(days / 30)}개월 전`
-  return `${(days / 365).toFixed(1)}년 전 (오래됨)`
-}
-
-/** Short topic trail for the conversation panel: oldest → newest, at most `n`, with the transition into each. */
-export function topicTrail(history: { topic: string; from_turn: number }[], n = 4): { topic: string; turn: number }[] {
-  return history.slice(-n).map((h) => ({ topic: h.topic, turn: h.from_turn }))
+  const spread = i.support_days != null ? `관찰 ${i.support_days}일` : channels ? `채널 ${channels}곳` : null
+  return [`근거 ${i.evidence_count}개`, spread, parts.length ? `(${parts.join(', ')})` : null].filter(Boolean).join(' · ')
 }
 
 // ---- profile workspace (2026-11-18 redesign) ----
