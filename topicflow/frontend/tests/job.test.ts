@@ -1,0 +1,24 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import type { BuildJob } from '../src/api/client.ts'
+import { QUIET_WARN_MS, formatDuration, jobActivity, jobHeadline } from '../src/usermodel/job.ts'
+
+const base: BuildJob = { status: 'running', slot: 's', stage: null, progress: 0, error: null, model_calls: 3, model_tokens: 0 }
+const now = Date.parse('2026-11-19T12:00:00Z')
+
+test('job: headline and activity come only from what the server reported', () => {
+  assert.deepEqual(jobHeadline({ ...base }), { title: '분석 중', tone: 'run' })
+  assert.equal(jobHeadline({ ...base, waiting: 'live_conversation' }).tone, 'wait')
+  assert.equal(jobHeadline({ ...base, status: 'interrupted' }).title, '분석 중단됨')
+  const reading = jobActivity({ ...base, updated_at: new Date(now - 30_000).toISOString() }, now)!
+  assert.match(reading.text, /입력을 읽는 중/)  // no tokens yet: the model reads its prompt (not "stuck")
+  assert.equal(reading.warn, false)
+  const writing = jobActivity({ ...base, model_tokens: 412, updated_at: new Date(now - 1000).toISOString() }, now)!
+  assert.match(writing.text, /412토큰/)
+  const quiet = jobActivity({ ...base, updated_at: new Date(now - QUIET_WARN_MS - 1000).toISOString() }, now)!
+  assert.equal(quiet.warn, true)  // long silence is said plainly, never shown as progress
+  assert.match(jobActivity({ ...base, waiting: 'live_conversation' }, now)!.text, /녹음/)
+  assert.equal(jobActivity({ ...base, status: 'done' }, now), null)
+  assert.equal(formatDuration(689_285), '11분 29초')
+  assert.equal(formatDuration(42_000), '42초')
+})

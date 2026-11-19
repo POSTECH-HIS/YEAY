@@ -2,7 +2,7 @@
 // deletion.
 
 import { useCallback, useEffect, useState } from 'react'
-import { api, errorMessage, type Evidence, type InterestCreate, type InterestPatch, type ModelVersion, type UserModelState } from '../api/client'
+import { api, errorMessage, type Evidence, type InterestCreate, type InterestPatch, type JobState, type ModelVersion, type UserModelState } from '../api/client'
 import { revocationNotice } from '../api/revocation'
 
 const MAX_UPLOAD_BYTES = 256 * 1024 * 1024 // server default TAKEOUT_MAX_UPLOAD_BYTES
@@ -27,13 +27,36 @@ export function useUserModel(active: boolean) {
     if (active) void load()
   }, [active, load])
 
-  // Poll while a build runs (possibly for a slot that is not active).
-  const running = state?.job.status === 'running' || (state?.profiles.some((p) => p.building) ?? false)
+  // While an analysis runs (possibly for a slot that is not active), poll the small job endpoint: the server's job is
+  // the truth (a reload, another browser or a server restart all read the same record). A failed poll means the
+  // browser lost the server, not that the analysis failed: it is shown as such and polling continues.
+  const [job, setJob] = useState<JobState | null>(null)
+  const [link, setLink] = useState<{ ok: boolean; at: number }>(() => ({ ok: true, at: Date.now() }))
+  const status = job?.job.status ?? state?.job.status
+  const running = status === 'running' || status === 'cancelling' || !!job?.building_slot || (state?.profiles.some((p) => p.building) ?? false)
   useEffect(() => {
     if (!active || !running) return
-    const timer = window.setInterval(() => void load(), 2000)
-    return () => window.clearInterval(timer)
+    let alive = true
+    let wasRunning = true
+    const tick = async () => {
+      try {
+        const j = await api.userModelJob()
+        if (!alive) return
+        setJob(j)
+        setLink({ ok: true, at: Date.now() })
+        const now = j.job.status === 'running' || j.job.status === 'cancelling' || !!j.building_slot
+        if (wasRunning && !now) void load() // finished / failed / cancelled: read the new profile and versions
+        wasRunning = now
+      } catch {
+        if (alive) setLink((l) => ({ ok: false, at: l.at }))
+      }
+    }
+    void tick()
+    const timer = window.setInterval(() => void tick(), 1500)
+    return () => { alive = false; window.clearInterval(timer) }
   }, [active, running, load])
+  // the job shown: the polled one when it belongs to the active slot, else the one in the full state
+  const shownJob = job && job.active_id === state?.active_id ? job.job : state?.job
 
   const act = useCallback(
     async (action: () => Promise<unknown>, reload = false) => {
@@ -43,6 +66,7 @@ export function useUserModel(active: boolean) {
         const result = await action()
         if (reload || !result || typeof result !== 'object' || !('model' in result)) await load()
         else setState(result as UserModelState)
+        setJob(null) // the next poll (or the state just read) is the truth
         setEvidence({})
       } catch (err) {
         setError(errorMessage(err))
@@ -83,6 +107,9 @@ export function useUserModel(active: boolean) {
 
   return {
     state,
+    job: shownJob,
+    jobState: job,
+    link,
     busy,
     error,
     evidence,

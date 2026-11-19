@@ -60,14 +60,6 @@ export default function App() {
   }
   return (
     <div className="app app--term">
-      <header className="term-nav">
-        <strong>TopicFlow · 대화 주제 추천</strong>
-        <span className={`status status--${health ? (health.llm === 'ok' ? 'ok' : 'warn') : 'off'}`}>
-          <span className="status__dot" aria-hidden />
-          {health ? (health.llm === 'ok' ? '모델 연결됨' : '모델 연결 안 됨') : '서버 연결 안 됨'}
-          {health && !health.voice ? ' · 음성 인식 꺼짐' : ''}
-        </span>
-      </header>
       <Dashboard key="operator" route={route} go={go} health={health} />
     </div>
   )

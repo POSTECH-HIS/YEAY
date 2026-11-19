@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api, errorMessage, type SessionRecord, type SessionSummary, type Viewer } from '../../api/client'
 import { cardView, speakerLabel, SOURCE_LABEL, termHash } from '../../term/model'
+import { useConfirm } from '../../hooks/useConfirm'
 
 const STATUS: Record<SessionSummary['status'], string> = { active: '진행 중', ended: '종료됨', archived: '보관됨' }
 
@@ -58,6 +59,7 @@ export function SessionDetail({ id, viewer, onBack, onChanged }: {
   const [rec, setRec] = useState<SessionRecord | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [dialog, ask] = useConfirm()
   const load = useCallback(async () => {
     try {
       setRec(await api.sharedRecord(id, viewer))
@@ -84,6 +86,7 @@ export function SessionDetail({ id, viewer, onBack, onChanged }: {
   }
   return (
     <section className="hist-detail">
+      {dialog}
       <button type="button" className="ph-link" onClick={onBack}>← 목록</button>
       {error && <div className="alert" role="alert"><span>{error}</span></div>}
       {!rec ? <div className="skeleton" aria-busy="true" /> : (
@@ -92,11 +95,15 @@ export function SessionDetail({ id, viewer, onBack, onChanged }: {
           {viewer === 'operator' && (
             <div className="hist-actions">
               {rec.status === 'active' && <button type="button" className="btn btn--small" disabled={busy}
-                onClick={() => window.confirm('이 세션을 끝낼까요? 기록은 남고, 더 이상 바꿀 수 없어요.') && void run(() => api.sharedEnd(id))}>세션 끝내기</button>}
+                onClick={() => void ask({ title: '이 세션을 끝낼까요?', confirm: '세션 끝내기', body: '끝낸 세션은 더 바꿀 수 없어요.', keeps: ['전사와 추천'] })
+                  .then((ok) => ok && void run(() => api.sharedEnd(id)))}>세션 끝내기</button>}
               {rec.status !== 'archived' && <button type="button" className="btn btn--small btn--ghost" disabled={busy}
                 onClick={() => void run(() => api.sharedArchive(id))}>보관</button>}
               <button type="button" className="btn btn--small btn--danger" disabled={busy}
-                onClick={() => window.confirm('이 세션의 대화 기록과 추천을 완전히 지울까요? 되돌릴 수 없어요.') && void run(() => api.sharedErase(id), onBack)}>완전히 삭제</button>
+                onClick={() => void ask({
+                  title: '이 세션의 기록을 삭제할까요?', confirm: '기록 삭제', danger: true, body: '서버에서 지우며 되돌릴 수 없어요.',
+                  removes: ['이 세션의 전사', '추천과 그 근거 기록', '이 세션에 연결된 휴대폰의 접근'], keeps: ['두 사람의 관심사 프로필', '다른 세션'],
+                }).then((ok) => ok && void run(() => api.sharedErase(id), onBack))}>기록 삭제</button>
             </div>
           )}
           <div className="hist-cols">

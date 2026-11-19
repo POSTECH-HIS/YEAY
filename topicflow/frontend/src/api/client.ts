@@ -357,6 +357,8 @@ export interface UserModel {
     llm_calls?: number
     llm_calls_by_stage?: Record<string, number>
     llm_seconds_by_stage?: Record<string, number>
+    llm_retries?: number
+    split_calls?: number
   }
   interests: UserInterest[]
   rejected: string[]
@@ -376,7 +378,7 @@ export interface UserModelState {
   enabled: boolean
   active_id: string | null
   profiles: ProfileSlot[]
-  job: { status: 'idle' | 'running' | 'done' | 'error' | 'cancelled'; stage: string | null; progress: number; error: string | null; slot: string | null }
+  job: BuildJob
   model: UserModel | null
   legacy_model: boolean
   inputs: { takeout: TakeoutSummary | null; account_records: number }
@@ -384,6 +386,39 @@ export interface UserModelState {
   live_conversation?: boolean
   min_confidence: number
   takeout?: TakeoutSummary
+}
+
+export type JobStatus = 'idle' | 'running' | 'cancelling' | 'cancelled' | 'done' | 'error' | 'interrupted'
+export interface JobStage {
+  key: 'prepare' | 'candidates' | 'describe' | 'music' | 'identity' | 'culture' | 'save'
+  label: string
+  state: 'pending' | 'active' | 'done' | 'skipped' | 'stopped'
+  done: number | null
+  total: number | null
+}
+/** A profile analysis as the server records it (usermodel/jobs.py): real stages and activity, no invented percentage. */
+export interface BuildJob {
+  status: JobStatus
+  job_id?: string | null
+  slot: string | null
+  stage: string | null
+  progress: number
+  stages?: JobStage[]
+  waiting?: 'live_conversation' | null
+  started_at?: string | null
+  updated_at?: string | null
+  finished_at?: string | null
+  model_calls?: number
+  model_tokens?: number
+  error: string | null
+  error_code?: string | null
+}
+export interface JobState {
+  active_id: string | null
+  job: BuildJob
+  building_slot: string | null
+  live_conversation: boolean
+  placement: { model: string; gpu_share: number | null; size_mb: number; vram_mb: number } | null
 }
 
 /** Counts only: what the server read from an uploaded Takeout file (the file itself is not kept). */
@@ -596,6 +631,7 @@ export const api = {
 
   // User Model of the active profile slot
   getUserModel: () => request<UserModelState>('GET', '/usermodel'),
+  userModelJob: () => request<JobState>('GET', '/usermodel/job'),
   /** The Takeout .zip or watch-history .html itself, streamed; the server keeps only the parsed events of the period */
   uploadTakeout: (file: Blob) => request<UserModelState>('POST', '/usermodel/takeout', undefined, file),
   deleteTakeout: () => request<UserModelState>('DELETE', '/usermodel/takeout'),

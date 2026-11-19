@@ -1,4 +1,4 @@
-// Live Topic Radar for the dashboard: topic spans over turns + the turns where an interest link matched, drawn from the
+// Conversation flow (topic radar) for the dashboard: topic spans over turns + the turns where an interest link matched, drawn from the
 // session state only (no decorative or simulated data). The interest views live in InterestMap (explanations).
 
 import type { SharedSession } from '../../api/client'
@@ -14,7 +14,7 @@ export function TopicRadar({ s }: { s: SharedSession | null }) {
   const marks = linkMarks(s)
   return (
     <figure className="viz">
-      <figcaption>Live Topic Radar <span className="viz-sub">모델이 파악한 주제 구간 · 점 = 발화 · ◆ = 관심사 연결이 맞은 발화</span></figcaption>
+      <figcaption>대화 흐름 <span className="viz-sub">주제 구간 · 점 = 발화 · ◆ = 관심사와 이어진 발화</span></figcaption>
       {turns.length === 0 ? (
         <p className="viz-empty">아직 발화가 없어요.</p>
       ) : (

@@ -41,9 +41,9 @@ export function newer(current: SharedSession | null, next: SharedSession): boole
 // ---- labels ----
 
 export const SOURCE_LABEL: Record<DataSourceKind, string> = {
-  live: 'LIVE',
-  imported: 'IMPORTED',
-  cached: 'CACHED',
+  live: '계정 연결',
+  imported: '프로필',
+  cached: '저장된 계정 기록',
   none: '데이터 없음',
 }
 

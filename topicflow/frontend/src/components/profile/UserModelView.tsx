@@ -7,6 +7,9 @@
 //   버전        every build / edit, never overwritten
 
 import { useEffect, useMemo, useState, type ChangeEvent } from 'react'
+import type { ConfirmSpec } from '../ConfirmDialog'
+import { useConfirm } from '../../hooks/useConfirm'
+import { AnalysisPanel } from './AnalysisPanel'
 import { ValidationButtons } from './ProfileValidation'
 import { YouTubeConnect } from './YouTubeConnect'
 import { InterestUniverse } from './InterestUniverse'
@@ -33,6 +36,11 @@ import {
 } from '../../usermodel/view'
 
 type Ops = ReturnType<typeof useUserModel>
+type Ask = (spec: ConfirmSpec) => Promise<boolean>
+
+function analysing(ops: Ops): boolean {
+  return ops.job?.status === 'running' || ops.job?.status === 'cancelling'
+}
 type View = 'board' | 'map' | 'data' | 'versions'
 
 function formatDate(iso: string | null | undefined) {
@@ -52,7 +60,9 @@ function Header({ state, ops, view, setView }: { state: UserModelState; ops: Ops
   const total = model?.interests.length ?? 0
   const answered = total - counts.unanswered - counts.hidden
   const active = state.profiles.find((p) => p.id === state.active_id)
-  const building = state.job.status === 'running'
+  const building = analysing(ops)
+  const job = ops.job
+  const activeStage = job?.stages?.find((x) => x.state === 'active')
   return (
     <section className="pf-head">
       <div className="pf-head__row">
@@ -80,50 +90,26 @@ function Header({ state, ops, view, setView }: { state: UserModelState; ops: Ops
           <div className="pf-stat"><span className="pf-stat__v">v{model.revision}</span><span className="pf-stat__k">프로필 버전</span></div>
           <div className="pf-engine">
             {model.build.engine
-              ? <><span className="pf-badge pf-badge--ok">Interest Profiler</span><span className="pf-muted">{model.build.model} · 기록 {formatDate(model.build.data_first)} ~ {formatDate(model.build.data_last)}</span></>
-              : <><span className="pf-badge pf-badge--warn">예전 방식</span><span className="pf-muted">2026-11-18 이전 파이프라인 결과 — Takeout을 올리면 새로 분석해요</span></>}
+              ? <span className="pf-muted">{formatDate(model.updated_at ?? model.created_at)} 분석{model.build.data_first ? ` · 기록 ${formatDate(model.build.data_first)} ~ ${formatDate(model.build.data_last)}` : ''}</span>
+              : <span className="pf-muted"><span className="pf-badge pf-badge--warn">예전 방식</span> 2026-11-18 이전 결과 — Takeout을 올리면 새로 분석해요</span>}
           </div>
         </div>
       ) : (
         <p className="pf-muted">{state.active_id ? '아직 관심사가 없어요. ‘데이터·분석’에서 Takeout 시청 기록을 올려 주세요.' : '먼저 프로필을 만드세요 (한 사람에 하나).'}</p>
       )}
-      {building && <AnalysisProgress state={state} ops={ops} compact />}
+      {building && job && (
+        <button type="button" className="pf-jobline" onClick={() => setView('data')}>
+          <span className="an__dot an__dot--run" aria-hidden />
+          {job.status === 'cancelling' ? '분석 취소하는 중' : job.waiting ? '분석 잠시 멈춤 — 대화 녹음 중' : `분석 중 · ${activeStage?.label ?? job.stage ?? ''}${activeStage?.total ? ` ${activeStage.done}/${activeStage.total}` : ''}`}
+          <span className="pf-jobline__go">자세히</span>
+        </button>
+      )}
       <nav className="pf-tabs" aria-label="프로필 보기">
         {([['board', '관심사'], ['map', '관심사 지도'], ['data', '데이터·분석'], ['versions', '버전']] as const).map(([v, label]) => (
           <button key={v} type="button" className={view === v ? 'is-on' : ''} aria-current={view === v ? 'page' : undefined} onClick={() => setView(v)}>{label}</button>
         ))}
       </nav>
     </section>
-  )
-}
-
-// ---------------------------------------------------------------- analysis status
-
-const STAGES = ['대기 중', '영상 기록에서 관심사 후보 찾는 중', '영상 관심사 정리 중', '음악 기록 분석 중', '같은 대상 합치는 중', '문화·장르 취향 묶는 중', '완료']
-const STAGE_SHORT = ['대기', '후보 찾기', '정리', '음악', '합치기', '취향 묶기', '완료']
-
-function AnalysisProgress({ state, ops, compact = false }: { state: UserModelState; ops: Ops; compact?: boolean }) {
-  const job = state.job
-  const at = Math.max(0, STAGES.indexOf(job.stage ?? ''))
-  const failed = job.status === 'error'
-  if (job.status === 'idle' && !compact) return <p className="pf-muted">진행 중인 분석이 없어요.</p>
-  if (job.status === 'cancelled') return <p className="pf-muted" role="status">분석을 취소했어요. 마지막으로 완료된 프로필이 그대로 쓰여요.</p>
-  return (
-    <div className={`pf-progress ${compact ? 'pf-progress--compact' : ''}`} role="status" aria-live="polite">
-      <ol className="pf-steps">
-        {STAGE_SHORT.map((s, n) => (
-          <li key={s} className={failed && n === at ? 'is-failed' : n < at || job.status === 'done' ? 'is-done' : n === at && job.status === 'running' ? 'is-now' : ''}>{s}</li>
-        ))}
-      </ol>
-      {job.status === 'running' && <><progress max={1} value={job.progress} />
-        <div className="pf-progress__row">
-          <p className="pf-muted">{job.stage ?? '분석 중'} — 서버의 로컬 모델로 수십 분 걸릴 수 있어요. 창을 닫아도 계속돼요. 이전 버전의 프로필은 그동안에도 대화 추천에 쓰여요.</p>
-          <button type="button" className="link" disabled={ops.busy}
-            onClick={() => window.confirm('분석을 멈출까요? 지금까지의 진행은 버려지고, 마지막으로 완료된 프로필이 그대로 쓰여요.') && void ops.cancelBuild()}>분석 취소</button>
-        </div></>}
-      {failed && <p className="pf-alert">{job.error ?? '분석에 실패했어요.'} 이전 버전의 프로필은 그대로예요.</p>}
-      {job.status === 'done' && !compact && <p className="pf-muted">마지막 분석이 끝났어요.</p>}
-    </div>
   )
 }
 
@@ -151,12 +137,10 @@ function Row({ i, selected, busy, onSelect, onPatch }: { i: UserInterest; select
     <li className={`pf-row pf-row--${st} ${selected ? 'is-selected' : ''}`}>
       <button type="button" className="pf-row__main" onClick={onSelect} aria-expanded={selected}>
         <span className="pf-row__name">{i.canonical_name}{(i.aliases ?? []).length > 0 && <small> {i.aliases!.slice(0, 2).join(', ')}</small>}</span>
-        <span className="pf-row__meta">
-          <Dots n={strengthDots(i)} />
-          <span className={`pf-state pf-state--${st}`}>{STATE_LABEL[st]}</span>
-        </span>
+        <Dots n={strengthDots(i)} />
       </button>
-      {st !== 'hidden' && <QuickAnswer i={i} busy={busy} onPatch={onPatch} />}
+      {/* unanswered: answer right here; answered / hidden: the answer, changeable in the detail panel */}
+      {st === 'unanswered' ? <QuickAnswer i={i} busy={busy} onPatch={onPatch} /> : <span className={`pf-state pf-state--${st}`}>{STATE_LABEL[st]}</span>}
     </li>
   )
 }
@@ -165,7 +149,7 @@ function Board({ state, ops, selected, onSelect }: { state: UserModelState; ops:
   const [filter, setFilter] = useState<InterestState | 'all'>('all')
   const interests = useMemo(() => state.model?.interests ?? [], [state.model])
   const counts = stateCounts(interests)
-  const lock = ops.busy || state.job.status === 'running'
+  const lock = ops.busy || analysing(ops)
   const shown = interests.filter((i) => filter === 'all' || interestState(i) === filter)
   return (
     <>
@@ -223,11 +207,11 @@ function EvidenceList({ items }: { items: Evidence[] | undefined }) {
   )
 }
 
-function Detail({ i, state, ops, onClose, related = [], onPick }: {
-  i: UserInterest; state: UserModelState; ops: Ops; onClose: () => void; related?: UserInterest[]; onPick?: (id: string) => void
+function Detail({ i, state, ops, ask, onClose, related = [], onPick }: {
+  i: UserInterest; state: UserModelState; ops: Ops; ask: Ask; onClose: () => void; related?: UserInterest[]; onPick?: (id: string) => void
 }) {
   const st = interestState(i)
-  const lock = ops.busy || state.job.status === 'running'
+  const lock = ops.busy || analysing(ops)
   const evidence = ops.evidence[i.interest_id]
   const reasons = strengthReasons(i)
   const patch = (p: InterestPatch) => void ops.patch(i.interest_id, p)
@@ -281,8 +265,12 @@ function Detail({ i, state, ops, onClose, related = [], onPick }: {
         <button type="button" className="btn btn--small" disabled={lock} title="영상만 보는 게 아니라 실제로 하고 있다면"
           onClick={() => patch({ participation_confirmed: i.engagement_type !== 'confirmed_participation' })}>{i.engagement_type === 'confirmed_participation' ? '직접 참여 취소' : '직접 해요'}</button>
         <button type="button" className="btn btn--small" disabled={lock} onClick={() => { const n = askName('관심사 이름', i.canonical_name, 40); if (n) patch({ canonical_name: n }) }}>이름 수정</button>
-        <button type="button" className="btn btn--small btn--danger-ghost" disabled={lock}
-          onClick={() => window.confirm(`'${i.canonical_name}'을(를) 잘못 추론된 관심사로 지울까요? 다시 분석해도 나타나지 않아요.`) && void ops.remove(i.interest_id).then(onClose)}>삭제</button>
+        <button type="button" className="btn btn--small btn--danger" disabled={lock}
+          onClick={() => void ask({
+            title: `‘${i.canonical_name}’ 삭제`, confirm: '관심사 삭제', danger: true,
+            body: '잘못 추론된 관심사로 기록해 다시 분석해도 나타나지 않게 해요. 추천에 쓰지 않기만 하려면 ‘숨기기’를 쓰세요.',
+            removes: ['이 관심사와 내 답'], keeps: ['다른 관심사', '이 관심사의 근거였던 시청 기록'],
+          }).then((ok) => ok && void ops.remove(i.interest_id).then(onClose))}>삭제</button>
       </div>
     </aside>
   )
@@ -308,25 +296,23 @@ function AddInterest({ busy, onAdd }: { busy: boolean; onAdd: (name: string, cat
 
 const EXCLUDED_LABEL: Record<string, string> = { ad: '광고', out_of_range: '분석 기간 밖', unavailable: '삭제·비공개 영상' }
 
-function TakeoutStatus({ t, onDelete, busy }: { t: TakeoutSummary; onDelete: () => void; busy: boolean }) {
+function TakeoutStatus({ t }: { t: TakeoutSummary }) {
   const excluded = Object.entries(t.excluded).map(([k, n]) => `${EXCLUDED_LABEL[k] ?? k} ${n}`).join(', ')
   return (
     <div className="pf-takeout">
       <dl className="pf-facts">
         <dt>올린 시각</dt><dd>{new Date(t.uploaded_at).toLocaleString('ko-KR')}</dd>
-        <dt>읽은 기록</dt><dd>{t.parsed}개{t.failed > 0 ? ` (읽지 못함 ${t.failed})` : ''} · 파일 범위 {formatDate(t.earliest)} ~ {formatDate(t.latest)}</dd>
-        <dt>분석에 쓰는 기록</dt><dd><b>{t.kept}개</b> — YouTube {t.kept_by_product.youtube ?? 0}, YouTube Music {t.kept_by_product.youtube_music ?? 0}{excluded && ` · 제외 ${excluded}`}</dd>
+        <dt>읽은 기록</dt><dd>{t.parsed.toLocaleString()}개{t.failed > 0 ? ` (읽지 못함 ${t.failed})` : ''} · 파일 범위 {formatDate(t.earliest)} ~ {formatDate(t.latest)}</dd>
+        <dt>분석에 쓰는 기록</dt><dd><b>{t.kept.toLocaleString()}개</b> — YouTube {(t.kept_by_product.youtube ?? 0).toLocaleString()}, YouTube Music {(t.kept_by_product.youtube_music ?? 0).toLocaleString()}{excluded && ` · 제외 ${excluded}`}</dd>
       </dl>
       {t.coverage_warnings.length > 0 && <p className="pf-alert pf-alert--soft">기록이 분석 기간을 다 덮지 않아요 — {t.coverage_warnings.map(coverageText).join(' · ')}</p>}
-      <button type="button" className="link" disabled={busy}
-        onClick={() => window.confirm('저장된 시청 기록을 서버에서 지울까요? 관심사와 답은 남고, 다시 분석하려면 파일을 다시 올려야 해요.') && onDelete()}>저장된 시청 기록 삭제</button>
     </div>
   )
 }
 
-function DataView({ state, ops }: { state: UserModelState; ops: Ops }) {
-  const running = state.job.status === 'running'
-  const anyBuilding = running || state.profiles.some((p) => p.building)
+function DataView({ state, ops, ask }: { state: UserModelState; ops: Ops; ask: Ask }) {
+  const running = analysing(ops)
+  const anyBuilding = running || !!ops.jobState?.building_slot || state.profiles.some((p) => p.building)
   const lock = ops.busy || anyBuilding || !!state.live_conversation
   const onFile = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
@@ -334,67 +320,101 @@ function DataView({ state, ops }: { state: UserModelState; ops: Ops }) {
     if (file) void ops.uploadTakeout(file)
   }
   const model = state.model
-  const calls = Object.entries(model?.build.llm_calls_by_stage ?? {}).filter(([, n]) => n > 0)
+  const takeout = state.inputs.takeout
+  const name = state.profiles.find((p) => p.id === state.active_id)?.name ?? '이 프로필'
+  const job = ops.job ?? state.job
   return (
     <div className="pf-data">
-      <section className="pf-card">
-        <h3>분석 상태</h3>
-        <AnalysisProgress state={state} ops={ops} />
-        {state.live_conversation && <p className="pf-alert pf-alert--soft">지금 대화를 녹음 중이에요. 분석은 대화 추천과 서버를 나눠 쓰므로 대화가 끝난 뒤에 시작할 수 있어요.</p>}
-        {anyBuilding && !running && <p className="pf-muted">다른 프로필을 분석하는 중이에요. 한 번에 한 명씩 분석해요.</p>}
-        {model && (
-          <dl className="pf-facts">
-            <dt>추론</dt><dd>{model.build.engine ? `${model.build.engine} (${model.build.prompt_versions.source ?? ''})` : '예전 방식'} · {model.build.model ?? '—'} · 신뢰도 {model.build.weights_version}</dd>
-            {model.build.engine && <><dt>입력</dt><dd>시청 기록 {model.build.watch_events ?? 0}개 · 계정 기록 {model.build.account_records ?? 0}개 → 모델에 보낸 항목 {model.build.analyzed_items}</dd></>}
-            <dt>모델 호출</dt><dd>{model.build.llm_calls ?? model.build.llm_chunks}회{model.build.duration_ms ? ` · ${Math.round(model.build.duration_ms / 1000)}초` : ''}{calls.length > 0 && <span className="pf-muted"> ({calls.map(([k, n]) => { const sec = model.build.llm_seconds_by_stage?.[k]; return `${k.replace(/^LLM/, '')} ${n}${sec ? ` · ${Math.round(sec)}초` : ''}` }).join(', ')})</span>}</dd>
-            <dt>걸러낸 것</dt><dd>민감 주제 {model.build.excluded_sensitive} · 근거 없는 관심사 {model.build.dropped_unsupported}{model.rejected.length > 0 ? ` · 내가 삭제한 관심사 ${model.rejected.length}` : ''}</dd>
-          </dl>
-        )}
-        <div className="pf-actions">
-          <button type="button" className="btn btn--small" disabled={lock || !model}
-            onClick={() => window.confirm('저장된 시청 기록(과 계정 기록)으로 다시 분석할까요? 이전 버전은 남고, 답·수정·삭제한 내용은 이어져요.') && void ops.rebuild()}>다시 분석</button>
-        </div>
-      </section>
-      <section className="pf-card">
-        <h3>Google Takeout 시청 기록 <span className="pf-badge">주 데이터</span></h3>
-        <p className="pf-muted">YouTube API로는 시청 기록을 읽을 수 없어서, 본인이 내려받은 Takeout 시청 기록에서 추론해요. 분석 기간 {state.engine.period ? `${state.engine.period[0]} ~ ${state.engine.period[1]}` : '—'}.</p>
-        <TakeoutGuide period={state.engine.period} />
-        <label className={`btn btn--primary pf-upload ${lock ? 'is-disabled' : ''}`}>
-          Takeout zip / 시청 기록.html 올리기
-          <input type="file" accept=".zip,.html,application/zip,text/html" onChange={onFile} disabled={lock} hidden />
-        </label>
-        {ops.busy && !running && <p className="pf-muted">올리는 중… 파일을 읽고 분석 기간의 기록만 저장해요. 원본 파일은 저장하지 않아요.</p>}
-        {state.inputs.takeout && <TakeoutStatus t={state.inputs.takeout} busy={lock} onDelete={() => void ops.deleteTakeout()} />}
-      </section>
-      <section className="pf-card">
-        <h3>YouTube 계정 연결 <span className="pf-badge">보조 데이터</span></h3>
-        <YouTubeConnect slotId={state.active_id} returnTo="#operator/profile" />
-        {state.inputs.account_records > 0 && <p className="pf-muted">계정 연결로 읽은 기록 {state.inputs.account_records}개가 같은 분석에 함께 쓰여요.</p>}
-      </section>
-      {(model?.sources ?? []).length > 0 && (
-        <section className="pf-card">
-          <h3>지금 프로필의 출처</h3>
-          <table className="pf-table">
-            <thead><tr><th>출처</th><th>기록</th><th>비고</th></tr></thead>
-            <tbody>
-              {model!.sources.map((s) => (
-                <tr key={s.source_type} className={s.available ? '' : 'is-off'}><td>{SOURCE_LABEL[s.source_type]}</td><td>{s.available ? s.records : '없음'}</td><td>{s.note}</td></tr>
-              ))}
-            </tbody>
-          </table>
+      <div className="pf-data__main">
+        <AnalysisPanel state={state} job={job} jobState={ops.jobState} link={ops.link} busy={ops.busy}
+          onCancel={() => void ask({
+            title: '분석을 취소할까요?', confirm: '분석 취소',
+            body: '진행 중인 모델 호출을 끊고 분석을 멈춰요.',
+            removes: ['이번 분석의 남은 진행'],
+            keeps: [model ? `지금 프로필 v${model.revision} (그대로 대화 추천에 쓰여요)` : '저장된 기록', '지금까지 받은 모델 답 (다시 분석하면 다시 써요)'],
+          }).then((ok) => ok && void ops.cancelBuild())}
+          onRebuild={() => void ask({
+            title: model ? '다시 분석할까요?' : '분석을 시작할까요?', confirm: model ? '다시 분석' : '분석 시작',
+            body: `서버의 로컬 모델(${state.engine.model ?? '—'})이 저장된 시청 기록${state.inputs.account_records ? '과 계정 기록' : ''}을 읽고 관심사를 찾아요. 이 서버에서는 수십 분 걸릴 수 있고, 창을 닫아도 계속돼요.`,
+            keeps: model ? [`지금 프로필 v${model.revision} (새 분석이 끝날 때까지 쓰이고, 버전 기록에 남아요)`, '내 답·이름 수정·삭제한 관심사'] : undefined,
+          }).then((ok) => ok && void ops.rebuild())} />
+
+        <section className="pf-sect" aria-labelledby="src-title">
+          <h3 id="src-title">분석하는 데이터</h3>
+          <div className="pf-src">
+            <div className="pf-src__head">
+              <b>Google Takeout 시청 기록</b>
+              <span className="pf-muted">분석 기간 {state.engine.period ? `${state.engine.period[0]} ~ ${state.engine.period[1]}` : '—'}</span>
+            </div>
+            <p className="pf-muted">YouTube API로는 시청 기록을 읽을 수 없어서, 본인이 Google Takeout에서 내려받은 시청 기록을 써요. 올린 파일은 읽은 직후 지우고, 분석 기간 안의 영상·채널·날짜만 저장해요.</p>
+            {takeout ? <TakeoutStatus t={takeout} /> : <p className="pf-muted">아직 올린 시청 기록이 없어요.</p>}
+            <div className="pf-actions">
+              <label className={`btn ${takeout ? '' : 'btn--primary'} pf-upload ${lock ? 'is-disabled' : ''}`}>
+                {takeout ? '새 파일로 바꾸기' : 'Takeout 파일 올리기'}
+                <input type="file" accept=".zip,.html,application/zip,text/html" onChange={onFile} disabled={lock} hidden />
+              </label>
+              <TakeoutGuide period={state.engine.period} />
+            </div>
+            {ops.busy && !running && <p className="pf-muted" role="status">올리는 중… 파일을 읽고 분석 기간의 기록만 저장해요. 올린 뒤 분석이 바로 시작돼요.</p>}
+          </div>
+          <div className="pf-src">
+            <div className="pf-src__head"><b>YouTube 계정 연결</b><span className="pf-muted">선택 · 읽기 전용</span></div>
+            <YouTubeConnect slotId={state.active_id} returnTo="#operator/profile" />
+            {state.inputs.account_records > 0 && <p className="pf-muted">계정에서 읽은 기록 {state.inputs.account_records}개가 같은 분석에 함께 쓰여요.</p>}
+          </div>
         </section>
-      )}
-      <section className="pf-card pf-card--danger">
-        <h3>삭제</h3>
-        <div className="pf-actions">
-          <button type="button" className="btn btn--small btn--danger-ghost" disabled={ops.busy}
-            onClick={() => window.confirm('이 프로필의 관심사·버전 기록·저장된 시청 기록·계정 기록을 서버에서 모두 삭제할까요? (계정 연결은 위에서 따로 해제)') && void ops.deleteData()}>데이터 삭제</button>
+      </div>
+
+      <aside className="pf-sect pf-privacy" aria-labelledby="priv-title">
+        <h3 id="priv-title">데이터와 개인정보</h3>
+        <ul className="pf-stored">
+          <li><b>시청 기록</b> 분석 기간 안의 영상·채널·날짜만 이 서버에 저장해요. 올린 원본 파일은 바로 지워요.</li>
+          <li><b>관심사와 근거</b> 이 운영자 화면에서만 보여요. 숨기거나 ‘아니에요’로 답한 관심사는 추천에 쓰지 않아요.</li>
+          <li><b>두 사람이 보는 휴대폰</b> 추천 주제와 그 이유(연결된 관심사 이름, 대화 문장)만 보여요. 관심사 목록과 시청 기록은 보이지 않아요.</li>
+          <li><b>YouTube 계정</b> 읽기 전용 권한(youtube.readonly)만 써요. 토큰은 이 서버의 비공개 파일에 있어요.</li>
+          <li><b>대화</b> 전사와 추천은 서버의 세션 기록에 남고, 음성 원본은 저장하지 않아요.</li>
+        </ul>
+        <h4>지우기</h4>
+        <ul className="pf-deletes">
+          <li>
+            <div><b>시청 기록 삭제</b><span>저장된 시청 기록{takeout ? ` ${takeout.kept.toLocaleString()}개` : ''}과 모델 답 저장분을 지워요. 관심사와 내 답은 남아요.</span></div>
+            <button type="button" className="btn btn--small btn--danger" disabled={ops.busy || !takeout}
+              onClick={() => void ask({
+                title: '시청 기록을 삭제할까요?', confirm: '시청 기록 삭제', danger: true,
+                removes: ['서버에 저장된 분석 기간의 시청 기록', '모델 답 저장분(다음 분석은 처음부터)'],
+                keeps: ['관심사, 근거 요약, 내 답', '버전 기록', 'YouTube 계정 연결'],
+                body: running ? '진행 중인 분석도 멈춰요.' : undefined,
+              }).then((ok) => ok && void ops.deleteTakeout())}>삭제</button>
+          </li>
+          <li>
+            <div><b>YouTube 연결 해제</b><span>위 ‘YouTube 계정 연결’에서 해요. 서버의 토큰을 지우고 Google에 권한 취소를 요청하며, Google의 답(취소됨 / 이미 만료 / 실패)을 따로 알려 드려요.</span></div>
+          </li>
+          <li>
+            <div><b>관심사 데이터 삭제</b><span>‘{name}’의 관심사·버전·시청 기록·계정 기록을 모두 지워요. 프로필 이름은 남아요.</span></div>
+            <button type="button" className="btn btn--small btn--danger" disabled={ops.busy || (!model && !takeout && !state.inputs.account_records)}
+              onClick={() => void ask({
+                title: `‘${name}’의 데이터를 삭제할까요?`, confirm: '데이터 삭제', danger: true,
+                removes: ['관심사와 근거, 내 답', '모든 버전 기록', '저장된 시청 기록과 계정 기록', '모델 답 저장분, 관심사 지도 배치'],
+                keeps: ['프로필 이름', 'YouTube 계정 연결 (따로 해제)', '지난 대화 기록'],
+              }).then((ok) => ok && void ops.deleteData())}>삭제</button>
+          </li>
           {state.active_id && (
-            <button type="button" className="btn btn--small btn--danger-ghost" disabled={ops.busy}
-              onClick={() => window.confirm('프로필 자체를 삭제할까요? 연결된 YouTube 계정 권한도 취소돼요.') && void ops.deleteSlot(state.active_id!)}>프로필 삭제</button>
+            <li>
+              <div><b>프로필 삭제</b><span>프로필과 그 데이터를 모두 지우고, 연결된 YouTube 권한 취소를 Google에 요청해요.</span></div>
+              <button type="button" className="btn btn--small btn--danger" disabled={ops.busy}
+                onClick={() => void ask({
+                  title: `‘${name}’ 프로필을 삭제할까요?`, confirm: '프로필 삭제', danger: true,
+                  removes: ['프로필과 그 모든 데이터', '이 서버의 YouTube 토큰 (Google 권한 취소도 요청)'],
+                  keeps: ['지난 대화 기록 (기록 탭에서 따로 삭제)', '다른 프로필'],
+                }).then((ok) => ok && void ops.deleteSlot(state.active_id!))}>삭제</button>
+            </li>
           )}
-        </div>
-      </section>
+          <li>
+            <div><b>대화 기록 삭제</b><span>기록 탭에서 세션마다 지워요 (전사, 추천, 그 세션의 휴대폰 연결).</span></div>
+            <a className="btn btn--small" href="#operator/history">기록 탭</a>
+          </li>
+        </ul>
+      </aside>
     </div>
   )
 }
@@ -402,7 +422,7 @@ function DataView({ state, ops }: { state: UserModelState; ops: Ops }) {
 function TakeoutGuide({ period }: { period: string[] | null }) {
   return (
     <details className="pf-guide">
-      <summary>Takeout 받는 방법</summary>
+      <summary>파일 받는 방법</summary>
       <ol>
         <li><b>takeout.google.com</b>에 본인 계정으로 로그인 (분석 기간 {period ? `${period[0]} ~ ${period[1]}` : ''}에 쓴 계정, 시청 기록 ‘사용’ 상태).</li>
         <li><b>모두 선택 해제</b> → <b>YouTube 및 YouTube Music</b>만 체크 → <b>포함된 모든 YouTube 데이터</b>에서 <b>기록</b>만 → 형식 <b>HTML</b>.</li>
@@ -452,6 +472,7 @@ export function UserModelView({ focus = null, liveUsed = [] }: {
 } = {}) {
   const ops = useUserModel(true)
   const { state, error } = ops
+  const [dialog, ask] = useConfirm()
   const [view, setView] = useState<View>(focus ? 'map' : 'board')
   const [selected, setSelected] = useState<string | null>(null)
   const [neighbours, setNeighbours] = useState<Record<string, string[]>>({}) // from the Interest Universe layout
@@ -471,8 +492,9 @@ export function UserModelView({ focus = null, liveUsed = [] }: {
     <div className="pf">
       {error && <div className="pf-alert" role="alert"><span>{error}</span><button type="button" className="pf-x" onClick={ops.dismissError} aria-label="닫기">×</button></div>}
       {ops.notice && <div className={`pf-alert ${ops.notice.warn ? 'pf-alert--soft' : 'pf-alert--ok'}`} role="status"><span>{ops.notice.text}</span><button type="button" className="pf-x" onClick={ops.dismissNotice} aria-label="닫기">×</button></div>}
+      {dialog}
       <Header state={state} ops={ops} view={view} setView={setView} />
-      {view === 'data' && <DataView state={state} ops={ops} />}
+      {view === 'data' && <DataView state={state} ops={ops} ask={ask} />}
       {view === 'versions' && (model ? <Versions current={model.revision} ops={ops} /> : <p className="pf-muted">아직 버전이 없어요.</p>)}
       {(view === 'board' || view === 'map') && (!model ? (
         <section className="pf-card pf-empty-state">
@@ -490,7 +512,7 @@ export function UserModelView({ focus = null, liveUsed = [] }: {
                   highlight={liveUsed.filter((x) => x.ref === state.active_id).map((x) => x.id)} />}
             <p className="pf-foot">{model.note} 근거 등급(●●●)은 확률이 아니라 근거의 양과 다양성이에요.</p>
           </div>
-          {current && <Detail key={current.interest_id} i={current} state={state} ops={ops} onClose={() => setSelected(null)}
+          {current && <Detail key={current.interest_id} i={current} state={state} ops={ops} ask={ask} onClose={() => setSelected(null)}
             related={(neighbours[current.interest_id] ?? []).map((id) => model.interests.find((x) => x.interest_id === id)).filter((x): x is UserInterest => !!x)}
             onPick={setSelected} />}
         </div>
