@@ -14,6 +14,7 @@ import re
 import threading
 import time
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable
@@ -69,18 +70,40 @@ class CountingLLM:
         self.seconds = seconds if seconds is not None else Counter()  # wall time of the calls per output schema
         self.model_id = llm.model_id
         self.guard = guard or WriteGuard()
+        self.concurrency = max(1, int(getattr(llm, "concurrency", 1) or 1))
+        self._lock = threading.Lock()  # counters are updated from worker threads when concurrency > 1
 
     @property
     def cache_id(self) -> str:
         return getattr(self._llm, "cache_id", self._llm.model_id)
 
     def infer(self, system, user, schema=LLMInterestList):
-        self.counts[schema.__name__] += 1
+        with self._lock:
+            self.counts[schema.__name__] += 1
         t0 = time.perf_counter()
         try:
             return self._llm.infer(system, user, schema=schema)
         finally:
-            self.seconds[schema.__name__] += time.perf_counter() - t0
+            with self._lock:  # with concurrent calls this sums the calls' own durations (model time, not wall time)
+                self.seconds[schema.__name__] += time.perf_counter() - t0
+
+    def map(self, fn: Callable, items: list) -> list:
+        """[fn(x) for x in items], with up to `concurrency` calls in flight; results in input order, so everything
+        downstream (consolidation order, ids) is the same as sequential. The first error (e.g. Cancelled) is raised
+        after the calls already running return; queued ones are not started."""
+        if self.concurrency <= 1 or len(items) <= 1:
+            return [fn(x) for x in items]
+        pool = ThreadPoolExecutor(max_workers=self.concurrency, thread_name_prefix="profiler-llm")
+        try:
+            futures = [pool.submit(fn, x) for x in items]
+            return [f.result() for f in futures]
+        finally:
+            pool.shutdown(wait=True, cancel_futures=True)
+
+    def add_call(self, result: "InferenceResult", hit: bool) -> None:
+        if not hit:
+            with self._lock:
+                result.llm_calls += 1
 
 
 @dataclass
@@ -202,6 +225,7 @@ def infer_interests(
             continue
         merged_names: dict[str, list[str]] = {}
         checked: dict[tuple[str, str], bool] = {}  # (name, category) -> verdict: asked once per build
+        topic_lock = threading.Lock()
 
         def verify_topic(li, evidence):
             key = (li.name, li.category)
@@ -209,9 +233,11 @@ def infer_interests(
                 lines = [f"- {e.label[:60]}" + (f" ← {e.detail[:80]}" if e.detail else "") + f" ({e.active_days}일)" for e in evidence]
                 out, hit = _call_cached(llm, prompts.TOPIC_SUPPORT_SYSTEM, prompts.topic_support_message(li.name, li.category, lines),
                                         cache_dir, schema=LLMTopicSupport)
-                result.llm_calls += 0 if hit else 1
-                checked[key] = out.verdict == "근거 있음"
-                result.topic_checks[checked[key]] += 1
+                llm.add_call(result, hit)
+                with topic_lock:
+                    if key not in checked:
+                        checked[key] = out.verdict == "근거 있음"
+                        result.topic_checks[checked[key]] += 1
             return checked[key]
 
         raw, all_hit = _infer_track(llm, system, prepared, chunk_size, cache_dir, result, progress, source, merged_names,
@@ -254,7 +280,7 @@ def _merge_identities(llm, interests: list[Interest], cache_dir, result, progres
     """'아이유' (video) + 'IU' (music) -> one interest; see identity.py."""
     def call(sys_, user, schema):
         out, hit = _call_cached(llm, sys_, user, cache_dir, schema=schema)
-        result.llm_calls += 0 if hit else 1
+        llm.add_call(result, hit)
         return out
 
     scope = [i for i in interests if identity.needs_identity(i)]
@@ -265,10 +291,11 @@ def _merge_identities(llm, interests: list[Interest], cache_dir, result, progres
         scope_for_aliases: list[Interest] = []
     else:
         scope_for_aliases = scope
-    for n, i in enumerate(scope_for_aliases, 1):
-        if progress:
-            progress(f"identity: aliases {n}/{len(scope_for_aliases)}")
-        aliases[i.id] = call(prompts.ALIAS_SYSTEM, prompts.alias_message(i.name, _short_lines(i)), LLMAliases).names
+    if progress and scope_for_aliases:
+        progress(f"identity: aliases 0/{len(scope_for_aliases)}")
+    names = llm.map(lambda i: call(prompts.ALIAS_SYSTEM, prompts.alias_message(i.name, _short_lines(i)), LLMAliases).names,
+                    scope_for_aliases)
+    aliases = {i.id: n for i, n in zip(scope_for_aliases, names)}
 
     def same(a: Interest, b: Interest) -> bool:
         if progress:
@@ -283,22 +310,21 @@ def _add_cultures(llm, interests: list[Interest], cache_dir, result, progress) -
     """Tag media interests with a culture sphere, then roll up Cultural Affinities."""
     def call(sys_, user, schema):
         out, hit = _call_cached(llm, sys_, user, cache_dir, schema=schema)
-        result.llm_calls += 0 if hit else 1
+        llm.add_call(result, hit)
         return out
 
+    def tag(i: Interest) -> Interest:
+        if not cult.needs_culture(i):
+            return i
+        lines = [f"- {e.label[:40]}" + (f" ← {e.detail[:80]}" if e.detail else "") for e in i.evidence]
+        c = call(prompts.CULTURE_SYSTEM, prompts.culture_message(i.name, lines), LLMCulture).culture
+        c = cult.check_culture(i, c)
+        return i.model_copy(update={"culture": None if c == cult.NO_CULTURE else c})
+
     total = sum(cult.needs_culture(i) for i in interests)
-    tagged, n = [], 0
-    for i in interests:
-        if cult.needs_culture(i):
-            n += 1
-            if progress:
-                progress(f"culture: tagging {n}/{total}")
-            lines = [f"- {e.label[:40]}" + (f" ← {e.detail[:80]}" if e.detail else "") for e in i.evidence]
-            c = call(prompts.CULTURE_SYSTEM, prompts.culture_message(i.name, lines), LLMCulture).culture
-            c = cult.check_culture(i, c)
-            i = i.model_copy(update={"culture": None if c == cult.NO_CULTURE else c})
-        tagged.append(i)
-    interests = tagged
+    if progress and total:
+        progress(f"culture: tagging 0/{total}")
+    interests = llm.map(tag, interests)
 
     def describe(name, sub, lines):
         if progress:
@@ -355,14 +381,14 @@ def _infer_track(llm, system, prepared, chunk_size, cache_dir, result, progress,
     parts = prepared.chunks(chunk_size)
     if len(parts) == 1:  # fits in one call: full schema directly
         out, hit = _call_cached(llm, system, prompts.user_message(prepared.text), cache_dir)
-        result.llm_calls += 0 if hit else 1
+        llm.add_call(result, hit)
         return out, hit
     hits = []
 
     def call(sys_, user, schema):
         out, hit = _call_cached(llm, sys_, user, cache_dir, schema=schema)
         hits.append(hit)
-        result.llm_calls += 0 if hit else 1
+        llm.add_call(result, hit)
         return out
 
     def candidates(part):
@@ -375,11 +401,18 @@ def _infer_track(llm, system, prepared, chunk_size, cache_dir, result, progress,
         return [c for c in out.interests
                 if any(e in part.lookup for e in c.evidence_ids) and c.name.strip() not in prompts.EXAMPLE_NAMES]
 
-    cands = []
-    for n, part in enumerate(parts, 1):
+    done = [0]
+
+    def chunk(part):
+        out = candidates(part)
+        with llm._lock:
+            done[0] += 1
         if progress:
-            progress(f"{source}: part {n}/{len(parts)}")
-        cands.extend(candidates(part))
+            progress(f"{source}: part {done[0]}/{len(parts)}")
+        return out
+
+    # chunk order is kept, so consolidation (order-dependent merging) sees exactly the sequential candidate list
+    cands = [c for part_cands in llm.map(chunk, parts) for c in part_cands]
 
     detailed = consolidate_detailed(cands, prepared.lookup)
     if merged_names is not None:
@@ -388,24 +421,31 @@ def _infer_track(llm, system, prepared, chunk_size, cache_dir, result, progress,
     if progress:
         progress(f"{source}: {len(cands)} candidates -> {len(merged)} interests")
 
-    final = []
-    for n, (name, category, ids, confidence) in enumerate(merged, 1):
-        if progress:
-            progress(f"{source}: describing {n}/{len(merged)}")
+    described = [0]
+
+    def detail(cluster) -> LLMInterest:
+        """One cluster's own chain (category -> [person kind] -> [drop?] -> description); clusters are independent."""
+        name, category, ids, confidence = cluster
         ev_lines = _evidence_lines(ids, prepared.lookup)
         placeholder = LLMInterest(name=name, category=category, description="", rationale="", evidence_ids=[],
                                   confidence=confidence)
         if is_generic(name):  # dropped by resolve whatever its category: no model call at all
-            final.append(placeholder)
-            continue
+            return placeholder
         if source != "youtube_music":  # music track is always 음악 (see resolve)
             category = call(prompts.CATEGORY_SYSTEM, prompts.category_message(name, ev_lines), LLMCategory).category
             if category == "인물/크리에이터":  # the model's person catch-all: ask what kind of person
                 category = PERSON_KIND_CATEGORY[_person_kind(call, name, ev_lines)]
         if will_be_dropped(name, category, [prepared.lookup[e] for e in ids if e in prepared.lookup], source, verify_topic):
-            final.append(placeholder.model_copy(update={"category": category}))
-            continue
+            return placeholder.model_copy(update={"category": category})
         d = call(prompts.DESCRIBE_SYSTEM, prompts.describe_message(name, category, ev_lines), LLMDescription)
-        final.append(LLMInterest(name=name, category=category, description=d.description,
-                                 rationale=d.rationale, evidence_ids=ids, confidence=confidence))
+        with llm._lock:
+            described[0] += 1
+        if progress:
+            progress(f"{source}: describing {described[0]}/{len(merged)}")
+        return LLMInterest(name=name, category=category, description=d.description,
+                           rationale=d.rationale, evidence_ids=ids, confidence=confidence)
+
+    if progress and merged:
+        progress(f"{source}: describing 0/{len(merged)}")
+    final = llm.map(detail, merged)
     return LLMInterestList(interests=final), all(hits)

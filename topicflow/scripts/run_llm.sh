@@ -8,6 +8,9 @@
 #   LLM_GPU=1 LLM_PORT=11436 scripts/run_llm.sh
 #   LLM_MODEL=qwen3:8b LLM_NICE=10 scripts/run_llm.sh   # profile builds: lower CPU priority, so a build whose model
 #                                                        # partly runs on the CPU does not starve live recommendations
+#   LLM_MODEL=qwen3:8b LLM_GPU=1,2 scripts/run_llm.sh    # profile builds split over two GPUs: 34/37 layers on GPU,
+#                                  # 3.6-4.7x faster (docs/TESTING.md §3). Only while no voice stack (STT GPU 1) runs;
+#                                  # stop it (Ctrl-C) before a live session: the model would hold GPU 1 for 30 min
 #
 # Then in backend/.env: OLLAMA_BASE_URL=http://127.0.0.1:11435
 set -euo pipefail
@@ -16,6 +19,7 @@ PORT="${LLM_PORT:-11435}"
 MODELS="${OLLAMA_MODELS:-/usr/share/ollama/.ollama/models}"
 MODEL="${LLM_MODEL:-qwen2.5:7b-instruct}"
 NICE="${LLM_NICE:-0}"  # 0..19; CPU priority of this instance (the system Ollama / recommender keeps its own)
+PARALLEL="${LLM_PARALLEL:-1}"  # requests decoded together (profile builds: PROFILE_LLM_CONCURRENCY uses it)
 NEED_MIB=6000  # model at num_ctx 8192 (the recommender's context) + CUDA context
 
 die() { echo "run_llm: $*" >&2; exit 1; }
@@ -28,13 +32,15 @@ fi
 name="${MODEL%%:*}"; tag="${MODEL#*:}"
 [ -e "${MODELS}/manifests/registry.ollama.ai/library/${name}/${tag}" ] || die "model ${MODEL} not found in ${MODELS} (ollama pull it with the system service first)"
 if command -v nvidia-smi >/dev/null; then
-  free=$(nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits -i "${GPU}" 2>/dev/null | tr -d ' ') || die "GPU ${GPU} not found"
+  # LLM_GPU may be a list ("1,2"): the model is split across them, so their free memory adds up
+  free=$(nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits -i "${GPU}" 2>/dev/null | awk '{s+=$1} END {print s+0}') || die "GPU ${GPU} not found"
   if [ "${free:-0}" -lt "${NEED_MIB}" ]; then
     echo "run_llm: warning: GPU ${GPU} has ${free} MiB free, ~${NEED_MIB} MiB needed; the model may partly run on CPU (slow)" >&2
   fi
 fi
 
-echo "Private LLM: ${MODEL} on GPU ${GPU}, http://127.0.0.1:${PORT}, nice ${NICE}, models from ${MODELS}"
+echo "Private LLM: ${MODEL} on GPU ${GPU}, http://127.0.0.1:${PORT}, nice ${NICE}, parallel ${PARALLEL}, models from ${MODELS}"
 case "${NICE}" in ''|*[!0-9]*) die "LLM_NICE must be 0..19";; esac
+case "${PARALLEL}" in [1-4]) ;; *) die "LLM_PARALLEL must be 1..4";; esac
 exec nice -n "${NICE}" env CUDA_VISIBLE_DEVICES="${GPU}" OLLAMA_HOST="127.0.0.1:${PORT}" OLLAMA_MODELS="${MODELS}" \
-  OLLAMA_NUM_PARALLEL=1 OLLAMA_MAX_LOADED_MODELS=1 OLLAMA_KEEP_ALIVE=30m ollama serve
+  OLLAMA_NUM_PARALLEL="${PARALLEL}" OLLAMA_MAX_LOADED_MODELS=1 OLLAMA_KEEP_ALIVE=30m ollama serve

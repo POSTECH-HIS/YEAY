@@ -10,6 +10,7 @@ instead of the `ollama` package, so the backend needs no extra dependency.
 from __future__ import annotations
 
 import threading
+from collections import Counter
 from typing import Protocol
 
 import httpx
@@ -91,8 +92,12 @@ class OllamaInterestLLM:
     }
 
     def __init__(self, base_url: str, model: str = DEFAULT_OLLAMA_MODEL, think: bool = False, timeout: float = 900.0,
-                 transport: httpx.BaseTransport | None = None, cancel: threading.Event | None = None):
+                 transport: httpx.BaseTransport | None = None, cancel: threading.Event | None = None,
+                 concurrency: int = 1):
         self.base_url = base_url.rstrip("/")
+        # independent calls the pipeline may have in flight at once (pipeline.CountingLLM.map); only useful when the
+        # Ollama instance decodes several requests together (OLLAMA_NUM_PARALLEL >= concurrency), else they queue
+        self.concurrency = max(1, concurrency)
         self.model_id = model
         self.think = think
         self.timeout = timeout
@@ -100,6 +105,10 @@ class OllamaInterestLLM:
         self.cancel = cancel or threading.Event()
         self.last_usage = None
         self.calls = 0
+        # per output schema: prompt/output tokens and Ollama's own timings (seconds), counts only: where a build's
+        # time goes (prompt evaluation vs generation vs model (re)loads) without logging any content
+        self.usage: dict[str, Counter] = {}
+        self._usage_lock = threading.Lock()
 
     @property
     def cache_id(self) -> str:
@@ -128,10 +137,12 @@ class OllamaInterestLLM:
             raise Cancelled("cancelled")
         if r.status_code != 200:
             raise LLMUnavailable(f"http_{r.status_code}")
-        self.calls += 1
         resp = r.json()
         prompt_tokens = resp.get("prompt_eval_count") or 0
         self.last_usage = {"prompt_tokens": prompt_tokens, "output_tokens": resp.get("eval_count")}
+        with self._usage_lock:
+            self.calls += 1
+            self._count_usage(schema.__name__, resp, prompt_tokens)
         if prompt_tokens >= num_ctx - num_predict:
             raise PromptTooLong(
                 f"prompt too long ({prompt_tokens} tokens, num_ctx={num_ctx}); use smaller chunks"
@@ -142,6 +153,14 @@ class OllamaInterestLLM:
             return schema.model_validate_json((resp.get("message") or {}).get("content") or "")
         except ValueError as exc:
             raise InferenceError("model returned invalid JSON") from exc
+
+    def _count_usage(self, schema_name: str, resp: dict, prompt_tokens: int) -> None:
+        u = self.usage.setdefault(schema_name, Counter())
+        u["calls"] += 1
+        u["prompt_tokens"] += prompt_tokens
+        u["output_tokens"] += resp.get("eval_count") or 0
+        for key in ("load_duration", "prompt_eval_duration", "eval_duration", "total_duration"):
+            u[key.replace("_duration", "_s")] += (resp.get(key) or 0) / 1e9
 
 
 # Context budget (in items per LLM call): local models get chunked + merged.

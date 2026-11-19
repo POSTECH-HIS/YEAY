@@ -96,19 +96,21 @@ class ProfileEngine:
     model: str
     timeout_s: float = 900.0
     period: FilterConfig = field(default_factory=FilterConfig)
+    concurrency: int = 1  # model calls in flight at once (config PROFILE_LLM_CONCURRENCY)
     llm_factory: Callable[[threading.Event], InterestLLM] | None = None  # tests inject a fake model
 
     @classmethod
     def from_settings(cls, settings) -> "ProfileEngine":
         return cls(base_url=settings.profile_ollama_base_url or settings.ollama_base_url, model=settings.profile_model,
-                   timeout_s=settings.profile_llm_timeout_s,
+                   timeout_s=settings.profile_llm_timeout_s, concurrency=settings.profile_llm_concurrency,
                    period=FilterConfig(start=date.fromisoformat(settings.profile_period_start),
                                        end=date.fromisoformat(settings.profile_period_end)))
 
     def llm(self, cancel: threading.Event) -> InterestLLM:
         if self.llm_factory is not None:
             return self.llm_factory(cancel)
-        return OllamaInterestLLM(self.base_url, self.model, timeout=self.timeout_s, cancel=cancel)
+        return OllamaInterestLLM(self.base_url, self.model, timeout=self.timeout_s, cancel=cancel,
+                                 concurrency=self.concurrency)
 
 
 def _clean(text: str, limit: int) -> str:

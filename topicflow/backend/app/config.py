@@ -130,6 +130,9 @@ class Settings:
     profile_model: str = "qwen3:8b"  # what the profiler prompts were tuned on
     profile_ollama_base_url: str | None = None  # None = OLLAMA_BASE_URL (e.g. the private instance of run_llm.sh)
     profile_llm_timeout_s: int = 900  # per call; a whole build makes ~100 calls
+    # independent model calls a build keeps in flight (chunks, clusters, alias / culture questions); results keep
+    # their order. Pays off only if the Ollama instance runs requests in parallel (OLLAMA_NUM_PARALLEL, run_llm.sh)
+    profile_llm_concurrency: int = 1
     profile_period_start: str = "2026-07-13"  # analysis period of the watch history (team agreement), Asia/Seoul
     profile_period_end: str = "2026-10-13"  # inclusive
 
@@ -207,6 +210,7 @@ class Settings:
             profile_model=os.environ.get("PROFILE_MODEL", "").strip() or d.profile_model,
             profile_ollama_base_url=os.environ.get("PROFILE_OLLAMA_BASE_URL", "").strip() or None,
             profile_llm_timeout_s=_int("PROFILE_LLM_TIMEOUT_S", d.profile_llm_timeout_s),
+            profile_llm_concurrency=max(1, min(4, _int("PROFILE_LLM_CONCURRENCY", d.profile_llm_concurrency))),
             profile_period_start=os.environ.get("PROFILE_PERIOD_START", "").strip() or d.profile_period_start,
             profile_period_end=os.environ.get("PROFILE_PERIOD_END", "").strip() or d.profile_period_end,
             youtube_oauth_client_file=_oauth_client_file(),
