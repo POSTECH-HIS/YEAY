@@ -91,7 +91,7 @@ async def run_file(base: str, ws_url: str, origin: str, token: str | None, path:
     http = httpx.AsyncClient(base_url=base, headers=H, timeout=180)
     shared = (await http.post("/api/shared")).json()
     sid = shared["session_id"]
-    for b in binds or []:  # "A=demo:demo_a" | "B=profile:<slot id>"
+    for b in binds or []:  # "A=profile:<slot id>"
         who, _, spec = b.partition("=")
         kind, _, ref = spec.partition(":")
         r = await http.put(f"/api/shared/{sid}/participants/{who}", json={"kind": kind, "ref": ref or None})
@@ -221,7 +221,7 @@ def main() -> None:
     p.add_argument("--origin", default=None, help="Origin header (default: --base; the server requires same origin)")
     p.add_argument("--enroll", default="BA", choices=["AB", "BA"])
     p.add_argument("--speed", type=float, default=1.0)
-    p.add_argument("--bind", action="append", default=[], help='participant data, e.g. --bind A=demo:demo_a --bind B=profile:<slot id>')
+    p.add_argument("--bind", action="append", default=[], help="participant data, e.g. --bind A=profile:<slot id> --bind B=profile:<slot id>")
     p.add_argument("--out", type=Path)
     p.add_argument("--keep", action="store_true", help="keep the session (ended) in the history instead of erasing it")
     a = p.parse_args()

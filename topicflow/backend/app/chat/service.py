@@ -1,7 +1,7 @@
 """Session and recommendation pipeline for the shared A/B conversation.
 
-Input paths: phone voice turns (chat/voice_bridge.py -> `append_turn` + `background_round`) and the operator's demo
-script (`add_turn`). Every round: participants' interests connected to the conversation (topics/retrieval.py) ->
+Input paths: phone voice turns (chat/voice_bridge.py -> `append_turn` + `background_round`) and typed turns
+(`add_turn`: tests and evaluation tools). Every round: participants' interests connected to the conversation (topics/retrieval.py) ->
 one LLM call (topics/recommender.py) -> ranking, provenance -> the session's suggestions.
 """
 

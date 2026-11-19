@@ -9,7 +9,7 @@ Speaker = Literal["A", "B"]
 # A committed turn's speaker: a participant, or "U" when automatic speaker attribution could not say who it was (no
 # voice enrollment yet, overlapping speech, an unregistered voice). Never guessed from turn order.
 TurnSpeaker = Literal["A", "B", "U"]
-TurnSource = Literal["text", "asr"]  # "asr": a phone voice turn (chat/voice_bridge.py); "text": the operator's demo script
+TurnSource = Literal["text", "asr"]  # "asr": a phone voice turn (chat/voice_bridge.py); "text": a typed turn (tests / tools)
 SuggestionType = Literal["deepening", "bridging", "transition"]
 RecommendationStatus = Literal["ok", "skipped", "error"]
 # Personalization off / on (the operator's toggle): the conversation only, or the conversation plus the participants'
@@ -100,7 +100,6 @@ class SessionOut(BaseModel):
     live_status: str | None = None  # created | ready | recording | paused | ended | archived (derived from facts)
     ended_at: datetime | None = None
     active: bool = False  # the session every device shows
-    explain_focus: str | None = None  # suggestion the dashboard is asked to explain
     generating: bool = False  # a recommendation round is running in the background (live voice)
     version: int = 0  # change counter (event stream)
     voice: dict | None = None  # shared session: attached voice session + speaker enrollment (chat/voice_bridge.py)

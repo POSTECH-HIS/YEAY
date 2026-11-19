@@ -5,9 +5,9 @@ for the session it joined; everything else is 403 — including routes added lat
 phone are always the `phone` view: a request asking for another view is refused, a request without one gets it.
 
 Mobile may: see its session (state, event stream, its own session's history), start / pause the microphone (attach its
-voice session, voice enrollment), ask "왜?" (explain focus), check voice availability, see and end its own connection.
+voice session, voice enrollment), check voice availability, see and end its own connection.
 Mobile may not: list / create / resume / end / archive / erase sessions, see other sessions, bind participants' data,
-change personalization, add typed turns, trigger rounds, read YouTube evidence records or the Interest Map, profiles,
+change personalization, add typed turns, trigger rounds, profiles,
 the User Model, OAuth, devices, debug data. (The voice WebSocket checks its token in voice/routes.py.)
 """
 
@@ -29,7 +29,6 @@ MOBILE_ROUTES: tuple[tuple[str, re.Pattern[str]], ...] = tuple((m, re.compile(p)
     ("POST", rf"/api/shared/{_SID}/voice"),
     ("POST", rf"/api/shared/{_SID}/enroll"),
     ("DELETE", rf"/api/shared/{_SID}/enroll"),
-    ("POST", rf"/api/shared/{_SID}/explain"),
 ))
 
 

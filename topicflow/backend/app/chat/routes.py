@@ -6,7 +6,7 @@ a QR code (chat/devices.py) and the dashboard managing them.
   `POST /api/shared` ("새 세션") creates one (the previous active session is ended and kept as history).
   Reloads, reconnects and restarts restore the same session; ended sessions are read-only history.
 * `viewer`: `phone` (the shared phone in front of both people: private, non-shareable imported interests of either
-  person are not named; DEMO data is always shown) or `operator` (the dashboard: everything).
+  person are not named) or `operator` (the dashboard: everything).
 * State changes are pushed over a streaming response (text/event-stream, read with fetch so the bearer token works);
   every snapshot carries the session's `version` (monotonic, also across restarts) so a client never goes back.
 * Model reasons, scores and links are returned only in debug mode (TOPICFLOW_DEBUG), and only to the operator view.
@@ -18,13 +18,12 @@ import asyncio
 import json
 from typing import Literal
 
-from fastapi import Body, FastAPI, Path, Query, Request, Response
+from fastapi import FastAPI, Path, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..config import Settings
 from ..topics import flow
-from ..usermodel.demo import demo_personas
 from ..usermodel.service import UserModelService
 from .devices import OPERATOR_PRINCIPAL, DeviceRegistry, JoinError, Principal
 from .participants import AVAILABILITY_NOTES, Participant, PairSource, SlotSource, slot_kind, split_id
@@ -80,14 +79,13 @@ Viewer = Literal["phone", "operator"]
 STREAM_KEEPALIVE_S = 15.0
 STREAM_MAX_S = 600.0  # a stream ends after this; the client reconnects with ?since=<version>
 MAX_STREAMS = 16
-MAX_EVIDENCE = 8
 MAP_INTERESTS = 8  # per participant, besides the ones the suggestion used
 
 
 class BindIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    kind: Literal["none", "profile", "imported", "demo"]  # "imported" = older name of "profile" (a profile slot)
+    kind: Literal["none", "profile", "imported"]  # "imported" = older name of "profile" (a profile slot)
     ref: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
 
 
@@ -107,12 +105,6 @@ class PersonalizationIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     on: bool
-
-
-class ExplainIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    suggestion_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{10}$")  # None = stop explaining
 
 
 class JoinIn(BaseModel):
@@ -138,11 +130,11 @@ def _interest(session: Session, participant: str | None, raw_id: str):
 
 
 def _hidden(session: Session, viewer: str, participant: str | None, raw_id: str) -> bool:
-    """The shared phone does not name a person's private (non-shareable) real interests; DEMO data is always shown."""
+    """The shared phone does not name a person's private (non-shareable) real interests."""
     if viewer == "operator" or participant is None:
         return False
     p, it = _interest(session, participant, raw_id)
-    if p is None or p.kind == "demo":
+    if p is None:
         return False
     return (it.visibility if it else None) != "shareable"
 
@@ -204,7 +196,7 @@ def shared_out(session: Session, debug: bool, viewer: str, voice: dict | None = 
         "suggestions": [_redact(session, viewer, s) for s in out.suggestions],
         "participants": {s: {**p.public(), "interests": _interests(session, viewer, s)} for s, p in (session.participants or {}).items()},
         "pair": connections, "version": session.version, "voice": voice, "status": session.status,
-        "live_status": live_status(session, recording), "ended_at": session.ended_at, "explain_focus": session.explain_focus,
+        "live_status": live_status(session, recording), "ended_at": session.ended_at,
         "active": active, "generating": session.round_running,
         "mobile": mobile if viewer == "operator" else None,  # connected phones: dashboard only
     })
@@ -285,14 +277,11 @@ def add_shared_routes(app: FastAPI, service: ConversationService, usermodel: Use
 
     @app.get("/api/shared/options")
     async def options() -> dict:
-        demo = demo_personas()
         return {
-            "kinds": {k: {"available": k in ("demo", "none") or (usermodel.enabled and any(p["kind"] == k for p in profiles())),
+            "kinds": {k: {"available": k == "none" or (usermodel.enabled and any(p["kind"] == k for p in profiles())),
                           "note": n} for k, n in AVAILABILITY_NOTES.items()},
             "imported_disabled_reason": None if usermodel.enabled else "프로필 기능이 꺼져 있어요 (TOPICFLOW_ACCESS_TOKEN 미설정).",
             "profiles": profiles(),
-            "demo": [{"key": k, "label": s.label, "description": s.description, "interest_count": len(s.model().interests)}
-                     for k, s in demo.items() if k.startswith("demo_")],
         }
 
     @app.get("/api/shared")
@@ -385,11 +374,6 @@ def add_shared_routes(app: FastAPI, service: ConversationService, usermodel: Use
         session = service.open(session_id)
         if body.kind == "none":
             p = Participant(speaker=speaker)
-        elif body.kind == "demo":
-            demo = demo_personas().get(body.ref or "")
-            if demo is None or not (body.ref or "").startswith("demo_"):
-                return JSONResponse({"detail": "unknown_demo"}, status_code=404)  # type: ignore[return-value]
-            p = Participant(speaker=speaker, kind="demo", ref=body.ref, label=demo.label, source=demo)
         else:
             slot = next((x for x in profiles() if x["id"] == body.ref), None)
             if slot is None:
@@ -445,112 +429,14 @@ def add_shared_routes(app: FastAPI, service: ConversationService, usermodel: Use
 
     @app.post("/api/shared/{session_id}/turns", response_model=SessionOut, responses=errors)
     async def add_turn(body: TurnCreate, session_id: str = SESSION_ID, viewer: Viewer = Query("operator")) -> SessionOut:
-        """The operator's DEMO script (typed input with the script's speaker); live speech comes from the phone."""
+        """A typed turn with its speaker (tests and evaluation tools; no screen sends these). Live speech comes from the
+        phone (voice bridge)."""
         session = await service.add_turn(session_id, body.speaker, body.text, body.source)
         return sout(session, viewer)
 
     @app.post("/api/shared/{session_id}/refresh", response_model=SessionOut, responses=errors)
     async def refresh(session_id: str = SESSION_ID, viewer: Viewer = Query("operator")) -> SessionOut:
         return sout(await service.refresh(session_id), viewer)
-
-    @app.post("/api/shared/{session_id}/explain", response_model=SessionOut, responses=errors)
-    async def explain(body: ExplainIn = Body(), session_id: str = SESSION_ID, viewer: Viewer = Query("operator")) -> SessionOut:
-        """"왜 이 주제?": asks every screen (the dashboard in particular) to explain this suggestion. Works on history too."""
-        session = store.get(session_id)
-        if body.suggestion_id is not None and _find_suggestion(session, body.suggestion_id) is None:
-            return JSONResponse({"detail": "suggestion_not_found"}, status_code=404)  # type: ignore[return-value]
-        session.explain_focus = body.suggestion_id
-        session.touch()
-        return sout(session, viewer)
-
-    # ---- evidence and explanation (current and past suggestions) ----
-
-    def _find_suggestion(session: Session, suggestion_id: str) -> Suggestion | None:
-        s = next((x for x in session.suggestions if x.id == suggestion_id), None)
-        if s is None:
-            row = store.db.recommendation(suggestion_id)
-            if row is not None and row["session_id"] == session.id:
-                s = Suggestion.model_validate_json(row["doc"])
-        return s
-
-    def _records(session: Session, owner: str, raw: str, limit: int = MAX_EVIDENCE) -> tuple[list[dict], object]:
-        p, it = _interest(session, owner, raw)
-        evidence = p.source.evidence_by_ids(it.evidence_ids[:limit]) if (p is not None and p.source and it) else []
-        return [{"source_type": e.source_type, "title": e.title, "channel": e.channel_title,
-                 "timestamp": e.timestamp.isoformat() if e.timestamp else None,
-                 "collected_via": e.collected_via,
-                 "signals": {"tags": e.tags[:5], "topic_categories": e.topic_categories[:3]},
-                 # interest-profiler aggregates: what kind of record and how often it was seen (absent on older data)
-                 **({"kind": e.kind, "active_days": e.active_days, "plays": e.plays} if e.kind else {})}
-                for e in evidence], it
-
-    @app.get("/api/shared/{session_id}/evidence/{suggestion_id}", responses=errors)
-    async def evidence(session_id: str = SESSION_ID, suggestion_id: str = Path(pattern=r"^[a-f0-9]{10}$"),
-                       viewer: Viewer = Query("operator")) -> dict:
-        """Source records behind a suggestion's interest: Source Video → Interest → Recommendation."""
-        session = store.get(session_id)
-        s = _find_suggestion(session, suggestion_id)
-        if s is None:
-            return JSONResponse({"detail": "suggestion_not_found"}, status_code=404)  # type: ignore[return-value]
-        interest = (s.provenance or {}).get("verified", {}).get("interest")
-        if not interest:
-            return {"suggestion_id": suggestion_id, "interest": None, "records": [], "note": "대화만으로 만든 추천이에요."}
-        owner, raw = interest["participant"], interest["interest_id"]
-        if _hidden(session, viewer, owner, raw):
-            return {"suggestion_id": suggestion_id, "interest": None, "records": [], "redacted": True,
-                    "note": "공개하지 않은 관심사라 이 화면에서는 근거를 보여 줄 수 없어요."}
-        records, it = _records(session, owner, raw)
-        p = session.participants[owner]  # type: ignore[index]
-        return {
-            "suggestion_id": suggestion_id, "participant": owner, "data_source": p.kind, "interest": interest["name"],
-            "confidence": it.confidence if it else None, "evidence_total": it.evidence_count if it else 0,
-            "records": records, "note": AVAILABILITY_NOTES[p.kind],
-        }
-
-    @app.get("/api/shared/{session_id}/explanation/{suggestion_id}", responses=errors)
-    async def explanation(session_id: str = SESSION_ID, suggestion_id: str = Path(pattern=r"^[a-f0-9]{10}$")) -> dict:
-        """The Interest Map for one suggestion, built only from stored data (dashboard): the suggestion, the
-        conversation turns it was verified against, the interest it used (owner, the person's answer, data source,
-        YouTube records), the partner's connected interest, each person's other long-term interests (context, not
-        used), and the interests each person rejected (never used). Edges are verified relations only; claims the
-        model made that did not check out are listed separately, never drawn."""
-        session = store.get(session_id)
-        s = _find_suggestion(session, suggestion_id)
-        if s is None:
-            return JSONResponse({"detail": "suggestion_not_found"}, status_code=404)  # type: ignore[return-value]
-        prov = s.provenance or {}
-        verified = prov.get("verified", {})
-        used = verified.get("interest")
-        row = store.db.recommendation(suggestion_id)
-        versions = json.loads(row["model_versions"]) if row else ((session.recommendation.model_versions or {}) if session.recommendation else {})
-        people: dict[str, dict] = {}
-        for sp, p in (session.participants or {}).items():
-            model = p.source.model() if p.source is not None else None
-            interests = [i for i in (model.interests if model else []) if i.status == "active"]
-            people[sp] = {
-                "label": p.label, "kind": p.kind, "revision_now": model.revision if model else None,
-                "revision_used": (versions.get(sp) or {}).get("revision"),
-                "long_term": [{"id": f"{sp}:{i.interest_id}", "name": i.canonical_name, "confidence": i.confidence,
-                               "validation": i.validation, "categories": i.categories, "evidence_count": i.evidence_count}
-                              for i in sorted((i for i in interests if i.validation != "rejected"), key=lambda i: -i.confidence)[:MAP_INTERESTS]],
-                "rejected": [i.canonical_name for i in interests if i.validation == "rejected"],
-            }
-        used_node = None
-        if used:
-            records, it = _records(session, used["participant"], used["interest_id"], 5)
-            used_node = {**used, "id": f"{used['participant']}:{used['interest_id']}",
-                         "validation_now": it.validation if it else None, "records": records}
-        return {
-            "suggestion": {"id": s.id, "topic": s.topic, "type": s.type, "explanation": s.explanation,
-                           "created_at": row["created_at"] if row else None, "status": row["status"] if row else "shown"},
-            "conversation": verified.get("conversation", []),
-            "used_interest": used_node,
-            "partner_link": (used or {}).get("partner_link"),
-            "people": people,
-            "model_versions": versions,
-            "unverified_claims": prov.get("unverified_claims", []),
-            "basis": prov.get("basis"),
-        }
 
     # ---- mobile join (QR code) and connected phones ----
 

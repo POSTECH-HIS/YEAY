@@ -1,8 +1,8 @@
 {
- "_note": "SYNTHETIC demo personas (no real person's data); titles and channels are invented. Each interest becomes a real Interest with conf-v1 confidence computed from this evidence (app/usermodel/demo.py); the recommender never sees titles. Always labelled DEMO in the UI.",
- "demo_a": {
-  "label": "DEMO 참가자 A · 러닝·여행·피트니스",
-  "description": "시연용 합성 페르소나 A (실제 사람 아님, 영상 제목은 지어낸 것)",
+ "_note": "SYNTHETIC test personas (no real person's data; titles and channels invented). Test fixtures only: seeded into profile slots by tests/persona_support.py; never shipped in the app.",
+ "persona_a": {
+  "label": "테스트 참가자 A · 러닝·여행·피트니스",
+  "description": "테스트용 합성 페르소나 A (실제 사람 아님, 영상 제목은 지어낸 것)",
   "interests": [
    {
     "name": "러닝",
@@ -108,9 +108,9 @@
    }
   ]
  },
- "demo_b": {
-  "label": "DEMO 참가자 B · 사진·여행·음식",
-  "description": "시연용 합성 페르소나 B (실제 사람 아님, 영상 제목은 지어낸 것)",
+ "persona_b": {
+  "label": "테스트 참가자 B · 사진·여행·음식",
+  "description": "테스트용 합성 페르소나 B (실제 사람 아님, 영상 제목은 지어낸 것)",
   "interests": [
    {
     "name": "사진",

@@ -2,7 +2,6 @@
 
 Each participant is bound independently to exactly one data source:
   imported  a profile slot built from the Takeout watch history the person uploaded
-  demo      a synthetic persona (app/usermodel/demo_personas.json); always labelled DEMO, invented titles
   none      no interest data: recommendations for this person use the conversation only
 A profile slot's kind comes from how its records were collected (slot_kind): live = OAuth-collected records and the
 account is still connected; cached = OAuth-collected records, account disconnected; imported = files only. There is
@@ -20,14 +19,13 @@ from typing import Literal, Protocol
 from ..usermodel.schemas import Evidence, Interest, UserModel
 from ..usermodel.taxonomy import BRIDGES, aliases_of, norm_key
 
-DataSourceKind = Literal["live", "imported", "cached", "demo", "none"]
+DataSourceKind = Literal["live", "imported", "cached", "none"]
 SPEAKERS = ("A", "B")
 
 AVAILABILITY_NOTES: dict[str, str] = {
     "live": "본인 Google 계정으로 연결해 YouTube Data API로 읽은 데이터(구독·좋아요·내 재생목록)와, 올렸다면 Takeout 시청 기록으로 만든 프로필. 시청 기록은 API로 읽을 수 없어요.",
     "cached": "예전에 YouTube 계정 연결로 읽어 둔 데이터(와 Takeout 시청 기록)로 만든 프로필이에요. 지금은 연결이 끊겨 새로 읽지 않아요.",
     "imported": "본인이 올린 Google Takeout 시청 기록으로 만든 프로필.",
-    "demo": "시연용 합성 데이터예요. 실제 사람의 기록이 아니며 영상 제목도 지어낸 것입니다.",
     "none": "관심사 데이터 없이 대화만으로 추천해요.",
 }
 
@@ -55,7 +53,7 @@ class SlotSource:
 class Participant:
     speaker: str
     kind: DataSourceKind = "none"
-    ref: str | None = None  # profile slot id or demo persona key
+    ref: str | None = None  # profile slot id
     label: str | None = None
     source: ModelSource | None = None
 
@@ -214,18 +212,14 @@ def binding_spec(participants: dict[str, Participant]) -> dict[str, dict]:
 
 
 def restore_bindings(spec: dict[str, dict], usermodel) -> dict[str, Participant]:
-    """Participants of a stored session. A deleted profile slot leaves the binding visible but without data."""
-    from ..usermodel.demo import demo_personas
-
+    """Participants of a stored session. A deleted profile slot leaves the binding visible but without data. Sessions
+    stored with the retired DEMO personas (removed 2026-11-19) come back without data."""
     out = default_participants()
     for s, b in spec.items():
         kind, ref, label = b.get("kind", "none"), b.get("ref"), b.get("label")
-        if s not in out or kind == "none" or not ref:
+        if s not in out or kind == "none" or not ref or kind == "demo":
             continue
-        if kind == "demo":
-            demo = demo_personas().get(ref)
-            out[s] = Participant(speaker=s, kind="demo", ref=ref, label=label, source=demo)
-        elif usermodel is not None and usermodel.enabled and any(x["id"] == ref for x in usermodel.library.slots()):
+        if usermodel is not None and usermodel.enabled and any(x["id"] == ref for x in usermodel.library.slots()):
             current, _ = slot_kind(usermodel, ref)
             out[s] = Participant(speaker=s, kind=current, ref=ref, label=label, source=SlotSource(usermodel, ref, label or ref))
         else:

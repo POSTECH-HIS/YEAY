@@ -147,12 +147,11 @@ export function useSharedSession(sessionId: string | null, viewer: Viewer) {
     busy,
     dismissError: () => setError(null),
     addTurn: (speaker: Speaker, text: string, source: TurnSource = 'text') => act(() => api.sharedTurn(id, speaker, text, source, viewer)),
-    bind: (speaker: Speaker, kind: 'none' | 'imported' | 'demo', ref: string | null) => act(() => api.sharedBind(id, speaker, kind, ref, viewer)),
+    bind: (speaker: Speaker, kind: 'none' | 'imported', ref: string | null) => act(() => api.sharedBind(id, speaker, kind, ref, viewer)),
     attachVoice: (voiceSessionId: string) => act(() => api.sharedAttachVoice(id, voiceSessionId, viewer)),
     enroll: (participant: Speaker) => act(() => api.sharedEnroll(id, participant, viewer)),
     resetEnroll: () => act(() => api.sharedResetEnroll(id, viewer)),
     setPersonalization: (on: boolean) => act(() => api.sharedPersonalization(id, on, viewer)),
     refresh: () => act(() => api.sharedRefresh(id, viewer)),
-    explain: (suggestionId: string | null) => act(() => api.sharedExplain(id, suggestionId, viewer)),
   }
 }

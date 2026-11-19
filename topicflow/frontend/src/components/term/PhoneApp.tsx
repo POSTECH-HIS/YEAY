@@ -2,7 +2,7 @@
 // column, bottom tab bar, safe areas, large touch targets. A phone joins ONE session by scanning the QR code on the
 // dashboard (#join=<token> -> a session-bound device token; the token leaves the URL at once) and then only has:
 //   대화    that session — start / pause listening, one-time voice enrollment, the current topic and at most three
-//           suggestion cards (stable order; "왜?" opens a sheet and asks the dashboard to explain)
+//           suggestion cards (stable order; "왜?" opens a sheet with the reason)
 //   기록    that session's transcript and recommendations
 // No session list, no new session, no profiles, no Interest Map, no operator screens: the server refuses those for a
 // phone too (backend app/access.py). Nobody picks a speaker: the server attributes every utterance automatically.
@@ -89,8 +89,7 @@ export function ScanPrompt({ reason }: { reason?: string | null }) {
 
 // ---------------------------------------------------------------- "왜?" sheet
 
-function WhySheet({ c, onClose, onExplain }: { c: CardView; onClose: () => void; onExplain: () => void }) {
-  const [asked, setAsked] = useState(false)
+function WhySheet({ c, onClose }: { c: CardView; onClose: () => void }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
     window.addEventListener('keydown', onKey)
@@ -111,9 +110,6 @@ function WhySheet({ c, onClose, onExplain }: { c: CardView; onClose: () => void;
           </>
         )}
         {c.owner && !c.redacted && <p className="ph-small">관심사의 근거(YouTube 기록)는 노트북 화면에서만 보여요.</p>}
-        <button type="button" className="ph-secondary" disabled={asked} onClick={() => { onExplain(); setAsked(true) }}>
-          {asked ? '노트북 화면에 근거 지도를 띄웠어요' : '노트북에서 근거 지도 보기'}
-        </button>
         <button type="button" className="ph-link sheet__close" onClick={onClose}>닫기</button>
       </div>
     </div>
@@ -207,8 +203,8 @@ function LiveConversation({ sessionId, health, label }: { sessionId: string; hea
           {s.condition === 'context_only' ? <span className="chip" title="관심사를 쓰지 않고 대화만으로 추천해요">대화만으로 추천</span>
             : (['A', 'B'] as Speaker[]).map((sp) => {
               const p = s.participants?.[sp]
-              const text = !p || p.kind === 'none' ? '관심사 없음' : p.kind === 'demo' ? 'DEMO' : '관심사 사용'
-              return <span key={sp} className={`chip ${p?.kind === 'demo' ? 'chip--demo' : p && p.kind !== 'none' ? 'chip--live' : ''}`} title={p?.note}>{sp} {text}</span>
+              const text = !p || p.kind === 'none' ? '관심사 없음' : '관심사 사용'
+              return <span key={sp} className={`chip ${p && p.kind !== 'none' ? 'chip--live' : ''}`} title={p?.note}>{sp} {text}</span>
             })}
         </span>
         <button type="button" className="ph-icon" aria-label="세션 메뉴" aria-expanded={menu} onClick={() => setMenu((m) => !m)}>⋯</button>
@@ -246,7 +242,6 @@ function LiveConversation({ sessionId, health, label }: { sessionId: string; hea
                   <span className="ph-card__topic">{c.topic}</span>
                   <span className="ph-card__meta">
                     <span className="chip">{c.ownerLabel}</span>
-                    {c.sourceKind === 'demo' && <span className="chip chip--demo">DEMO</span>}
                   </span>
                   <button type="button" className="ph-card__why" onClick={() => setWhy(c)} aria-label={`'${c.topic}'를 추천한 이유`}>왜?</button>
                 </li>
@@ -298,7 +293,7 @@ function LiveConversation({ sessionId, health, label }: { sessionId: string; hea
         )}
       </div>
 
-      {why && <WhySheet c={why} onClose={() => setWhy(null)} onExplain={() => why.id && void sh.explain(why.id)} />}
+      {why && <WhySheet c={why} onClose={() => setWhy(null)} />}
     </main>
   )
 }

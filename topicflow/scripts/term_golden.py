@@ -6,8 +6,9 @@ through changed code.
     .venv/bin/python ../scripts/term_golden.py replay --out /path/to/dir        # after a code change
 
 `record` drives the real shared-session HTTP routes in-process (TestClient) — the same API the phone and the operator
-screen use: create a session, bind the DEMO personas (A, B), add the demo conversation turn by turn, switch
-personalization off and on, refresh, read evidence as phone / operator — plus the live-voice path
+screen use: create a session, bind two synthetic test personas (tests/fixtures/personas.json, seeded into a temporary
+profile directory as ordinary profile slots), add a fixed conversation turn by turn, switch personalization off and
+on, refresh, read the session as phone / operator — plus the live-voice path
 (`append_turn` + `background_round`, what chat/voice_bridge.py calls). Every model request goes through a recording
 httpx transport: the response is stored under the exact request body.
 
@@ -25,6 +26,7 @@ import hashlib
 import json
 import re
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -39,10 +41,12 @@ from app.chat.session_store import SessionStore  # noqa: E402
 from app.config import Settings  # noqa: E402
 from app.main import create_app  # noqa: E402
 from app.ollama_client import OllamaClient  # noqa: E402
+from app.profile.store import ProfileLibrary  # noqa: E402
 from app.topics.recommender import TopicRecommendationService  # noqa: E402
+from tests.persona_support import seed  # noqa: E402
 
 MODEL = "qwen2.5:7b-instruct"
-CONVERSATION = [  # the operator screen's demo script (학교생활 → 여행 → 여행 중 러닝) plus a few turns
+CONVERSATION = [  # a fixed conversation (학교생활 → 여행 → 여행 중 러닝)
     ("A", "요즘 학교생활 어때요?"),
     ("B", "과제가 많아서 좀 바빠요. 그래도 동아리는 재밌어요."),
     ("A", "무슨 동아리 하세요?"),
@@ -92,8 +96,9 @@ class Recorder(httpx.AsyncBaseTransport):
 
 VOLATILE = {"trace_id", "generated_at", "created_at", "updated_at", "request_id", "at", "timestamp", "join_code", "version"}
 _MS = re.compile(r"(^|_)(ms|s|latency|seconds|duration)$")
-_RANDOM_ID = re.compile(r"^(?:[0-9a-f]{16}|[0-9a-f]{10}|[A-Za-z0-9_-]{22})$")
-ID_KEYS = {"id", "session_id", "suggestion_id"}
+_RANDOM_ID = re.compile(r"^(?:[0-9a-f]{16}|[0-9a-f]{10}|[0-9a-f]{8}|[A-Za-z0-9_-]{22})$")
+ID_KEYS = {"id", "session_id", "suggestion_id", "ref"}  # ref: a profile slot id (random per run)
+TOKEN = "golden-" + "t" * 32
 
 
 def normalize(x, key: str = "", ids: dict | None = None):
@@ -109,14 +114,21 @@ def normalize(x, key: str = "", ids: dict | None = None):
 
 
 def sequence(transport: Recorder, endpoint: str, out: dict) -> None:
-    s = Settings(voice_enabled=False, diar_enabled=False, debug=True, access_token=None)
+    with tempfile.TemporaryDirectory() as tmp:
+        _sequence(transport, endpoint, out, Path(tmp))
+
+
+def _sequence(transport: Recorder, endpoint: str, out: dict, tmp: Path) -> None:
+    s = Settings(voice_enabled=False, diar_enabled=False, debug=True, access_token=TOKEN, profile_dir=tmp)
+    lib = ProfileLibrary(tmp)
+    slots = {"A": seed(lib, "persona_a"), "B": seed(lib, "persona_b")}
     client = OllamaClient(endpoint, MODEL, 180, s.ollama_max_concurrency, transport=transport)
     recommender = TopicRecommendationService(client, s.context_window_turns, s.ollama_max_retries)
     service = ConversationService(SessionStore(s.max_sessions, s.session_ttl_s), s, recommender)
-    with TestClient(create_app(s, service, None)) as tc:
+    with TestClient(create_app(s, service, None), headers={"Authorization": f"Bearer {TOKEN}"}) as tc:
         sid = tc.post("/api/shared").json()["session_id"]  # the explicit "새 세션"
-        for who, key in (("A", "demo_a"), ("B", "demo_b")):
-            r = tc.put(f"/api/shared/{sid}/participants/{who}", json={"kind": "demo", "ref": key})
+        for who in ("A", "B"):
+            r = tc.put(f"/api/shared/{sid}/participants/{who}", json={"kind": "profile", "ref": slots[who]})
             out[f"bind/{who}"] = {"status": r.status_code, "participants": r.json().get("participants")}
         for n, (who, text) in enumerate(CONVERSATION, 1):
             r = tc.post(f"/api/shared/{sid}/turns", json={"speaker": who, "text": text, "source": "text"})
@@ -128,15 +140,12 @@ def sequence(transport: Recorder, endpoint: str, out: dict) -> None:
         r = tc.post(f"/api/shared/{sid}/refresh")
         out["refresh"] = {"status": r.status_code, "body": r.json()}
         for viewer in ("phone", "operator"):
-            body = tc.get(f"/api/shared/{sid}?viewer={viewer}").json()
-            out[f"view/{viewer}"] = body
-            out[f"evidence/{viewer}"] = [tc.get(f"/api/shared/{sid}/evidence/{x['id']}?viewer={viewer}").json()
-                                         for x in body.get("suggestions", [])]
+            out[f"view/{viewer}"] = tc.get(f"/api/shared/{sid}?viewer={viewer}").json()
 
         # live-voice path: turns appended without a round, then the background runner (chat/voice_bridge.py)
         vsid = tc.post("/api/shared").json()["session_id"]
-        for who, key in (("A", "demo_a"), ("B", "demo_b")):
-            tc.put(f"/api/shared/{vsid}/participants/{who}", json={"kind": "demo", "ref": key})
+        for who in ("A", "B"):
+            tc.put(f"/api/shared/{vsid}/participants/{who}", json={"kind": "profile", "ref": slots[who]})
         for n, (who, text) in enumerate(VOICE_TURNS, 1):
             meta = {"utterance_id": f"u{n}", "voice": None if who == "U" else {"A": "1", "B": "2"}[who],
                     "speaker_status": "unknown" if who == "U" else "confirmed", "speaker_reason": "multiple_speakers" if who == "U" else None}

@@ -56,7 +56,6 @@ class Session:
     participants: dict | None = None
     status: str = "active"  # active | ended | archived (stored); live states are derived (chat/routes.py)
     ended_at: datetime | None = None
-    explain_focus: str | None = None  # suggestion the dashboard is asked to explain ("왜 이 주제?")
     # Change counter for the event stream: every visible change bumps it and wakes the waiting streams.
     version: int = 0
     round_running: bool = False  # a background recommendation runner is active (ConversationService.background_round)
@@ -210,7 +209,6 @@ class SessionStore:
             "context": ctx.model_dump(mode="json") if ctx is not None else None,  # type: ignore[attr-defined]
             "last_round_turns": session.last_round_turns,
             "last_link_signature": list(session.last_link_signature) if session.last_link_signature is not None else None,
-            "explain_focus": session.explain_focus,
         }
         now = utcnow().isoformat()
         session.updated_at = utcnow()
@@ -249,6 +247,6 @@ class SessionStore:
             last_link_signature=tuple(state["last_link_signature"]) if state.get("last_link_signature") is not None else None,
             participants=self.restore_participants(json.loads(row["participants"])),
             status=row["status"], ended_at=datetime.fromisoformat(row["ended_at"]) if row["ended_at"] else None,
-            explain_focus=state.get("explain_focus"), version=row["version"],
+            version=row["version"],
         )
         return session

@@ -44,7 +44,6 @@ export const SOURCE_LABEL: Record<DataSourceKind, string> = {
   live: 'LIVE',
   imported: 'IMPORTED',
   cached: 'CACHED',
-  demo: 'DEMO',
   none: '데이터 없음',
 }
 
@@ -53,7 +52,6 @@ export const SOURCE_TEXT: Record<DataSourceKind, string> = {
   live: 'YouTube 기록 (계정 연결)',
   imported: 'YouTube 기록 (Takeout)',
   cached: 'YouTube 기록 (예전 계정 연결)',
-  demo: 'DEMO 합성 데이터',
   none: '관심사 데이터 없음',
 }
 
@@ -83,40 +81,36 @@ export const VALIDATION_LABEL: Record<Validation, string> = { confirmed: '맞아
 
 // ---- routes ----
 // phone:    #phone (대화) · #phone/history (this phone's session only) · #join=<token> (QR link, replaced at once)
-// operator: #operator (진행) · #operator/explain/<suggestion> · #operator/history[/<session>] · #operator/profile · #operator/devices
+// operator: #operator (진행) · #operator/history[/<session>] · #operator/profile[/<interest>] · #operator/devices
 // No route carries "the current session": that is the server's active session, so a reload can never lose it.
 
 export const PHONE_TABS = ['live', 'history'] as const // no profile / operator screens on a phone (QR join)
-export const OPERATOR_TABS = ['live', 'explain', 'history', 'profile', 'devices'] as const
+export const OPERATOR_TABS = ['live', 'history', 'profile', 'devices'] as const
 export type PhoneTab = (typeof PHONE_TABS)[number]
 export type OperatorTab = (typeof OPERATOR_TABS)[number]
 
 export interface TermRoute {
   view: 'phone' | 'operator'
   tab: string
-  id: string | null // a history session or the suggestion to explain
-  session?: string | null // explain: the session the suggestion belongs to (?s=…; default: the active session)
+  id: string | null // a history session, or an interest to show on the profile's map
 }
 
 const ID = /^[A-Za-z0-9_-]{8,64}$/
 
 export function parseTermHash(hash: string): TermRoute {
-  const [path, query = ''] = hash.replace(/^#/, '').split('?')
+  const [path] = hash.replace(/^#/, '').split('?')
   const [view, tab, id] = path.split('/')
-  const session = new URLSearchParams(query).get('s')
   if (view === 'profile') return { view: 'operator', tab: 'profile', id: null } // older link
   if (view === 'phone') {
     return { view, tab: (PHONE_TABS as readonly string[]).includes(tab) ? tab : 'live', id: id && ID.test(id) ? id : null }
   }
   return {
     view: 'operator', tab: (OPERATOR_TABS as readonly string[]).includes(tab) ? tab : 'live', id: id && ID.test(id) ? id : null,
-    session: session && ID.test(session) ? session : null,
   }
 }
 
 export function termHash(r: TermRoute): string {
-  const base = `#${r.view}${r.tab !== 'live' ? `/${r.tab}` : ''}${r.tab !== 'live' && r.id ? `/${r.id}` : ''}`
-  return r.session ? `${base}?s=${r.session}` : base
+  return `#${r.view}${r.tab !== 'live' ? `/${r.tab}` : ''}${r.tab !== 'live' && r.id ? `/${r.id}` : ''}`
 }
 
 // ---- cards ----
@@ -169,16 +163,16 @@ export function stableCards(previous: string[], next: Suggestion[], max = 3): { 
   return { ids, fresh: new Set(added.filter((id) => ids.includes(id))) }
 }
 
-// ---- demo progress (from real state) ----
+// ---- session progress (from real state) ----
 
-export interface DemoStep {
+export interface ProgressStep {
   key: string
   label: string
   done: boolean
   detail: string
 }
 
-export function demoSteps(s: SharedSession | null): DemoStep[] {
+export function progressSteps(s: SharedSession | null): ProgressStep[] {
   const parts = s?.participants
   const bound = parts ? (['A', 'B'] as Speaker[]).filter((k) => parts[k].kind !== 'none') : []
   const kinds = parts ? (['A', 'B'] as Speaker[]).map((k) => `${k}: ${SOURCE_LABEL[parts[k].kind]}`).join(' · ') : '—'
@@ -192,7 +186,7 @@ export function demoSteps(s: SharedSession | null): DemoStep[] {
     { key: 'topic', label: '현재 주제', done: !!topic, detail: topic ?? '아직 없음' },
     { key: 'connections', label: '공통·연결 관심사', done: links.length > 0, detail: links.length ? links.slice(0, 2).map((c) => `${c.a_name ?? '?'}↔${c.b_name ?? '?'}`).join(', ') : '없음' },
     { key: 'suggestions', label: '개인화 추천', done: personal.length > 0, detail: `${s?.suggestions.length ?? 0}개 중 관심사 기반 ${personal.length}개` },
-    { key: 'evidence', label: '추천 근거', done: (s?.suggestions ?? []).some((x) => (x.provenance?.verified.conversation.length ?? 0) > 0), detail: '카드를 눌러 확인' },
+    { key: 'evidence', label: '추천 근거', done: (s?.suggestions ?? []).some((x) => (x.provenance?.verified.conversation.length ?? 0) > 0), detail: '휴대폰 카드의 “왜?”' },
   ]
 }
 

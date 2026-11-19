@@ -9,7 +9,7 @@
 #   LLM_MODEL=qwen3:8b LLM_NICE=10 scripts/run_llm.sh   # profile builds: lower CPU priority, so a build whose model
 #                                                        # partly runs on the CPU does not starve live recommendations
 #   LLM_MODEL=qwen3:8b LLM_GPU=1,2 scripts/run_llm.sh    # profile builds split over two GPUs: 34/37 layers on GPU,
-#                                  # 3.6-4.7x faster (docs/TESTING.md §3). Only while no voice stack (STT GPU 1) runs;
+#                                  # 3.6-4.7x faster (docs/TESTING.md §4). Only while no voice stack (STT GPU 1) runs;
 #                                  # stop it (Ctrl-C) before a live session: the model would hold GPU 1 for 30 min
 #
 # Then in backend/.env: OLLAMA_BASE_URL=http://127.0.0.1:11435

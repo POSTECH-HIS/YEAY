@@ -1,18 +1,18 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { SharedSession, Suggestion } from '../src/api/client.ts'
-import { cardView, demoSteps, newer, parseSse, parseTermHash, phoneGuide, reconnectDelay, stableCards, termHash, topicBands } from '../src/term/model.ts'
+import { cardView, progressSteps, newer, parseSse, parseTermHash, phoneGuide, reconnectDelay, stableCards, termHash, topicBands } from '../src/term/model.ts'
 
 function session(extra: Partial<SharedSession> = {}): SharedSession {
   return {
     session_id: 'abcdefgh12', created_at: '', updated_at: '', turns: [], current_topic: null, suggestions: [], recommendation: null,
     condition: 'context_youtube', context: null, traces: null, participants: null, pair: [], version: 1, status: 'active',
-    live_status: 'created', ended_at: null, active: true, explain_focus: null, generating: false, voice: null, ...extra,
+    live_status: 'created', ended_at: null, active: true, generating: false, voice: null, ...extra,
   }
 }
 
 const interest = (participant: 'A' | 'B', name: string | null, extra = {}) => ({
-  participant, interest_id: name ? `s_${name}` : null, name, data_source: 'demo' as const, confidence: 0.7, evidence_count: 3,
+  participant, interest_id: name ? `s_${name}` : null, name, data_source: 'imported' as const, confidence: 0.7, evidence_count: 3,
   evidence_sources: {}, engagement: null, connection: { type: 'exact', matched_terms: [], matched_turns: [5], mentioned_by: ['A'], bridge: null },
   partner_link: null, ...extra,
 })
@@ -44,13 +44,14 @@ test("routes never carry the current session (the server's active session is the
   assert.deepEqual(parseTermHash('#phone'), { view: 'phone', tab: 'live', id: null })
   assert.deepEqual(parseTermHash('#phone/history/abcdefgh12'), { view: 'phone', tab: 'history', id: 'abcdefgh12' })
   assert.deepEqual(parseTermHash('#phone/abcdefgh12/B'), { view: 'phone', tab: 'live', id: null }) // old per-session link
-  assert.deepEqual(parseTermHash(''), { view: 'operator', tab: 'live', id: null, session: null })
-  assert.deepEqual(parseTermHash('#replay'), { view: 'operator', tab: 'live', id: null, session: null }) // removed screens
+  assert.deepEqual(parseTermHash(''), { view: 'operator', tab: 'live', id: null })
+  assert.deepEqual(parseTermHash('#replay'), { view: 'operator', tab: 'live', id: null }) // removed screens
   assert.deepEqual(parseTermHash('#profile'), { view: 'operator', tab: 'profile', id: null })
-  assert.deepEqual(parseTermHash('#operator/explain/0123456789?s=abcdefgh12'), { view: 'operator', tab: 'explain', id: '0123456789', session: 'abcdefgh12' })
-  assert.deepEqual(parseTermHash('#operator/history/bad id!'), { view: 'operator', tab: 'history', id: null, session: null })
+  assert.deepEqual(parseTermHash('#operator/explain/0123456789?s=abcdefgh12'), { view: 'operator', tab: 'live', id: '0123456789' }) // removed tab
+  assert.deepEqual(parseTermHash('#operator/profile/i_0000002a'), { view: 'operator', tab: 'profile', id: 'i_0000002a' })
+  assert.deepEqual(parseTermHash('#operator/history/bad id!'), { view: 'operator', tab: 'history', id: null })
   assert.equal(termHash({ view: 'phone', tab: 'history', id: 'abcdefgh12' }), '#phone/history/abcdefgh12')
-  assert.equal(termHash({ view: 'operator', tab: 'explain', id: '0123456789', session: 'abcdefgh12' }), '#operator/explain/0123456789?s=abcdefgh12')
+  assert.equal(termHash({ view: 'operator', tab: 'profile', id: 'i_0000002a' }), '#operator/profile/i_0000002a')
   assert.equal(termHash({ view: 'phone', tab: 'live', id: 'ignored' }), '#phone')
 })
 
@@ -82,7 +83,7 @@ test('the phone guide line follows real state, honestly', () => {
 test('card view says whose interest, keeps redaction and unverified claims', () => {
   const own = cardView(card('여행지 러닝', interest('A', '러닝')))
   assert.equal(own.ownerLabel, 'A의 관심사') // one shared phone: whose interest, never "mine"
-  assert.equal(own.sourceKind, 'demo')
+  assert.equal(own.sourceKind, 'imported')
   assert.deepEqual(own.unverified, ['turn 9'])
   const partner = cardView(card('사진 명소', interest('B', null, { redacted: true })))
   assert.equal(partner.ownerLabel, 'B의 관심사 (비공개)')
@@ -94,17 +95,17 @@ test('card view says whose interest, keeps redaction and unverified claims', () 
   assert.equal(both.partner, "B도 '여행'에 관심이 있어요")
 })
 
-test('demo steps reflect real state only', () => {
-  const empty = demoSteps(session())
+test('progress steps reflect real state only', () => {
+  const empty = progressSteps(session())
   assert.ok(empty.every((s) => !s.done || s.key === 'sources') && !empty.find((s) => s.key === 'profiles')!.done)
-  const p = { speaker: 'A' as const, kind: 'demo' as const, ref: 'demo_a', label: 'DEMO A', interest_count: 1, has_model: true, note: '',
+  const p = { speaker: 'A' as const, kind: 'imported' as const, ref: 'abcdef12', label: 'A', interest_count: 1, has_model: true, note: '',
     interests: [{ id: 'A:s_1', name: '러닝', categories: ['hobbies_activities'], confidence: 0.7, evidence_count: 4, engagement: 'x', related_topics: [], confirmed: false, validation: null, visibility: 'private' as const }] }
   const s = session({
     participants: { A: p, B: { ...p, speaker: 'B', kind: 'none', interests: [] } },
     turns: [{ speaker: 'A', text: 't', timestamp: '', source: 'text' }],
     suggestions: [card('여행지 러닝', interest('A', 's_1'.slice(2)))],
   })
-  const done = Object.fromEntries(demoSteps(s).map((x) => [x.key, x.done]))
+  const done = Object.fromEntries(progressSteps(s).map((x) => [x.key, x.done]))
   assert.deepEqual(done, { profiles: true, sources: true, transcript: true, topic: false, connections: false, suggestions: true, evidence: true })
   assert.deepEqual(topicBands(session({ context: { current_topic: 'b', recent_topics: [], topic_history: [{ topic: 'a', from_turn: 1, to_turn: 2 }, { topic: 'b', from_turn: 3, to_turn: 5 }],
     topic_transition: 'shift', mentioned_entities: [], expressed_interests: [], recent_questions: [], conversation_direction: null, opportunities: [], based_on_turn_count: 5 } })),
@@ -120,5 +121,5 @@ test('speaker labels never invent a participant; oauth redirect results are read
   assert.equal(speakerLabel({ ...base, speaker: 'B', source: 'text' }).detail, '입력')
   assert.match(oauthResultMessage('#operator/abcdefgh12?oauth=connected') ?? '', /연결했어요/)
   assert.equal(oauthResultMessage('#operator'), null)
-  assert.deepEqual(parse('#operator?oauth=denied'), { view: 'operator', tab: 'live', id: null, session: null })
+  assert.deepEqual(parse('#operator?oauth=denied'), { view: 'operator', tab: 'live', id: null })
 })

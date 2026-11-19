@@ -50,7 +50,7 @@ export interface Suggestion {
 }
 
 // ---- shared (multi-device) session, backend chat/pair_routes.py ----
-export type DataSourceKind = 'live' | 'imported' | 'cached' | 'demo' | 'none'
+export type DataSourceKind = 'live' | 'imported' | 'cached' | 'none'
 // phone: the shared phone in front of both people (private real interests are not named); operator: the dashboard
 export type Viewer = 'phone' | 'operator'
 
@@ -128,7 +128,6 @@ export interface SharedSession extends Session {
   live_status: LiveStatus
   ended_at: string | null
   active: boolean // the session every device shows
-  explain_focus: string | null // suggestion the dashboard is asked to explain
   generating: boolean // a recommendation round is running
   mobile?: DeviceInfo[] | null // operator view: phones connected to this session (QR join)
   version: number
@@ -138,19 +137,6 @@ export interface SharedOptions {
   kinds: Record<DataSourceKind, { available: boolean; note: string }>
   imported_disabled_reason: string | null
   profiles: { id: string; name: string; kind: 'live' | 'cached' | 'imported'; has_model: boolean; interest_count: number; validated_count: number; revision: number | null; engine?: string | null; legacy?: boolean; building?: boolean }[]
-  demo: { key: string; label: string; description: string; interest_count: number }[]
-}
-
-export interface EvidenceRecord {
-  source_type: string
-  title: string
-  channel: string | null
-  timestamp: string | null
-  signals: { tags: string[]; topic_categories: string[] }
-  collected_via?: string | null
-  kind?: EvidenceKind  // interest-profiler records only
-  active_days?: number | null
-  plays?: number | null
 }
 
 export interface RecommendationInfo {
@@ -466,27 +452,6 @@ export interface SessionRecord {
   events: { at: string; kind: string; detail: string | null }[]
 }
 
-export interface MapInterest {
-  id: string
-  name: string
-  confidence: number
-  validation: Validation | null
-  categories: string[]
-  evidence_count: number
-}
-
-/** The Interest Map of one suggestion (backend GET /api/shared/{id}/explanation/{sid}): stored data only. */
-export interface Explanation {
-  suggestion: { id: string; topic: string; type: string; explanation: string | null; created_at: string | null; status: string }
-  conversation: { n: number; speaker: string; text: string }[]
-  used_interest: (ProvenanceInterest & { id: string; validation?: Validation | null; validation_now: Validation | null; records: EvidenceRecord[] }) | null
-  partner_link: ProvenanceInterest['partner_link'] | null
-  people: Record<Speaker, { label: string | null; kind: DataSourceKind; revision_now: number | null; revision_used: number | null; long_term: MapInterest[]; rejected: string[] }>
-  model_versions: RecommendationInfo['model_versions']
-  unverified_claims: string[]
-  basis: string | null
-}
-
 export interface DeviceInfo {
   id: string
   label: string
@@ -598,10 +563,6 @@ export const api = {
   sharedArchive: (id: string) => request<SharedSession>('POST', `/shared/${encodeURIComponent(id)}/archive`),
   sharedErase: (id: string) => request<void>('DELETE', `/shared/${encodeURIComponent(id)}?confirm=erase`),
   sharedRecord: (id: string, viewer: Viewer) => request<SessionRecord>('GET', `/shared/${encodeURIComponent(id)}/history?viewer=${viewer}`),
-  sharedExplain: (id: string, suggestionId: string | null, viewer: Viewer) =>
-    request<SharedSession>('POST', `/shared/${encodeURIComponent(id)}/explain?viewer=${viewer}`, { suggestion_id: suggestionId }),
-  sharedExplanation: (id: string, suggestionId: string) =>
-    request<Explanation>('GET', `/shared/${encodeURIComponent(id)}/explanation/${encodeURIComponent(suggestionId)}`),
   joinToken: (id: string) => request<JoinTokenOut>('POST', `/shared/${encodeURIComponent(id)}/join-token`),
   cancelJoinToken: (id: string) => request<void>('DELETE', `/shared/${encodeURIComponent(id)}/join-token`),
   mobileJoin: (by: { token: string } | { code: string }, label: string) => request<JoinOut>('POST', '/mobile/join', { ...by, label }),
@@ -609,7 +570,7 @@ export const api = {
   mobileLeave: () => request<void>('POST', '/mobile/leave'),
   devices: () => request<{ devices: DeviceInfo[] }>('GET', '/devices'),
   deviceRevoke: (id: string) => request<void>('DELETE', `/devices/${encodeURIComponent(id)}`),
-  sharedBind: (id: string, speaker: Speaker, kind: 'none' | 'imported' | 'demo', ref: string | null, viewer: Viewer = 'operator') =>
+  sharedBind: (id: string, speaker: Speaker, kind: 'none' | 'imported', ref: string | null, viewer: Viewer = 'operator') =>
     request<SharedSession>('PUT', `/shared/${encodeURIComponent(id)}/participants/${speaker}?viewer=${viewer}`, { kind, ref }),
   sharedAttachVoice: (id: string, voiceSessionId: string, viewer: Viewer) =>
     request<SharedSession>('POST', `/shared/${encodeURIComponent(id)}/voice?viewer=${viewer}`, { voice_session_id: voiceSessionId }),
@@ -683,7 +644,6 @@ const ERROR_MESSAGES: Record<string, string> = {
   profile_not_found: '프로필을 찾을 수 없어요. 새로고침해 주세요.',
   too_many_profiles: '프로필은 최대 10개까지 만들 수 있어요.',
   interest_not_found: '관심사를 찾을 수 없어요. 새로고침해 주세요.',
-  unknown_demo: '시연용 페르소나를 찾을 수 없어요.',
   unknown_profile: '프로필을 찾을 수 없어요. 새로고침해 주세요.',
   profiles_disabled: '서버에서 프로필 기능이 꺼져 있어요. (TOPICFLOW_ACCESS_TOKEN 설정 필요)',
   too_many_streams: '연결된 화면이 너무 많아요.',

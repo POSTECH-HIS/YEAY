@@ -40,7 +40,7 @@ class InterestLink:
     bridge: str | None = None
     excluded_reason: str | None = None
     owner: str | None = None  # shared session: whose interest ("A" / "B"); None = the single-profile mode
-    data_source: str | None = None  # shared session: imported | demo (chat/participants.py)
+    data_source: str | None = None  # shared session: live | imported | cached (chat/participants.py)
 
     @property
     def score(self) -> float:

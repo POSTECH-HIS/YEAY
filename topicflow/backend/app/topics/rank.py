@@ -196,7 +196,7 @@ def explanation(c: Candidate, ctx: ConversationContext | None, model: UserModel 
     support = f"근거 {n}개" + (f", 채널 {ch}곳" if ch else "")
     whose = "내 YouTube 관심사"
     if c.link.owner:  # shared session: say whose interest it is and what kind of data it came from
-        whose = f"{c.link.owner}의 YouTube 관심사" if c.link.data_source != "demo" else f"{c.link.owner}의 시연용(DEMO) 관심사"
+        whose = f"{c.link.owner}의 YouTube 관심사"
     if c.link.connection_type == "none":
         return f"{whose} '{c.link.name}'({support})에서 고른 주제"
     how = c.link.bridge or CONNECTION_LABELS.get(c.link.connection_type, "")

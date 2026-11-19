@@ -86,7 +86,7 @@ def create_app(
         service = ConversationService(store, settings, recommender)
         llm_health = llm_health or ollama.health
 
-    # stored sessions get their participants' data sources back (profile slots, DEMO personas)
+    # stored sessions get their participants' data sources back (profile slots)
     service.store.restore_participants = lambda spec: restore_bindings(spec, usermodel)
     devices = DeviceRegistry(service.store.db, settings.mobile_join_ttl_s, settings.mobile_access_ttl_s)
 

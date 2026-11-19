@@ -52,8 +52,8 @@ export function SessionList({ view, onOpen, onResume, refreshKey = 0 }: {
   )
 }
 
-export function SessionDetail({ id, viewer, onBack, onChanged, onExplain }: {
-  id: string; viewer: Viewer; onBack: () => void; onChanged?: () => void; onExplain?: (suggestionId: string) => void
+export function SessionDetail({ id, viewer, onBack, onChanged }: {
+  id: string; viewer: Viewer; onBack: () => void; onChanged?: () => void
 }) {
   const [rec, setRec] = useState<SessionRecord | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -120,7 +120,6 @@ export function SessionDetail({ id, viewer, onBack, onChanged, onExplain }: {
                       <b>{c.topic}</b> <span className="chip">{c.ownerLabel}</span>
                       <span className="hist-recs__meta">발화 {r.based_on_turn_count}개 기준 · {when(r.created_at)} · {r.status === 'shown' ? '마지막 추천' : '이전 추천'}
                         {Object.entries(r.model_versions ?? {}).filter(([, v]) => v.revision != null).map(([sp, v]) => ` · ${sp} 프로필 v${v.revision}`).join('')}</span>
-                      {onExplain && <button type="button" className="ph-link" onClick={() => onExplain(r.id)}>왜 이 주제?</button>}
                     </li>
                   )
                 })}

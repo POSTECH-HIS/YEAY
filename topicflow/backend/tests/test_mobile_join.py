@@ -263,8 +263,6 @@ def test_mobile_is_refused_on_every_route_outside_its_allowlist(tmp_path):
     assert checked >= 30  # sessions list/create/end/erase, participants, profiles, usermodel, oauth, devices, ...
     for path in ("/api/shared", "/api/shared/active", "/api/devices", "/api/usermodel", "/api/profiles"):
         assert client.get(path, headers=h).status_code == 403
-    assert client.get(f"/api/shared/{sid}/explanation/{'a' * 10}", headers=h).status_code == 403  # Interest Map
-    assert client.get(f"/api/shared/{sid}/evidence/{'a' * 10}", headers=h).status_code == 403  # YouTube records
 
 
 def test_mobile_cannot_touch_another_session(tmp_path):
@@ -273,7 +271,7 @@ def test_mobile_cannot_touch_another_session(tmp_path):
     _, phone = join(client, sid)
     h = bearer(phone["device_token"])
     for method, path in (("GET", f"/api/shared/{other}"), ("GET", f"/api/shared/{other}/events"),
-                         ("GET", f"/api/shared/{other}/history"), ("POST", f"/api/shared/{other}/explain")):
+                         ("GET", f"/api/shared/{other}/history"), ("POST", f"/api/shared/{other}/voice")):
         r = client.request(method, path, headers=h, json={})
         assert r.status_code == 403 and r.json()["detail"] == "other_session"
 

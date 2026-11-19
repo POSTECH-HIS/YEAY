@@ -14,7 +14,7 @@ from app.chat.voice_bridge import VoiceBridge, segment_id
 from app.main import create_app
 from app.profile.service import ProfileService
 from app.profile.store import ProfileLibrary
-from app.usermodel.demo import demo_personas
+from tests.persona_support import bind as bind_persona, persona
 from app.usermodel.service import UserModelService
 from app.usermodel.store import UserModelStore
 from app.voice.protocol import SpeakerRevisionEvent, UtteranceEvent
@@ -44,10 +44,10 @@ def test_database_file_is_private(tmp_path):
 
 def test_session_survives_a_backend_restart_with_transcript_suggestions_and_version(tmp_path):
     fake = FakeOllama(PAIR_OUT)
-    client, _, db = boot(tmp_path, fake)
+    client, lib, db = boot(tmp_path, fake)
     sid = client.post("/api/shared", headers=AUTH).json()["session_id"]
-    client.put(f"/api/shared/{sid}/participants/A", json={"kind": "demo", "ref": "demo_a"}, headers=AUTH)
-    client.put(f"/api/shared/{sid}/participants/B", json={"kind": "demo", "ref": "demo_b"}, headers=AUTH)
+    slot_a = bind_persona(client, lib, sid, "A", "persona_a", AUTH).json()["participants"]["A"]["ref"]
+    bind_persona(client, lib, sid, "B", "persona_b", AUTH)
     before = talk(client, sid, headers=AUTH, fake=fake)
     assert before["suggestions"]
     db.close()
@@ -57,13 +57,13 @@ def test_session_survives_a_backend_restart_with_transcript_suggestions_and_vers
     after = client2.get(f"/api/shared/{sid}?viewer=operator", headers=AUTH).json()
     assert [t["text"] for t in after["turns"]] == [t["text"] for t in before["turns"]]
     assert [s["id"] for s in after["suggestions"]] == [s["id"] for s in before["suggestions"]]
-    assert after["current_topic"] == before["current_topic"] and after["participants"]["A"]["kind"] == "demo"
+    assert after["current_topic"] == before["current_topic"] and after["participants"]["A"]["kind"] == "imported"
     assert after["version"] >= before["version"]  # never goes back: clients keep accepting snapshots
     assert after["live_status"] == "paused"  # turns exist, no microphone stream after a restart: not "recording"
     hist = client2.get(f"/api/shared/{sid}/history", headers=AUTH).json()
     assert {r["id"] for r in hist["recommendations"]} >= {s["id"] for s in before["suggestions"]}
     rec = hist["recommendations"][0]
-    assert rec["model_versions"]["A"] == {"kind": "demo", "ref": "demo_a", "label": rec["model_versions"]["A"]["label"], "revision": 0}
+    assert rec["model_versions"]["A"] == {"kind": "imported", "ref": slot_a, "label": rec["model_versions"]["A"]["label"], "revision": 1}  # saved once
     assert [e["kind"] for e in hist["events"]][:1] == ["created"]
     # the session can continue after the restart (participants' data sources were reattached)
     r = client2.post(f"/api/shared/{sid}/turns", json={"speaker": "A", "text": "오사카에서 러닝 코스 추천해 줄 수 있어요?"}, headers=AUTH)
@@ -122,12 +122,11 @@ def test_voice_turns_are_upserted_by_segment_and_never_duplicated(tmp_path):
     assert len(db.load_session(s.id)[1]) == 2
 
 
-def _slot_with_demo_a(lib, client):
+def _slot_with_persona_a(lib, client):
     slot = lib.create("A 실제")["id"]
-    demo = demo_personas()["demo_a"]
-    model = demo.model()  # persona ids ("s_demo_a_1") -> the format real builds produce ("i_" + 8 hex)
+    model, evidence = persona("persona_a")  # persona ids ("s_persona_a_1") -> the format real builds produce ("i_" + 8 hex)
     model = model.model_copy(update={"interests": [i.model_copy(update={"interest_id": f"i_{n:08x}"}) for n, i in enumerate(model.interests)]})
-    UserModelStore(lib.store(slot).dir).save(model, list(demo._evidence.values()))
+    UserModelStore(lib.store(slot).dir).save(model, evidence)
     client.post(f"/api/profiles/{slot}/activate", headers=AUTH)
     return slot
 
@@ -135,7 +134,7 @@ def _slot_with_demo_a(lib, client):
 def test_validation_is_stored_and_rejected_interests_never_reach_the_recommender(tmp_path):
     fake = FakeOllama(QUIET)
     client, lib, db = boot(tmp_path, fake)
-    slot = _slot_with_demo_a(lib, client)
+    slot = _slot_with_persona_a(lib, client)
     model = client.get("/api/usermodel", headers=AUTH).json()["model"]
     ids = {i["canonical_name"]: i["interest_id"] for i in model["interests"]}
     rev0 = model["revision"]
@@ -167,30 +166,18 @@ def test_validation_is_stored_and_rejected_interests_never_reach_the_recommender
     used = next(x for x in body["suggestions"] if (x["provenance"]["verified"]["interest"] or {}).get("name") == "여행")
     assert used["provenance"]["verified"]["interest"]["validation"] == "unsure"
     assert body["recommendation"]["model_versions"]["A"]["revision"] == rev0 + 2  # the model version that was used
-    exp = client.get(f"/api/shared/{sid}/explanation/{used['id']}", headers=AUTH).json()
-    assert exp["people"]["A"]["rejected"] == ["러닝"] and exp["used_interest"]["name"] == "여행"
-    assert exp["used_interest"]["records"] and exp["model_versions"]["A"]["revision"] == rev0 + 2
-    assert all(t["n"] in (4, 5) for t in exp["conversation"])
+    stored = next(r for r in client.get(f"/api/shared/{sid}/history", headers=AUTH).json()["recommendations"] if r["id"] == used["id"])
+    assert stored["model_versions"]["A"]["revision"] == rev0 + 2  # the model version the recommendation used is kept
 
     # changing one's mind: "clear" removes the answer; confirming raises confidence to the floor
     client.patch(f"/api/usermodel/interests/{ids['러닝']}", json={"validation": "clear"}, headers=AUTH)
     client.patch(f"/api/usermodel/interests/{ids['여행']}", json={"validation": "confirmed"}, headers=AUTH)
     by = {i["canonical_name"]: i for i in client.get("/api/usermodel", headers=AUTH).json()["model"]["interests"]}
     assert by["러닝"]["validation"] is None and by["여행"]["validation"] == "confirmed" and by["여행"]["user_confirmed"]
-    # a past recommendation is still explained with what it used then
-    exp = client.get(f"/api/shared/{sid}/explanation/{used['id']}", headers=AUTH).json()
-    assert exp["model_versions"]["A"]["revision"] == rev0 + 2 and exp["people"]["A"]["revision_now"] == rev0 + 4
-    assert exp["used_interest"]["validation"] == "unsure" and exp["used_interest"]["validation_now"] == "confirmed"
 
 
-def test_explain_focus_is_shared_and_stored(tmp_path):
-    fake = FakeOllama(PAIR_OUT)
-    client, _, _ = boot(tmp_path, fake)
-    sid = client.post("/api/shared", headers=AUTH).json()["session_id"]
-    client.put(f"/api/shared/{sid}/participants/A", json={"kind": "demo", "ref": "demo_a"}, headers=AUTH)
-    body = talk(client, sid, headers=AUTH, fake=fake)
-    target = body["suggestions"][0]["id"]
-    assert client.post(f"/api/shared/{sid}/explain", json={"suggestion_id": target}, headers=AUTH).json()["explain_focus"] == target
-    assert client.get(f"/api/shared/{sid}?viewer=operator", headers=AUTH).json()["explain_focus"] == target
-    assert client.post(f"/api/shared/{sid}/explain", json={"suggestion_id": "0" * 10}, headers=AUTH).status_code == 404
-    assert os.path.exists(tmp_path / "data" / "topicflow.db")
+def test_a_session_stored_with_a_retired_demo_persona_comes_back_without_data():
+    from app.chat.participants import restore_bindings
+    out = restore_bindings({"A": {"kind": "demo", "ref": "demo_a", "label": "DEMO 참가자 A"},
+                            "B": {"kind": "none", "ref": None, "label": None}}, None)
+    assert out["A"].kind == "none" and out["A"].source is None and out["B"].kind == "none"

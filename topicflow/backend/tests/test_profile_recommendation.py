@@ -93,12 +93,6 @@ def test_validated_profiler_profile_drives_personalized_suggestions(tmp_path):
     assert body["recommendation"]["model_versions"]["A"]["revision"] == revision
     assert not any(i["name"] in ("일본 여행", "IU") for i in body["participants"]["A"]["interests"])
 
-    ev = client.get(f"/api/shared/{sid}/evidence/{used['에스파']['id']}", headers=AUTH).json()
-    assert ev["data_source"] == "imported" and {r["source_type"] for r in ev["records"]} == {"watch_history", "music_history"}
-    assert all(r["collected_via"] == "takeout" for r in ev["records"])
-    m = client.get(f"/api/shared/{sid}/explanation/{used['에스파']['id']}", headers=AUTH).json()
-    assert m["used_interest"]["name"] == "에스파" and m["people"]["A"]["revision_used"] == revision
-    assert "일본 여행" in m["people"]["A"]["rejected"]
 
 
 def test_no_profile_falls_back_to_conversation_only(tmp_path):

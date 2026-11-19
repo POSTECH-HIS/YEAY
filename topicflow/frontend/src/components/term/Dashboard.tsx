@@ -1,8 +1,7 @@
-// MacBook dashboard (#operator…): runs the system and explains it. Not a bigger phone screen.
+// MacBook dashboard (#operator…): runs the system. Not a bigger phone screen.
 //   진행       overview (session, participants + their data and validation, voice, recommendation engine) and the
-//              live conversation (automatic transcript, topic flow, current suggestions); DEMO script as a fallback
-//   추천 설명  the Interest Map of one suggestion — opens by itself when someone taps "왜?" on the phone
-//   기록       every stored session: transcript, recommendations, explain any past suggestion
+//              live conversation (automatic transcript, topic flow, current suggestions)
+//   기록       every stored session: transcript, recommendations
 //   프로필     interest profiles: YouTube connection, import, validation, editing
 //   기기       every phone that joined a session by QR code: state, session, revoke (QR itself: "휴대폰 연결" on 진행)
 // It follows the server's active session: a reload never changes the session; only "새 세션" does.
@@ -11,10 +10,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, errorMessage, type DeviceInfo, type Health, type SharedOptions, type SharedSession, type Speaker } from '../../api/client'
 import { useActiveSession } from '../../hooks/useActiveSession'
 import { useSharedSession } from '../../hooks/useSharedSession'
-import { DEMO_PERSONAS, DEMO_SCRIPT } from '../../term/demoScript'
-import { cardView, demoSteps, enrollmentDone, LIVE_STATUS_LABEL, oauthResultMessage, SOURCE_LABEL, speakerLabel, termHash, type TermRoute } from '../../term/model'
+import { cardView, enrollmentDone, progressSteps, LIVE_STATUS_LABEL, oauthResultMessage, SOURCE_LABEL, speakerLabel, termHash, type TermRoute } from '../../term/model'
 import { UserModelView } from '../UserModelView'
-import { InterestMap } from './InterestMap'
 import { ConnectedPhones, MobileConnectModal } from './MobileConnect'
 import { SessionDetail, SessionList } from './SessionHistory'
 import { TopicRadar } from './Visuals'
@@ -23,12 +20,12 @@ import { YouTubeConnect } from './YouTubeConnect'
 type Shared = ReturnType<typeof useSharedSession>
 
 function SourcePicker({ speaker, options, value, onPick, disabled }: {
-  speaker: Speaker; options: SharedOptions | null; value: string; disabled: boolean; onPick: (kind: 'none' | 'imported' | 'demo', ref: string | null) => void
+  speaker: Speaker; options: SharedOptions | null; value: string; disabled: boolean; onPick: (kind: 'none' | 'imported', ref: string | null) => void
 }) {
   return (
     <select aria-label={`${speaker}의 관심사 데이터`} value={value.replace(/^(live|cached)\|/, 'imported|')} disabled={disabled} onChange={(e) => {
       const [kind, ref] = e.target.value.split('|')
-      onPick(kind as 'none' | 'imported' | 'demo', ref || null)
+      onPick(kind as 'none' | 'imported', ref || null)
     }}>
       <option value="none|">데이터 없음 (대화만)</option>
       <optgroup label="실제 YouTube 데이터 (프로필)">
@@ -37,9 +34,6 @@ function SourcePicker({ speaker, options, value, onPick, disabled }: {
             {p.name} · {SOURCE_LABEL[p.kind as keyof typeof SOURCE_LABEL] ?? p.kind} · 관심사 {p.interest_count}{p.has_model ? '' : ' — 모델 없음'}
           </option>
         ))}
-      </optgroup>
-      <optgroup label="DEMO · 합성 데이터">
-        {options?.demo.map((d) => <option key={d.key} value={`demo|${d.key}`}>{d.label}</option>)}
       </optgroup>
     </select>
   )
@@ -80,13 +74,13 @@ function Overview({ s, sh, health, options, onNew, onEnd, creating }: {
         const prof = options?.profiles.find((x) => x.id === p?.ref)
         return (
           <div key={sp} className="ov-card">
-            <h3>참가자 {sp} <span className={`chip ${p?.kind === 'demo' ? 'chip--demo' : p?.kind === 'live' ? 'chip--live' : ''}`}>{p ? SOURCE_LABEL[p.kind] : '—'}</span></h3>
+            <h3>참가자 {sp} <span className={`chip ${p?.kind === 'live' ? 'chip--live' : ''}`}>{p ? SOURCE_LABEL[p.kind] : '—'}</span></h3>
             <SourcePicker speaker={sp} options={options} value={p ? `${p.kind}|${p.ref ?? ''}` : 'none|'} disabled={sh.busy} onPick={(k, r) => void sh.bind(sp, k, r)} />
             <p className="op-small">{p?.label ?? '데이터 없음'} · 관심사 {p?.interest_count ?? 0}개{prof ? ` · 본인 확인 ${prof.validated_count}/${prof.interest_count} · 버전 ${prof.revision ?? '—'}` : ''}</p>
             {prof?.legacy && <p className="op-warn">예전 방식(2026-11-18 이전)으로 만든 프로필이에요. 프로필 탭에서 Takeout을 올리면 새로 분석해요.</p>}
             {prof?.building && <p className="op-warn">이 프로필을 분석하는 중이에요. 서버를 나눠 써서 추천이 느려질 수 있어요.</p>}
             {(!p || p.kind === 'none') && <p className="op-small">이 사람의 관심사 없이 대화만으로 추천해요.</p>}
-            {p?.kind !== 'demo' && <YouTubeConnect compact slotId={p && p.kind !== 'none' ? p.ref : null} slotName={`참가자 ${sp}`} returnTo="#operator" />}
+            {<YouTubeConnect compact slotId={p && p.kind !== 'none' ? p.ref : null} slotName={`참가자 ${sp}`} returnTo="#operator" />}
           </div>
         )
       })}
@@ -114,12 +108,10 @@ function Overview({ s, sh, health, options, onNew, onEnd, creating }: {
   )
 }
 
-function Live({ s, sh, onExplain }: { s: SharedSession; sh: Shared; onExplain: (id: string) => void }) {
+function Live({ s }: { s: SharedSession }) {
   const bottom = useRef<HTMLLIElement | null>(null)
   const count = s.turns.length
   useEffect(() => { bottom.current?.scrollIntoView({ block: 'nearest' }) }, [count])
-  const nextIndex = s.turns.length
-  const scriptDone = nextIndex >= DEMO_SCRIPT.length
   return (
     <div className="lv">
       <section className="op-panel lv-transcript">
@@ -129,7 +121,7 @@ function Live({ s, sh, onExplain }: { s: SharedSession; sh: Shared; onExplain: (
             const l = speakerLabel(t)
             return (
               <li key={t.utterance_id ?? i} ref={i === s.turns.length - 1 ? bottom : undefined}>
-                <span className={`ph-spk ph-spk--${l.tone}`}>{l.text}</span> {t.text} <span className="op-small">{t.source === 'asr' ? l.detail : 'DEMO 대본'}</span>
+                <span className={`ph-spk ph-spk--${l.tone}`}>{l.text}</span> {t.text} <span className="op-small">{t.source === 'asr' ? l.detail : '입력'}</span>
               </li>
             )
           })}
@@ -150,29 +142,20 @@ function Live({ s, sh, onExplain }: { s: SharedSession; sh: Shared; onExplain: (
               const c = cardView(x)
               return (
                 <li key={c.id ?? c.topic}>
-                  <button type="button" className={s.explain_focus === c.id ? 'is-selected' : ''} onClick={() => c.id && onExplain(c.id)}>
-                    <b>{c.topic}</b> <span className="chip">{c.ownerLabel}</span>{c.sourceKind === 'demo' && <span className="chip chip--demo">DEMO</span>}
-                    <span className="op-small">{c.explanation} — 눌러서 근거 지도 보기</span>
-                  </button>
+                  <div className="op-card">
+                    <b>{c.topic}</b> <span className="chip">{c.ownerLabel}</span>
+                    <span className="op-small">{c.explanation}</span>
+                  </div>
                 </li>
               )
             })}
           </ul>
           {!s.suggestions.length && <p className="viz-empty">{s.recommendation?.message ?? '아직 추천이 없어요.'}</p>}
         </section>
-        <details className="op-panel op-demo-box">
-          <summary>마이크 없이 시연 (DEMO 대본)</summary>
-          <p className="op-small">미리 정한 발화를 한 줄씩 넣어요. 주제·카드·근거는 실제 파이프라인이 만들어요.</p>
-          <button type="button" className="btn btn--small" disabled={sh.busy} onClick={() => void (async () => { await sh.bind('A', 'demo', DEMO_PERSONAS.A); await sh.bind('B', 'demo', DEMO_PERSONAS.B) })()}>DEMO 페르소나 연결 (A·B)</button>
-          <button type="button" className="btn btn--small" disabled={sh.busy || scriptDone} onClick={() => { const t = DEMO_SCRIPT[nextIndex]; if (t) void sh.addTurn(t.speaker, t.text, 'text') }}>
-            DEMO 대본 다음 발화 ({Math.min(nextIndex + 1, DEMO_SCRIPT.length)}/{DEMO_SCRIPT.length})
-          </button>
-          {!scriptDone && <p className="op-small">다음: {DEMO_SCRIPT[nextIndex].speaker} “{DEMO_SCRIPT[nextIndex].text}”</p>}
-        </details>
         <details className="op-panel">
           <summary>진단 정보</summary>
           <ul className="op-small">
-            {demoSteps(s).map((st) => <li key={st.key}>{st.done ? '✓' : '·'} {st.label}: {st.detail}</li>)}
+            {progressSteps(s).map((st) => <li key={st.key}>{st.done ? '✓' : '·'} {st.label}: {st.detail}</li>)}
             <li>트리거: {s.recommendation?.trigger ?? '—'} · 개인화: {s.recommendation?.personalization ?? '—'}</li>
             <li>사용한 프로필 버전: {Object.entries(s.recommendation?.model_versions ?? {}).map(([sp, v]) => `${sp} ${v.kind}${v.revision != null ? ` v${v.revision}` : ''}`).join(' · ') || '—'}</li>
             <li>세션 버전 {s.version} · id {s.session_id.slice(0, 8)}…</li>
@@ -237,14 +220,6 @@ export function Dashboard({ route, go, health }: { route: TermRoute; go: (h: str
   useEffect(() => { api.sharedOptions().then(setOptions, () => setOptions(null)) }, [sid, s?.version])
   const nav = (r: Omit<TermRoute, 'view'>) => go(termHash({ view: 'operator', ...r }))
 
-  // "왜?" on the phone (or anywhere) -> show the Interest Map here
-  const focus = s?.explain_focus ?? null
-  const seen = useRef<string | null>(focus)
-  useEffect(() => {
-    if (focus && focus !== seen.current) go(termHash({ view: 'operator', tab: 'explain', id: focus }))
-    seen.current = focus
-  }, [focus, go])
-
   // the shown session ended elsewhere (new session on the phone) or was erased: follow the active one
   const over = sh.connection === 'gone' || (s !== null && s.status !== 'active')
   const { check } = active
@@ -264,25 +239,12 @@ export function Dashboard({ route, go, health }: { route: TermRoute; go: (h: str
       window.alert(errorMessage(err))
     }
   }
-  // a recommendation's interest -> its owner's profile, Interest Universe centred on it
-  const openInterest = async (slotRef: string, interestId: string) => {
-    try {
-      await api.activateProfileSlot(slotRef)
-      nav({ tab: 'profile', id: interestId })
-    } catch (err) {
-      window.alert(errorMessage(err))
-    }
-  }
   // interests the current round's recommendations used, per profile slot (ids are name hashes: the slot decides)
   const liveUsed = (s?.recommendation?.used_interests ?? []).flatMap((pid) => {
     const [sp, ...rest] = pid.split(':')
     const ref = s?.recommendation?.model_versions?.[sp]?.ref
     return ref && rest.length ? [{ ref, id: rest.join(':') }] : []
   })
-  const explain = (id: string) => {
-    void sh.explain(id)
-    nav({ tab: 'explain', id })
-  }
 
   const tab = route.tab
   const noSession = (
@@ -303,7 +265,7 @@ export function Dashboard({ route, go, health }: { route: TermRoute; go: (h: str
   return (
     <div className="dash">
       <nav className="dash-tabs" aria-label="대시보드">
-        {([['live', '진행'], ['explain', '추천 설명'], ['history', '기록'], ['profile', '프로필'], ['devices', '기기']] as const).map(([t, label]) => (
+        {([['live', '진행'], ['history', '기록'], ['profile', '프로필'], ['devices', '기기']] as const).map(([t, label]) => (
           <button key={t} type="button" className={tab === t ? 'is-on' : ''} aria-current={tab === t ? 'page' : undefined} onClick={() => nav({ tab: t, id: null })}>{label}</button>
         ))}
       </nav>
@@ -314,34 +276,15 @@ export function Dashboard({ route, go, health }: { route: TermRoute; go: (h: str
       {tab === 'live' && (!sid ? noSession : !s ? <div className="skeleton" aria-busy="true" /> : (
         <main className="op">
           <Overview s={s} sh={sh} health={health} options={options} creating={active.creating} onNew={() => void newSession()} onEnd={() => void endSession()} />
-          <Live s={s} sh={sh} onExplain={explain} />
+          <Live s={s} />
         </main>
       ))}
-
-      {tab === 'explain' && (
-        <main className="op">
-          {route.id && (route.session ?? sid) ? (
-            <>
-              <InterestMap sessionId={(route.session ?? sid)!} suggestionId={route.id} onOpenInterest={(ref, id) => void openInterest(ref, id)} />
-              <button type="button" className="btn btn--ghost" onClick={() => { void sh.explain(null); nav({ tab: 'live', id: null }) }}>진행 화면으로</button>
-            </>
-          ) : (
-            <section className="op-empty">
-              <h2>추천 설명</h2>
-              <p>휴대폰에서 카드의 “왜?”를 누르거나, 진행 화면에서 추천 카드를 누르면 여기에 근거 지도가 나와요.</p>
-              {s && s.suggestions.length > 0 && (
-                <ul className="op-cards">{s.suggestions.map((x) => <li key={x.id ?? x.topic}><button type="button" onClick={() => x.id && explain(x.id)}><b>{x.topic}</b></button></li>)}</ul>
-              )}
-            </section>
-          )}
-        </main>
-      )}
 
       {tab === 'history' && (
         <main className="op">
           {route.id
             ? <SessionDetail id={route.id} viewer="operator" onBack={() => nav({ tab: 'history', id: null })} onChanged={() => { setHistoryKey((k) => k + 1); void active.check() }}
-                onExplain={(sug) => nav({ tab: 'explain', id: sug, session: route.id })} />
+                />
             : <SessionList view="operator" refreshKey={historyKey} onOpen={(id) => nav({ tab: 'history', id })}
                 onResume={(id) => void active.resume(id).then((ok) => { if (ok) { setHistoryKey((k) => k + 1); nav({ tab: 'live', id: null }) } })} />}
         </main>
