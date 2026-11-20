@@ -119,6 +119,13 @@ two stars on top of each other, one satellite per record, sectors ordered with g
 60 % of the circle, ring names at the clearest angle). Frontend 67 passed; `tsc -b` clean; lint 1 pre-existing
 warning. Screens re-checked at 1440 px and 390 px, light and dark (titles inside the canvas, labels not over titles).
 
+Then (territory map, replacing the orbit chart): `tests/territory.test.ts` (3: the treemap fills the land exactly with
+areas in proportion; every interest inside its own category tile and apart from the others; the same number of real
+dots, each next to its own interest; the land belongs to the nearest interest, sea beyond the coast, label anchors and
+extents per category). Frontend 67 passed (orbit tests removed with the orbit chart); `tsc -b` clean; lint 1
+pre-existing warning. Screens at 1440 px and 390 px, light and dark, overview + a searched interest; real profiles
+**not yet** viewed on it.
+
 Backend and golden replay unchanged by this round (no backend file changed).
 
 ## 3a. Results of the 2026-11-20 build-time round (descriptions after the save, commit `bab7f3f`)
