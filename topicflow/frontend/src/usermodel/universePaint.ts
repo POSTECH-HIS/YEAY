@@ -4,6 +4,7 @@
 
 import type { Category, Universe, UniverseNode, UserInterest } from '../api/client.ts'
 import { parts } from '../i18n.ts'
+import type { OrbitMeta } from './orbit.ts'
 import { CATEGORY_LABEL, CATEGORY_ORDER, interestState, usableNow } from './view.ts'
 
 // English region names, used when the category label carries no English of its own
@@ -12,7 +13,7 @@ const CATEGORY_EN: Record<string, string> = {
   cultural: 'Cultural affinities', lifestyle: 'Lifestyle',
 }
 import {
-  fit, labelBudget, nodeR, placeLabels, regionTitleAt, toWorld, withAlpha, type Box, type PlacedLabel, type Transform,
+  fit, labelBudget, nodeR, placeLabels, toWorld, withAlpha, type Box, type PlacedLabel, type Transform,
 } from './universe.ts'
 
 /** Everything that changes only with the data (memoised by the component). */
@@ -25,6 +26,7 @@ export interface Scene {
   counts: Partial<Record<Category, number>>
   min: number
   priority: (n: UniverseNode) => number
+  orbit?: OrbitMeta // the orbit chart's sectors / rings / satellites (usermodel/orbit.ts)
 }
 
 /** The view at the moment of painting. */
@@ -111,19 +113,27 @@ function paintSky(ctx: CanvasRenderingContext2D, w: number, h: number, tr: Trans
   ctx.fillRect(0, 0, w, h)
 }
 
-function ringsCenter(rings: [number, number][][]): [number, number, number] {
-  let sx = 0, sy = 0, n = 0, minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
-  for (const ring of rings) for (const [x, y] of ring) {
-    sx += x; sy += y; n++
-    minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y)
+const BAND_TEXT: [string, string][] = [['맞아요', 'CONFIRMED'], ['추천에 쓰임', 'IN USE'], ['근거 적음', 'THIN EVIDENCE']]
+const KIND_EN: Record<string, string> = { channel: 'channel', video: 'video', artist: 'artist', liked: 'liked', saved: 'playlist', subscription: 'subscription' }
+
+/** The direction around the chart farthest from every star (ring names go there); ties prefer the upper left. */
+export function clearestAngle(starAngles: number[]): number {
+  let best = Math.PI * 1.25, bestGap = -1
+  for (let d = 0; d < 360; d += 3) {
+    const a = (d * Math.PI) / 180
+    let gap = Math.PI
+    for (const s of starAngles) { const x = Math.abs(((a - s + Math.PI * 3) % (Math.PI * 2)) - Math.PI); if (x < gap) gap = x }
+    const pref = -Math.abs(((a - Math.PI * 1.25 + Math.PI * 3) % (Math.PI * 2)) - Math.PI) * 0.01
+    if (gap + pref > bestGap) { bestGap = gap + pref; best = a }
   }
-  return [sx / Math.max(n, 1), sy / Math.max(n, 1), Math.max(maxX - minX, maxY - minY) / 2]
+  return best
 }
 
 /** Paints the main view; returns the labels it placed (for clicks on a label). */
 export function paintUniverse(ctx: CanvasRenderingContext2D, dpr: number, s: Scene, v: View): PlacedLabel[] {
-  const { u, nodes, nodeById, byId, links } = s
+  const { nodes, nodeById, byId, links } = s
   const { t: tr, w, h, selected: sel, hovered: hov, colors: col } = v
+  const meta = s.orbit
   const focusSet = new Set<string>()
   if (sel) { focusSet.add(sel); for (const [a, b] of links) { if (a === sel) focusSet.add(b); if (b === sel) focusSet.add(a) } }
   const lit = new Set(v.highlight)
@@ -133,43 +143,86 @@ export function paintUniverse(ctx: CanvasRenderingContext2D, dpr: number, s: Sce
   ctx.clearRect(0, 0, w, h)
   paintSky(ctx, w, h, tr)
   const A = (cat: string) => v.alpha[cat] ?? 1
+  const S = (x: number, y: number): [number, number] => [x * tr.k + tr.x, y * tr.k + tr.y]
+  const [ox, oy] = S(0, 0)
+  const rings = meta?.rings ?? []
 
-  ctx.save()
-  ctx.translate(tr.x, tr.y)
-  ctx.scale(tr.k, tr.k)
-  // nebulae: a soft glow from the region's centre, a brighter core where the evidence is thick, a dashed boundary
-  ctx.globalCompositeOperation = 'lighter'
-  for (const cat of CATEGORY_ORDER) {
-    const rings = u.regions[cat]
-    if (!rings || !rings.length || A(cat) < 0.01) continue
-    const path = ringsPath(rings)
-    const [cx, cy, rad] = ringsCenter(rings)
-    const neb = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad * 1.15)
-    neb.addColorStop(0, withAlpha(glow[cat], 0.2))
-    neb.addColorStop(0.6, withAlpha(col[cat], 0.09))
-    neb.addColorStop(1, withAlpha(col[cat], 0.02))
-    ctx.globalAlpha = A(cat)
-    ctx.fillStyle = neb
-    ctx.fill(path)
-    const cores = u.cores?.[cat]
-    if (cores?.length) {
-      ctx.fillStyle = withAlpha(glow[cat], 0.08)
-      ctx.fill(ringsPath(cores))
+  // ---- the chart: sectors (category), rings (how sure), the person at the centre ----
+  if (meta) {
+    for (const sec of meta.sectors) {
+      const a = A(sec.category)
+      if (a < 0.01) continue
+      const c = col[sec.category]
+      // sector: a faint fan, brighter toward the person
+      const g = ctx.createRadialGradient(ox, oy, rings[0] * tr.k, ox, oy, rings[3] * tr.k)
+      g.addColorStop(0, withAlpha(glow[sec.category], sec.count ? 0.16 : 0.05))
+      g.addColorStop(1, withAlpha(c, sec.count ? 0.03 : 0.01))
+      ctx.globalAlpha = a
+      ctx.fillStyle = g
+      ctx.beginPath()
+      ctx.arc(ox, oy, rings[3] * tr.k, sec.a0, sec.a1)
+      ctx.arc(ox, oy, rings[0] * tr.k, sec.a1, sec.a0, true)
+      ctx.closePath()
+      ctx.fill()
+      // its edges: two radial hairlines
+      ctx.strokeStyle = withAlpha(glow[sec.category], 0.35)
+      ctx.lineWidth = 1
+      ctx.beginPath()
+      for (const ang of [sec.a0, sec.a1]) {
+        ctx.moveTo(ox + Math.cos(ang) * rings[0] * tr.k, oy + Math.sin(ang) * rings[0] * tr.k)
+        ctx.lineTo(ox + Math.cos(ang) * rings[3] * tr.k, oy + Math.sin(ang) * rings[3] * tr.k)
+      }
+      ctx.stroke()
+    }
+    ctx.globalAlpha = 1
+    // ring boundaries: dashed circles
+    ctx.strokeStyle = 'rgba(200, 210, 255, 0.22)'
+    ctx.lineWidth = 1
+    for (const [n, r] of rings.entries()) {
+      ctx.setLineDash(n === 3 ? [] : [3, 6])
+      ctx.beginPath(); ctx.arc(ox, oy, r * tr.k, 0, Math.PI * 2); ctx.stroke()
+    }
+    ctx.setLineDash([])
+    // the person
+    const core = ctx.createRadialGradient(ox, oy, 0, ox, oy, rings[0] * tr.k)
+    core.addColorStop(0, 'rgba(255, 140, 90, 0.35)')
+    core.addColorStop(1, 'rgba(255, 90, 42, 0.02)')
+    ctx.fillStyle = core
+    ctx.beginPath(); ctx.arc(ox, oy, rings[0] * tr.k, 0, Math.PI * 2); ctx.fill()
+    ctx.fillStyle = '#ff5a2a'
+    ctx.beginPath(); ctx.arc(ox, oy, 5, 0, Math.PI * 2); ctx.fill()
+    if (rings[0] * tr.k > 34) {
+      ctx.textAlign = 'center'
+      ctx.fillStyle = INK
+      ctx.font = `700 12px ${col.font}`
+      ctx.textBaseline = 'alphabetic'
+      ctx.fillText('이 사람', ox, oy + 22)
+      ctx.font = `600 8.5px ${MONO}`
+      ctx.fillStyle = 'rgba(255, 140, 100, 0.9)'
+      ctx.fillText('THIS PERSON', ox, oy + 33)
+    }
+    // ring names, along the middle of the emptiest sector (where they cover no star)
+    const ang = clearestAngle(nodes.map((n) => Math.atan2(n.y, n.x)))
+    ctx.textAlign = 'center'
+    for (const [n, [ko, en]] of BAND_TEXT.entries()) {
+      const r = ((rings[n] + rings[n + 1]) / 2) * tr.k
+      if ((rings[n + 1] - rings[n]) * tr.k < 52) continue // small charts: the legend says what the rings mean
+      const lx = ox + Math.cos(ang) * r
+      const y = oy + Math.sin(ang) * r
+      ctx.font = `700 11px ${col.font}`
+      const wKo = ctx.measureText(ko).width
+      ctx.fillStyle = 'rgba(4, 5, 10, 0.86)'
+      ctx.fillRect(lx - Math.max(wKo, en.length * 5.6) / 2 - 6, y - 13, Math.max(wKo, en.length * 5.6) + 12, 26)
+      ctx.fillStyle = INK
+      ctx.textBaseline = 'alphabetic'
+      ctx.fillText(ko, lx, y - 1)
+      ctx.font = `600 8px ${MONO}`
+      ctx.fillStyle = INK_DIM
+      ctx.fillText(en, lx, y + 9)
     }
   }
-  ctx.globalCompositeOperation = 'source-over'
-  for (const cat of CATEGORY_ORDER) {
-    const rings = u.regions[cat]
-    if (!rings || !rings.length || A(cat) < 0.01) continue
-    ctx.globalAlpha = A(cat)
-    ctx.setLineDash([6 / tr.k, 5 / tr.k])
-    ctx.lineWidth = 1 / tr.k
-    ctx.strokeStyle = withAlpha(glow[cat], 0.5)
-    ctx.stroke(ringsPath(rings))
-    ctx.setLineDash([])
-  }
-  ctx.globalAlpha = 1
-  // roll-up links: faint threads; a lit constellation line for the selected / hovered interest
+
+  // ---- group links: a constellation line from a group to each member ----
   ctx.globalCompositeOperation = 'lighter'
   for (const [a, b] of links) {
     const na = nodeById.get(a), nb = nodeById.get(b)
@@ -177,94 +230,83 @@ export function paintUniverse(ctx: CanvasRenderingContext2D, dpr: number, s: Sce
     const on = sel === a || sel === b || hov === a || hov === b
     const fade = Math.min(A(na.category), A(nb.category))
     if (fade < 0.01) continue
-    ctx.globalAlpha = fade * (on ? 0.85 : 0.07)
+    ctx.globalAlpha = fade * (on ? 0.9 : sel ? 0.03 : 0.06)
     ctx.strokeStyle = glow[na.category]
-    ctx.lineWidth = (on ? 1.4 : 0.8) / tr.k
-    const mx = (na.x + nb.x) / 2, my = (na.y + nb.y) / 2
-    const dx = nb.x - na.x, dy = nb.y - na.y
-    ctx.beginPath()
-    ctx.moveTo(na.x, na.y)
-    ctx.quadraticCurveTo(mx - dy * 0.18, my + dx * 0.18, nb.x, nb.y)
-    ctx.stroke()
-  }
-  // evidence dust, batched per category
-  const dotR = Math.min(2.6, Math.max(0.9, 1.1 * Math.sqrt(tr.k))) / tr.k
-  for (const cat of CATEGORY_ORDER) {
-    if (A(cat) < 0.01) continue
-    for (const pass of [0, 1]) { // 0: background dust, 1: the selected / hovered interest's records
-      ctx.beginPath()
-      let any = false
-      for (const r of u.records) {
-        const n = nodeById.get(r.interest_id)
-        if (!n || n.category !== cat) continue
-        const strong = r.interest_id === sel || r.interest_id === hov
-        if ((pass === 1) !== strong) continue
-        for (const [x, y] of r.dots) { ctx.moveTo(x + dotR, y); ctx.arc(x, y, dotR, 0, Math.PI * 2) }
-        any = true
-      }
-      if (!any) continue
-      ctx.globalAlpha = A(cat) * (pass ? 1 : sel ? 0.22 : 0.5)
-      ctx.fillStyle = pass ? '#ffffff' : glow[cat]
-      ctx.fill()
-    }
+    ctx.lineWidth = on ? 1.4 : 0.8
+    const [x0, y0] = S(na.x, na.y), [x1, y1] = S(nb.x, nb.y)
+    ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke()
   }
   ctx.globalCompositeOperation = 'source-over'
   ctx.globalAlpha = 1
-  ctx.restore()
 
-  // stars (screen space, so they stay crisp at every zoom)
+  // ---- stars and their satellites (one per evidence record) ----
   for (const n of nodes) {
     const a = A(n.category)
     if (a < 0.01) continue
     const i = byId.get(n.interest_id)!
     const st = interestState(i)
-    const sx = n.x * tr.k + tr.x, sy = n.y * tr.k + tr.y
+    const [sx, sy] = S(n.x, n.y)
     if (sx < -80 || sy < -80 || sx > w + 80 || sy > h + 80) continue
     const r = nodeR(n.r, tr.k)
     const dim = sel !== null && !focusSet.has(n.interest_id)
     const usable = usableNow(i, s.min)
-    const bright = st === 'confirmed' ? 1 : usable ? 0.78 : 0.42
+    const bright = st === 'confirmed' ? 1 : usable ? 0.8 : 0.45
     const c = glow[n.category]
-    ctx.globalAlpha = a * (dim ? 0.3 : 1)
+    const on = n.interest_id === sel || n.interest_id === hov
+    ctx.globalAlpha = a * (dim ? 0.28 : 1)
     ctx.globalCompositeOperation = 'lighter'
-    const halo = ctx.createRadialGradient(sx, sy, r * 0.2, sx, sy, r * 3.2)
-    halo.addColorStop(0, withAlpha(c, 0.55 * bright))
-    halo.addColorStop(0.45, withAlpha(c, 0.14 * bright))
+    const halo = ctx.createRadialGradient(sx, sy, r * 0.2, sx, sy, r * 3)
+    halo.addColorStop(0, withAlpha(c, 0.5 * bright))
+    halo.addColorStop(0.5, withAlpha(c, 0.1 * bright))
     halo.addColorStop(1, withAlpha(c, 0))
     ctx.fillStyle = halo
-    ctx.beginPath(); ctx.arc(sx, sy, r * 3.2, 0, Math.PI * 2); ctx.fill()
-    if (lit.has(n.interest_id)) { // used by a live recommendation: a second, wider halo
+    ctx.beginPath(); ctx.arc(sx, sy, r * 3, 0, Math.PI * 2); ctx.fill()
+    if (lit.has(n.interest_id)) { // used by a live recommendation now
       const live = ctx.createRadialGradient(sx, sy, r, sx, sy, r + 22)
-      live.addColorStop(0, withAlpha('#ff5a2a', 0.45))
+      live.addColorStop(0, withAlpha('#ff5a2a', 0.55))
       live.addColorStop(1, withAlpha('#ff5a2a', 0))
       ctx.fillStyle = live
       ctx.beginPath(); ctx.arc(sx, sy, r + 22, 0, Math.PI * 2); ctx.fill()
     }
     ctx.globalCompositeOperation = 'source-over'
-    // body: white-hot centre fading to the category colour
+    // satellites: one small moon per evidence record, on a thin orbit
+    const kinds = s.orbit?.records[n.interest_id]
+    const m: number = kinds ? Object.values(kinds).reduce<number>((x, y) => x + (y ?? 0), 0) : 0
+    if (m > 0) {
+      const orbitR = r + 6 + Math.min(6, m * 0.4)
+      ctx.strokeStyle = withAlpha(c, on ? 0.6 : 0.22)
+      ctx.lineWidth = 0.8
+      ctx.beginPath(); ctx.arc(sx, sy, orbitR, 0, Math.PI * 2); ctx.stroke()
+      ctx.fillStyle = on ? '#ffffff' : withAlpha(c, 0.9)
+      const shown = Math.min(m, 24)
+      for (let k = 0; k < shown; k++) {
+        const ang = -Math.PI / 2 + (k / shown) * Math.PI * 2
+        ctx.beginPath(); ctx.arc(sx + Math.cos(ang) * orbitR, sy + Math.sin(ang) * orbitR, on ? 2 : 1.5, 0, Math.PI * 2); ctx.fill()
+      }
+    }
+    // body
     const body = ctx.createRadialGradient(sx - r * 0.25, sy - r * 0.25, 0, sx, sy, r)
     body.addColorStop(0, withAlpha('#ffffff', 0.95 * bright + 0.05))
     body.addColorStop(0.55, withAlpha(c, 0.85 * bright + 0.1))
     body.addColorStop(1, withAlpha(col[n.category] || c, 0.6 * bright + 0.1))
     ctx.fillStyle = body
     ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2); ctx.fill()
-    if (st === 'confirmed') { // a four-point flare: the person said 맞아요
-      ctx.strokeStyle = withAlpha('#ffffff', 0.75)
-      ctx.lineWidth = 1
-      const f = r * 2.4
-      ctx.beginPath(); ctx.moveTo(sx - f, sy); ctx.lineTo(sx + f, sy); ctx.moveTo(sx, sy - f); ctx.lineTo(sx, sy + f); ctx.stroke()
+    if (i.includes?.length) { // a group: a ring inside the star
+      ctx.strokeStyle = 'rgba(4, 5, 10, 0.7)'; ctx.lineWidth = 1.4
+      ctx.beginPath(); ctx.arc(sx, sy, r * 0.55, 0, Math.PI * 2); ctx.stroke()
     }
-    if (i.includes?.length) { // roll-ups: an orbit
-      ctx.strokeStyle = withAlpha(c, 0.8)
+    if (st === 'confirmed') { // a four-point flare: the person said 맞아요
+      ctx.strokeStyle = withAlpha('#ffffff', 0.8)
       ctx.lineWidth = 1
-      ctx.beginPath(); ctx.ellipse(sx, sy, r + 6, (r + 6) * 0.42, -0.35, 0, Math.PI * 2); ctx.stroke()
+      const f = r * 2.2
+      ctx.beginPath(); ctx.moveTo(sx - f, sy); ctx.lineTo(sx + f, sy); ctx.moveTo(sx, sy - f); ctx.lineTo(sx, sy + f); ctx.stroke()
     }
     if (st === 'unsure') {
       ctx.setLineDash([2, 3]); ctx.strokeStyle = withAlpha('#ffffff', 0.6); ctx.lineWidth = 1
-      ctx.beginPath(); ctx.arc(sx, sy, r + 3, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([])
+      ctx.beginPath(); ctx.arc(sx, sy, r + 2.5, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([])
     }
-    if (n.interest_id === sel || n.interest_id === hov) { // a reticle
-      const q = r + 9, k = 5
+    if (on) { // a reticle
+      const q = r + 14, k = 5
       ctx.strokeStyle = n.interest_id === sel ? '#ff5a2a' : withAlpha('#ffffff', 0.8)
       ctx.lineWidth = 1.5
       ctx.beginPath()
@@ -276,38 +318,30 @@ export function paintUniverse(ctx: CanvasRenderingContext2D, dpr: number, s: Sce
   }
   ctx.globalAlpha = 1
 
-  // category titles at the overview: Korean name, English and the count in a mono line beneath
-  const rel = tr.k / Math.max(v.fitK, 1e-6)
-  if (rel < 2.2) {
-    const titles: Box[] = []
-    for (const cat of CATEGORY_ORDER) {
-      const rings = u.regions[cat]
-      if (!rings?.length || A(cat) < 0.01) continue
-      const at = regionTitleAt(rings)
-      if (!at) continue
-      const sx = at.x * tr.k + tr.x, sy = at.y * tr.k + tr.y - 10
-      const { ko, en } = parts(CATEGORY_LABEL[cat])
-      const sub = `${(en || CATEGORY_EN[cat] || '').toUpperCase()} · ${String(s.counts[cat] ?? 0).padStart(2, '0')}`
-      ctx.globalAlpha = A(cat) * Math.max(0, Math.min(1, (2.2 - rel) / 0.8))
-      ctx.font = `700 14px ${col.font}`
-      const tw = Math.max(ctx.measureText(ko).width, sub.length * 6.4)
-      let box: Box = { x: sx - tw / 2, y: sy - 30, w: tw, h: 30 }
-      for (let shift = 0; shift < 5 && titles.some((b) => b.x < box.x + box.w + 8 && box.x < b.x + b.w + 8 && b.y < box.y + box.h && box.y < b.y + b.h); shift++) {
-        box = { ...box, y: box.y - 32 } // stack a colliding title above the other one
-      }
-      titles.push(box)
-      ctx.textAlign = 'center'
-      ctx.textBaseline = 'alphabetic'
-      ctx.fillStyle = INK
-      ctx.fillText(ko, sx, box.y + 14)
-      ctx.font = `500 9.5px ${MONO}`
-      ctx.fillStyle = glow[cat]
-      ctx.fillText(sub, sx, box.y + 27)
+  // ---- sector titles on the outer rim: Korean, then English and the count in mono; kept inside the canvas ----
+  const narrow = w < 600
+  const titleBoxes: { x: number; y: number; w: number; h: number; ko: string; sub: string; cat: string; dim: boolean }[] = []
+  if (meta) {
+    for (const sec of meta.sectors) {
+      if (A(sec.category) < 0.01) continue
+      const mid = (sec.a0 + sec.a1) / 2
+      const rr = rings[3] * tr.k + 14
+      const { ko, en } = parts(CATEGORY_LABEL[sec.category])
+      const sub = narrow ? String(sec.count).padStart(2, '0') : `${(en || CATEGORY_EN[sec.category] || '').toUpperCase()} · ${String(sec.count).padStart(2, '0')}`
+      ctx.font = `800 ${narrow ? 12 : 14}px ${col.font}`
+      const kw = ctx.measureText(ko).width
+      ctx.font = `600 9px ${MONO}`
+      const bw = Math.max(kw, ctx.measureText(sub).width), bh = 28
+      const cos = Math.cos(mid), sin = Math.sin(mid)
+      let x = ox + cos * rr - (Math.abs(cos) < 0.25 ? bw / 2 : cos > 0 ? 0 : bw)
+      let y = oy + sin * rr - (sin < -0.25 ? bh : sin > 0.25 ? 0 : bh / 2)
+      x = Math.max(8, Math.min(w - 8 - bw, x))
+      y = Math.max(8, Math.min(h - 8 - bh, y))
+      titleBoxes.push({ x, y, w: bw, h: bh, ko, sub, cat: sec.category, dim: !sec.count })
     }
-    ctx.globalAlpha = 1
   }
 
-  // labels: dark glass tags with a hairline in the category colour, placed without overlaps; density follows the zoom
+  // ---- labels: dark glass tags with the category tick, placed without overlaps; density follows the zoom ----
   const strongFont = `600 12.5px ${col.font}`
   const weakFont = `500 11.5px ${col.font}`
   const ranked = [...nodes].filter((n) => A(n.category) > 0.5).sort((a, b) => s.priority(b) - s.priority(a))
@@ -316,12 +350,15 @@ export function paintUniverse(ctx: CanvasRenderingContext2D, dpr: number, s: Sce
     const i = byId.get(n.interest_id)!
     const name = i.canonical_name.length > 18 ? `${i.canonical_name.slice(0, 17)}…` : i.canonical_name
     ctx.font = top.has(n.interest_id) ? strongFont : weakFont
-    const r = nodeR(n.r, tr.k)
-    return { id: n.interest_id, name, sx: n.x * tr.k + tr.x, sy: n.y * tr.k + tr.y, r, w: ctx.measureText(name).width + 22, h: top.has(n.interest_id) ? 23 : 20,
+    const r = nodeR(n.r, tr.k) + 8 // keep clear of the satellites
+    const [sx, sy] = S(n.x, n.y)
+    return { id: n.interest_id, name, sx, sy, r, w: ctx.measureText(name).width + 22, h: top.has(n.interest_id) ? 23 : 20,
       priority: s.priority(n), forced: n.interest_id === sel || n.interest_id === hov || focusSet.has(n.interest_id) && !!sel }
   })
   const viewport: Box = { x: 4, y: 4, w: w - 8, h: h - 8 }
-  const placed = placeLabels(cands, labelBudget(tr.k, v.fitK, cands.length), viewport, cands.map((c) => ({ sx: c.sx, sy: c.sy, r: c.r })))
+  const blockers = [...cands.map((c) => ({ sx: c.sx, sy: c.sy, r: c.r })),
+    ...titleBoxes.map((b) => ({ sx: b.x + b.w / 2, sy: b.y + b.h / 2, r: Math.max(b.w, b.h) / 2 + 2 }))]
+  const placed = placeLabels(cands, labelBudget(tr.k, v.fitK, cands.length), viewport, blockers)
   const candBy = new Map(cands.map((c) => [c.id, c]))
   for (const p of placed) {
     const c = candBy.get(p.id)!
@@ -329,15 +366,10 @@ export function paintUniverse(ctx: CanvasRenderingContext2D, dpr: number, s: Sce
     const dim = sel !== null && !focusSet.has(p.id)
     ctx.globalAlpha = dim ? 0.4 : 1
     const { x, y, w: bw, h: bh } = p.box
-    // a leader from the star to its tag
-    const lx = Math.max(x, Math.min(c.sx, x + bw)), ly = Math.max(y, Math.min(c.sy, y + bh))
-    ctx.strokeStyle = withAlpha(glow[n.category], 0.45)
-    ctx.lineWidth = 1
-    ctx.beginPath(); ctx.moveTo(c.sx, c.sy); ctx.lineTo(lx, ly); ctx.stroke()
-    ctx.fillStyle = 'rgba(8, 11, 22, 0.78)'
+    ctx.fillStyle = 'rgba(8, 11, 22, 0.82)'
     ctx.fillRect(x, y, bw, bh)
     ctx.fillStyle = p.id === sel ? '#ff5a2a' : glow[n.category]
-    ctx.fillRect(x, y, 2, bh) // the category tick
+    ctx.fillRect(x, y, 2, bh)
     if (p.id === sel) { ctx.strokeStyle = '#ff5a2a'; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y + 0.5, bw - 1, bh - 1) }
     ctx.font = top.has(p.id) ? strongFont : weakFont
     ctx.textAlign = 'left'
@@ -345,8 +377,28 @@ export function paintUniverse(ctx: CanvasRenderingContext2D, dpr: number, s: Sce
     ctx.fillStyle = dim ? INK_DIM : INK
     ctx.fillText(c.name, x + 11, y + bh / 2 + 0.5)
   }
+  for (const b of titleBoxes) {
+    ctx.globalAlpha = A(b.cat) * (b.dim ? 0.55 : 1)
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'alphabetic'
+    ctx.font = `800 ${narrow ? 12 : 14}px ${col.font}`
+    ctx.fillStyle = INK
+    ctx.fillText(b.ko, b.x, b.y + 13)
+    ctx.font = `600 9px ${MONO}`
+    ctx.fillStyle = glow[b.cat]
+    ctx.fillText(b.sub, b.x, b.y + 25)
+  }
   ctx.globalAlpha = 1
   return placed
+}
+
+/** "채널 3 · 영상 2" / "3 channels · 2 videos" for an interest's evidence records (the satellites). */
+export function satelliteText(kinds: Partial<Record<string, number>> | undefined, labels: Record<string, string>): { ko: string; en: string } {
+  const e = Object.entries(kinds ?? {}).filter(([, n]) => n)
+  return {
+    ko: e.map(([k, n]) => `${parts(labels[k] ?? k).ko} ${n}`).join(' · '),
+    en: e.map(([k, n]) => `${n} ${KIND_EN[k] ?? k}${n === 1 ? '' : k === 'video' || k === 'channel' || k === 'artist' ? 's' : ''}`).join(' · '),
+  }
 }
 
 /** Paints the minimap (whole world + the current viewport); returns its world -> minimap transform (for clicks). */

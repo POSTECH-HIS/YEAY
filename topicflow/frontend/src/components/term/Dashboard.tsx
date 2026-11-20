@@ -122,7 +122,7 @@ function SystemStatus({ s, sh, health, phones }: { s: SharedSession; sh: Shared;
         <dt><B ko="추천 모델" en="Suggestion model" /></dt><dd><span className={`sdot sdot--${model[0]}`} aria-hidden /><Tx>{model[1]}</Tx></dd>
         <dt><B ko="마지막 추천" en="Last suggestion" /></dt>
         <dd>{s.generating ? <Tx>{bi('고르는 중…', 'Picking…')}</Tx> : rec?.status === 'error'
-          ? <><Tx>{bi('실패', 'Failed')}</Tx> — <Tx>{rec.message ? serverText(rec.message) : bi('모델 응답 없음', 'No model response')}</Tx></>
+          ? <Tx>{(() => { const m = parts(rec.message ? serverText(rec.message) : bi('모델 응답 없음', 'No model response')); return bi(`실패 — ${m.ko}`, m.en ? `Failed — ${m.en}` : 'Failed') })()}</Tx>
           : rec?.generated_at
             ? <Tx>{bi(
               `${new Date(rec.generated_at).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })} · 발화 ${rec.based_on_turn_count}개 기준${rec.latency_ms ? ` · ${(rec.latency_ms / 1000).toFixed(1)}초` : ''}`,
@@ -355,6 +355,7 @@ export function Dashboard({ route, go, health }: { route: TermRoute; go: (h: str
 
       {tab === 'history' && (
         <main className="op">
+          {!route.id && <h2 className="page-title"><B ko="세션 기록" en="Session history" /></h2>}
           {route.id
             ? <SessionDetail id={route.id} viewer="operator" onBack={() => nav({ tab: 'history', id: null })} onChanged={() => { setHistoryKey((k) => k + 1); void active.check() }}
                 />

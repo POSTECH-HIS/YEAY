@@ -112,6 +112,13 @@ dropped call is asked again (automated test). Backend 342 passed; golden replay 
 | Screens | 진행, 기록, 프로필 (board, Interest Universe, data & analysis), 기기, phone at 390 px, light and dark, synthetic profiles (`tests/universe_support.py` 41 interests + the fake-model profile), test server `:8001` with its own data, no page errors | headless Chromium |
 | Real phone, real Mac browser, real profiles, live recording | **not verified** | — |
 
+Later the same day (alignment pass + orbit chart): one content width and gutter for all four operator tabs (left edge
+measured identical on 진행 / 기록 / 프로필 / 기기), a heading on 기록, status lines as single rows, section hints under their
+headings; Interest Universe as an orbit chart (`tests/orbit.test.ts`, 3: every interest in its own sector and ring, no
+two stars on top of each other, one satellite per record, sectors ordered with gaps and a 34-interest category under
+60 % of the circle, ring names at the clearest angle). Frontend 67 passed; `tsc -b` clean; lint 1 pre-existing
+warning. Screens re-checked at 1440 px and 390 px, light and dark (titles inside the canvas, labels not over titles).
+
 Backend and golden replay unchanged by this round (no backend file changed).
 
 ## 3a. Results of the 2026-11-20 build-time round (descriptions after the save, commit `bab7f3f`)

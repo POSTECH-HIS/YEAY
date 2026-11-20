@@ -11,7 +11,8 @@ import {
   CATEGORY_VAR, MAX_K, bounds, centreOn, clampK, easeInOut, fit, lerpTransform, nodeAt, recordAt, rollupLinks, toWorld,
   zoomAt, type PlacedLabel, type Transform,
 } from '../../usermodel/universe'
-import { paintMinimap, paintUniverse, type Scene, type View } from '../../usermodel/universePaint'
+import { paintMinimap, paintUniverse, satelliteText, type Scene, type View } from '../../usermodel/universePaint'
+import { orbitLayout } from '../../usermodel/orbit'
 import { bi, plain } from '../../i18n.ts'
 import { B, Tx } from '../Tx'
 import { CATEGORY_LABEL, CATEGORY_ORDER, EVIDENCE_KIND_LABEL, STATE_LABEL, interestState } from '../../usermodel/view'
@@ -61,8 +62,10 @@ export function InterestUniverse({ interests, revision, min, selected, onSelect,
     )
     return () => { alive = false }
   }, [revision])
-  const u = data?.u ?? null
-  useEffect(() => { if (u && onNeighbours) onNeighbours(u.neighbours) }, [u, onNeighbours])
+  // the orbit chart is derived here from the server's layout and the person's answers (usermodel/orbit.ts)
+  const orbit = useMemo(() => (data ? orbitLayout(data.u, interests, min) : null), [data, interests, min])
+  const u = orbit?.u ?? null
+  useEffect(() => { if (data && onNeighbours) onNeighbours(data.u.neighbours) }, [data, onNeighbours])
 
   const byId = useMemo(() => new Map(interests.map((i) => [i.interest_id, i])), [interests])
   const nodes = useMemo(() => (u ? u.nodes.filter((n) => byId.has(n.interest_id)) : []), [u, byId])
@@ -77,7 +80,7 @@ export function InterestUniverse({ interests, revision, min, selected, onSelect,
   const world = useMemo(() => bounds([
     ...nodes, ...(u?.records ?? []).map((r) => ({ x: r.x, y: r.y, r: (r.spread ?? 2.4 * Math.sqrt(r.dots.length)) + 6 })),
     ...Object.values(u?.regions ?? {}).flatMap((rings) => (rings ?? []).flatMap((ring) => ring.map(([x, y]) => ({ x, y })))),
-  ], 22), [nodes, u])
+  ], 70), [nodes, u])
   const priority = useCallback((n: UniverseNode) => {
     const i = byId.get(n.interest_id)!
     return (i.support_days ?? i.evidence_count) + (i.includes?.length ? 1000 : 0) + (i.validation === 'confirmed' ? 50 : 0)
@@ -93,8 +96,8 @@ export function InterestUniverse({ interests, revision, min, selected, onSelect,
     c.font = getComputedStyle(document.body).fontFamily || 'sans-serif'
     colors.current = c
   }, [])
-  const scene = useMemo<Scene | null>(() => (u ? { u, nodes, nodeById, byId, links, counts, min, priority } : null),
-    [u, nodes, nodeById, byId, links, counts, min, priority])
+  const scene = useMemo<Scene | null>(() => (u ? { u, nodes, nodeById, byId, links, counts, min, priority, orbit: orbit?.meta } : null),
+    [u, nodes, nodeById, byId, links, counts, min, priority, orbit])
   const miniT = useRef<Transform>({ k: 1, x: 0, y: 0 })
 
   const draw = useCallback(() => {
@@ -135,7 +138,7 @@ export function InterestUniverse({ interests, revision, min, selected, onSelect,
   }, [schedule])
 
   const fitView = useCallback((animate = true) => {
-    const target = fit(world, size.current.w, size.current.h, 28)
+    const target = fit(world, size.current.w, size.current.h, size.current.w < 700 ? 44 : 28)
     fitT.current = target
     if (animate) animateTo(target)
     else { t.current = target; schedule() }
@@ -165,7 +168,7 @@ export function InterestUniverse({ interests, revision, min, selected, onSelect,
       cv.style.width = `${size.current.w}px`; cv.style.height = `${size.current.h}px`
       const m = mini.current
       if (m) { m.width = MINI_W * dpr; m.height = MINI_H * dpr }
-      const target = fit(world, size.current.w, size.current.h, 28)
+      const target = fit(world, size.current.w, size.current.h, size.current.w < 700 ? 44 : 28)
       fitT.current = target
       if (fitted.current !== data?.rev) { t.current = target; fitted.current = data?.rev ?? null }
       schedule()
@@ -371,8 +374,6 @@ export function InterestUniverse({ interests, revision, min, selected, onSelect,
   const solo = (cat: Category) => setHidden(() => new Set(CATEGORY_ORDER.filter((c) => c !== cat && counts[c])))
 
   const hoverInterest = hover?.kind === 'node' ? byId.get(hover.id) : hover?.kind === 'record' ? byId.get(hover.interest) : undefined
-  const dots = u?.records.reduce((s, r) => s + r.dots.length, 0) ?? 0
-  const plays = u?.records.reduce((s, r) => s + (r.plays ?? r.days), 0) ?? 0
 
   if (error) return <div className="pf-alert" role="alert"><span><Tx>{bi('관심사 지도를 불러오지 못했어요', "Couldn't load the interest map")}</Tx> <Tx>{error}</Tx></span></div>
   return (
@@ -383,7 +384,7 @@ export function InterestUniverse({ interests, revision, min, selected, onSelect,
             `${nodes.length} interests, ${u?.records.length ?? 0} evidence records. Zoom in: +, out: -, fit: 0, move: arrow keys`))} />
         <div className="uv__hud" aria-hidden="true">
           <B ko="관심사 우주" en="Interest Universe" className="uv__hud-title" />
-          <span className="uv__hud-stats">{String(nodes.length).padStart(2, '0')} STARS · {(u?.records.length ?? 0).toLocaleString()} RECORDS · REV {u?.revision ?? revision}</span>
+          <span className="uv__hud-stats">{String(nodes.length).padStart(2, '0')} INTERESTS · {(u?.records.length ?? 0).toLocaleString()} RECORDS · REV {u?.revision ?? revision}</span>
         </div>
         {!u && <div className="skeleton uv__loading" aria-busy="true" />}
         <div className="uv__search">
@@ -424,7 +425,8 @@ export function InterestUniverse({ interests, revision, min, selected, onSelect,
                 <strong>{hoverInterest.canonical_name}</strong>
                 <span><Tx inline>{CATEGORY_LABEL[hoverInterest.categories[0]]}</Tx>{hoverInterest.sub_category ? ` · ${hoverInterest.sub_category}` : ''}</span>
                 <span><Tx inline>{STATE_LABEL[interestState(hoverInterest)]}</Tx></span>
-                <span className="uv__tip-num"><Tx inline>{bi(`기록 ${hoverInterest.evidence_count}개 · ${hoverInterest.support_days ?? '–'}일`, `${hoverInterest.evidence_count} records · ${hoverInterest.support_days ?? '–'} days`)}</Tx></span>
+                <span className="uv__tip-num"><Tx inline>{bi(`${hoverInterest.support_days ?? '–'}일 동안 봄`, `watched on ${hoverInterest.support_days ?? '–'} days`)}</Tx></span>
+                {(() => { const t = satelliteText(orbit?.meta.records[hoverInterest.interest_id], EVIDENCE_KIND_LABEL); return t.ko ? <span><Tx>{bi(`근거 기록(위성): ${t.ko}`, `Evidence records (satellites): ${t.en}`)}</Tx></span> : null })()}
               </>
             ) : (
               <>
@@ -437,10 +439,11 @@ export function InterestUniverse({ interests, revision, min, selected, onSelect,
         )}
       </div>
       <figcaption className="uv__legend">
-        <span><i className="uv__lg uv__lg--node" /><Tx>{bi('별 = 관심사 (크기 = 본 날 수, 밝기 = 맞아요 / 추천에 쓰임 / 근거 적음, 십자 빛 = 맞아요)', 'Star = interest (size = days watched, brightness = confirmed / used / thin, cross flare = confirmed)')}</Tx></span>
-        <span><i className="uv__lg uv__lg--dot" /><Tx>{bi(`점 하나 = 근거 기록을 한 번 본·들은 기록 (${dots.toLocaleString()}개${dots < plays ? `, 기록당 최대 160개 표시 · 전체 ${plays.toLocaleString()}회` : ''})`,
-          `One dot = one play of an evidence record (${dots.toLocaleString()}${dots < plays ? `, up to 160 per record · ${plays.toLocaleString()} plays in all` : ''})`)}</Tx></span>
-        <span><i className="uv__lg uv__lg--ring" /><Tx>{bi('궤도 = 묶음 관심사 → 포함된 관심사', 'Orbit = group interest → its members')}</Tx></span>
+        <span className="uv__key"><i className="uv__lg uv__lg--sector" /><Tx>{bi('방향 = 분류 (다섯 가지)', 'Direction = category (five)')}</Tx></span>
+        <span className="uv__key"><i className="uv__lg uv__lg--ring" /><Tx>{bi('가운데에 가까울수록 확실: 맞아요 → 추천에 쓰임 → 근거 적음', 'Closer to the centre = surer: confirmed → in use → thin evidence')}</Tx></span>
+        <span className="uv__key"><i className="uv__lg uv__lg--node" /><Tx>{bi('별 = 관심사, 크기 = 본 날 수, 십자 빛 = 맞아요', 'Star = interest, size = days watched, cross flare = confirmed')}</Tx></span>
+        <span className="uv__key"><i className="uv__lg uv__lg--dot" /><Tx>{bi('별 주위의 작은 점 = 근거 기록 하나 (채널·영상·아티스트)', 'Small dots around a star = one evidence record each (channel, video, artist)')}</Tx></span>
+        <span className="uv__key"><i className="uv__lg uv__lg--link" /><Tx>{bi('선 = 묶음 관심사와 그 안의 관심사 · 주황 빛 = 지금 추천에 쓰이는 중', 'Line = a group and its members · orange glow = used by a live suggestion')}</Tx></span>
         <span className="uv__meta"><Tx inline>{bi(`버전 v${u?.revision ?? revision}${u ? ` · ${u.from_cache ? '저장된 배치' : `새로 배치 ${Math.round(u.compute_ms)}ms`}` : ''}`,
           `Version v${u?.revision ?? revision}${u ? ` · ${u.from_cache ? 'stored layout' : `new layout ${Math.round(u.compute_ms)} ms`}` : ''}`)}</Tx></span>
       </figcaption>

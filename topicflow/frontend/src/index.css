@@ -959,3 +959,67 @@ code, .tbl td, .pf-stat__v, .tr__meta, .rec__owner, .sbar__meta, .uv__chip b, .p
 .tr__hint .bi__en { text-transform: none; letter-spacing: 0; font-weight: 500; }
 .ph-guide { background: var(--ink) !important; color: var(--paper) !important; border-left: 6px solid var(--signal); }
 .ph-guide .bi__en { color: inherit; opacity: 0.7; }
+
+/* Interest Universe legend: one key per encoding, icons drawn in CSS */
+.uv__legend { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--s2) var(--s5); align-items: start; }
+.uv__key { display: grid; grid-template-columns: 18px 1fr; gap: var(--s2); align-items: start; }
+.uv__key .uv__lg { margin: 4px 0 0; }
+.uv__meta { grid-column: 1 / -1; justify-self: end; margin: 0; }
+.uv__lg { width: 14px; height: 14px; display: inline-block; }
+.uv__lg--sector { background: conic-gradient(from -30deg, var(--cat-entertainment_media) 0 60deg, transparent 60deg); border-radius: 50%; }
+.uv__lg--ring { border-radius: 50%; border: 1.5px dashed var(--muted); box-shadow: inset 0 0 0 3px var(--bg), inset 0 0 0 4px var(--signal); }
+.uv__lg--dot { border-radius: 50%; border: 1px solid var(--muted); background: radial-gradient(circle, var(--text) 0 2px, transparent 2.5px),
+  radial-gradient(circle at 50% 0, var(--text) 0 1.5px, transparent 2px), radial-gradient(circle at 100% 60%, var(--text) 0 1.5px, transparent 2px); }
+.uv__lg--link { height: 2px; margin-top: 9px !important; background: linear-gradient(90deg, var(--cat-cultural), var(--signal)); }
+
+/* ===================================================================== 2026-11-20 alignment pass
+   One content width and gutter for every operator tab; one row per status line; section hints on their own line
+   under the heading; Korean and its English always left-aligned on the same edge. */
+.op, .pf { width: 100%; max-width: 1280px; margin: 0 auto; padding: var(--s5) var(--s6) var(--s6); }
+.op--live { max-width: 1280px; padding: var(--s5) var(--s6) var(--s6); }
+.hist, .dev { max-width: none; margin: 0; }
+.op > .page-title { margin: 0 0 var(--s4); }
+@media (max-width: 720px) { .op, .pf, .op--live { padding: var(--s4) var(--s3) var(--s5); } }
+
+/* session bar: lamp, state and meta on one line, the lamp centred on the Korean line */
+.sbar__state { align-items: flex-start; gap: var(--s3); }
+.sbar__state > .sdot { margin-top: 0.55em; }
+.sbar__meta { margin-top: 0.35em; }
+
+/* headings: Korean / English stacked on one left edge; a hint drops to its own line beneath */
+.live h3, .side-sect h3, .flow .viz figcaption { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 2px var(--s2); margin: 0;
+  color: var(--text); font-size: 0.82rem; font-weight: 800; }
+.live h3 > .tr__hint, .flow .viz figcaption > .viz-sub { flex-basis: 100%; margin-top: 4px; font-weight: 400; color: var(--muted); font-size: 0.78rem; }
+.flow .viz figcaption > .bi .bi__en { text-transform: uppercase; letter-spacing: 0.08em; font-size: 0.62em; font-weight: 600; }
+.tr__hint .bi__en, .viz-sub .bi__en { text-transform: none; letter-spacing: 0; font-weight: 500; }
+.live__main > *, .side-sect { display: grid; gap: var(--s3); align-content: start; }
+.side-sect > * { margin-top: 0; margin-bottom: 0; }
+.live__side { gap: var(--s5); }
+
+/* status list: label column and value column share a top edge; a lamp sits on the first line of its value */
+.kv { grid-template-columns: max-content 1fr; align-items: start; gap: var(--s3) var(--s4); }
+.kv dd { display: flex; align-items: flex-start; gap: var(--s2); min-width: 0; }
+.kv dd > .sdot { margin: 0.5em 0 0; }
+
+/* rows with checkboxes: box centred on the Korean line */
+.switch, .hist-archived { display: flex; align-items: flex-start; gap: var(--s2); }
+.switch input, .hist-archived input { margin: 0.2em 0 0; flex: none; }
+
+/* long meta lines are sentences, not captions: no uppercase */
+.hist-row__main .bi__en, .rec .bi__en, .pt__meta .bi__en { text-transform: none; letter-spacing: 0; font-weight: 500; }
+.hist-row__main { text-align: left; }
+.hist-row__main .bi { align-items: flex-start; }
+
+/* participant rows: badge, select and notes on one left edge */
+.pt__head { align-items: center; }
+.pt__meta, .pt__note { padding-left: 0; }
+.flow .viz figcaption > .viz-sub { margin-left: 0; padding-left: 0; }
+@media (max-width: 720px) {
+  /* phone width: the category chips become one scrolling row under the chart's edge, Korean only (the canvas and legend carry the English) */
+  .uv__filters { left: 0; right: 0; bottom: 0; flex-wrap: nowrap; overflow-x: auto; padding: 8px 10px; gap: 6px;
+    background: linear-gradient(transparent, rgba(4, 5, 10, 0.9) 40%); pointer-events: auto; }
+  .uv__chip { flex: none; min-height: 28px; padding: 2px 8px; }
+  .uv__chip .bi__en { display: none; }
+  .uv__hud-stats { display: none; }
+  .uv__search { top: 58px; width: calc(100% - 80px); }
+}
