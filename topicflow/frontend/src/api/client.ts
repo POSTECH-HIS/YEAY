@@ -636,7 +636,7 @@ export const api = {
   /** The Takeout .zip or watch-history .html itself, streamed; the server keeps only the parsed events of the period */
   uploadTakeout: (file: Blob) => request<UserModelState>('POST', '/usermodel/takeout', undefined, file),
   deleteTakeout: () => request<UserModelState>('DELETE', '/usermodel/takeout'),
-  universe: () => request<UniverseData>('GET', '/usermodel/universe'),
+  universe: () => request<Universe>('GET', '/usermodel/universe'),
   modelVersions: () => request<{ versions: ModelVersion[] }>('GET', '/usermodel/versions'),
   rebuildUserModel: () => request<UserModelState>('POST', '/usermodel/rebuild'),
   cancelUserModelBuild: () => request<UserModelState>('POST', '/usermodel/rebuild/cancel'),
@@ -712,28 +712,30 @@ export function errorMessage(err: unknown): string {
 }
 
 
-/** Interest Universe data (GET /api/usermodel/universe): ids and counts only (names, descriptions and states come
- *  from the User Model itself). The browser draws the tile map from it (usermodel/territory.ts). */
-export interface UniverseData {
-  revision: number
-  algorithm: string
-  nodes: { interest_id: string; category: Category }[]
-  records: { evidence_id: string; interest_id: string; kind: string; days: number; plays: number; shown: number }[]
-  neighbours: Record<string, string[]>
-}
-/** The drawn map: interests at the centre of their sub-tile, every record's plays as dots (world coordinates). */
+/** Interest Universe geometry (GET /api/usermodel/universe): world coordinates, cached per profile revision on the
+ *  server. Ids and coordinates only: names, descriptions and states come from the User Model itself. */
 export interface UniverseNode { interest_id: string; x: number; y: number; r: number; category: Category }
 export interface UniverseRecord {
   evidence_id: string
   interest_id: string
   kind: string
   days: number // active days of the record
-  plays: number // recorded plays
-  dots: [number, number][] // one per play, at most 160 per record
+  plays?: number // recorded plays (one dot each, at most 160 drawn)
+  x: number
+  y: number
+  spread?: number // radius of the record's dot cloud (world units)
+  dots: [number, number][]
 }
 export interface Universe {
   revision: number
+  algorithm: string
+  from_cache: boolean
+  compute_ms: number
   nodes: UniverseNode[]
   records: UniverseRecord[]
+  regions: Partial<Record<Category, [number, number][][]>>
+  cores?: Partial<Record<Category, [number, number][][]>> // inner density contours (texture)
+  anchors: Partial<Record<Category, [number, number, number]>>
   neighbours: Record<string, string[]>
 }
+

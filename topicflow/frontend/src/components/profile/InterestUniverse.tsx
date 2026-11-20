@@ -6,14 +6,13 @@
 // part of the universe.
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { api, errorMessage, type Category, type UniverseData, type UniverseNode, type UserInterest } from '../../api/client'
+import { api, errorMessage, type Category, type Universe, type UniverseNode, type UserInterest } from '../../api/client'
 import {
-  CATEGORY_VAR, MAX_K, bounds, centreOn, clampK, easeInOut, fit, lerpTransform, rollupLinks, toWorld,
+  CATEGORY_VAR, MAX_K, bounds, centreOn, clampK, easeInOut, fit, lerpTransform, nodeAt, recordAt, rollupLinks, toWorld,
   zoomAt, type PlacedLabel, type Transform,
 } from '../../usermodel/universe'
 import { paintMinimap, paintUniverse, type Scene, type View } from '../../usermodel/universePaint'
-import { cellAt, tileLayout } from '../../usermodel/territory'
-import { bi, koOf, parts, plain } from '../../i18n.ts'
+import { bi, plain } from '../../i18n.ts'
 import { B, Tx } from '../Tx'
 import { CATEGORY_LABEL, CATEGORY_ORDER, EVIDENCE_KIND_LABEL, STATE_LABEL, interestState } from '../../usermodel/view'
 
@@ -35,7 +34,7 @@ interface Hover { kind: 'node'; id: string; sx: number; sy: number; maxX: number
 interface HoverRecord { kind: 'record'; evidence: string; interest: string; label: string; days: number; plays: number; sx: number; sy: number; maxX: number }
 
 export function InterestUniverse({ interests, revision, min, selected, onSelect, onNeighbours, focus = null, highlight = [] }: Props) {
-  const [data, setData] = useState<{ rev: number; u: UniverseData; ms: number } | null>(null)
+  const [data, setData] = useState<{ rev: number; u: Universe; ms: number } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [hidden, setHidden] = useState<Set<Category>>(new Set())
   const [query, setQuery] = useState('')
@@ -62,15 +61,8 @@ export function InterestUniverse({ interests, revision, min, selected, onSelect,
     )
     return () => { alive = false }
   }, [revision])
-  // the territory map is derived here from the server's layout (usermodel/territory.ts)
-  const terr = useMemo(() => (data ? tileLayout(data.u, interests) : null), [data, interests])
-  const u = terr?.u ?? null
-  const recordKinds = useMemo(() => {
-    const k: Record<string, Partial<Record<string, number>>> = {}
-    for (const r of u?.records ?? []) { const m = (k[r.interest_id] ??= {}); m[r.kind] = (m[r.kind] ?? 0) + 1 }
-    return k
-  }, [u])
-  useEffect(() => { if (data && onNeighbours) onNeighbours(data.u.neighbours) }, [data, onNeighbours])
+  const u = data?.u ?? null
+  useEffect(() => { if (u && onNeighbours) onNeighbours(u.neighbours) }, [u, onNeighbours])
 
   const byId = useMemo(() => new Map(interests.map((i) => [i.interest_id, i])), [interests])
   const nodes = useMemo(() => (u ? u.nodes.filter((n) => byId.has(n.interest_id)) : []), [u, byId])
@@ -82,8 +74,10 @@ export function InterestUniverse({ interests, revision, min, selected, onSelect,
   }, [nodes])
   // roll-up -> members (by name / alias), the only links drawn
   const links = useMemo(() => rollupLinks(nodes.map((n) => byId.get(n.interest_id)!)), [nodes, byId])
-  // the whole map: the tiles (they fill the land exactly), plus the dots' small spill past the edges
-  const world = useMemo(() => bounds((terr?.meta.tiles ?? []).flatMap((t) => [{ x: t.x, y: t.y }, { x: t.x + t.w, y: t.y + t.h }]), 8), [terr])
+  const world = useMemo(() => bounds([
+    ...nodes, ...(u?.records ?? []).map((r) => ({ x: r.x, y: r.y, r: (r.spread ?? 2.4 * Math.sqrt(r.dots.length)) + 6 })),
+    ...Object.values(u?.regions ?? {}).flatMap((rings) => (rings ?? []).flatMap((ring) => ring.map(([x, y]) => ({ x, y })))),
+  ], 22), [nodes, u])
   const priority = useCallback((n: UniverseNode) => {
     const i = byId.get(n.interest_id)!
     return (i.support_days ?? i.evidence_count) + (i.includes?.length ? 1000 : 0) + (i.validation === 'confirmed' ? 50 : 0)
@@ -99,13 +93,8 @@ export function InterestUniverse({ interests, revision, min, selected, onSelect,
     c.font = getComputedStyle(document.body).fontFamily || 'sans-serif'
     colors.current = c
   }, [])
-  const scene = useMemo<Scene | null>(() => (u ? { u, nodes, nodeById, byId, links, counts, min, priority, territory: terr?.meta } : null),
-    [u, nodes, nodeById, byId, links, counts, min, priority, terr])
-  // the interest under a world point: its sub-tile (hidden categories cannot be picked)
-  const pickCell = useCallback((wx: number, wy: number) => {
-    const c = cellAt(terr?.meta.cells ?? [], wx, wy)
-    return c && (alpha.current[c.category] ?? 1) > 0.5 ? c : null
-  }, [terr])
+  const scene = useMemo<Scene | null>(() => (u ? { u, nodes, nodeById, byId, links, counts, min, priority } : null),
+    [u, nodes, nodeById, byId, links, counts, min, priority])
   const miniT = useRef<Transform>({ k: 1, x: 0, y: 0 })
 
   const draw = useCallback(() => {
@@ -146,7 +135,7 @@ export function InterestUniverse({ interests, revision, min, selected, onSelect,
   }, [schedule])
 
   const fitView = useCallback((animate = true) => {
-    const target = fit(world, size.current.w, size.current.h, size.current.w < 700 ? 10 : 70)
+    const target = fit(world, size.current.w, size.current.h, 28)
     fitT.current = target
     if (animate) animateTo(target)
     else { t.current = target; schedule() }
@@ -176,7 +165,7 @@ export function InterestUniverse({ interests, revision, min, selected, onSelect,
       cv.style.width = `${size.current.w}px`; cv.style.height = `${size.current.h}px`
       const m = mini.current
       if (m) { m.width = MINI_W * dpr; m.height = MINI_H * dpr }
-      const target = fit(world, size.current.w, size.current.h, size.current.w < 700 ? 10 : 70)
+      const target = fit(world, size.current.w, size.current.h, 28)
       fitT.current = target
       if (fitted.current !== data?.rev) { t.current = target; fitted.current = data?.rev ?? null }
       schedule()
@@ -227,6 +216,7 @@ export function InterestUniverse({ interests, revision, min, selected, onSelect,
       return { x: e.clientX - r.left, y: e.clientY - r.top }
     }
     const stop = () => { if (anim.current !== null) { cancelAnimationFrame(anim.current); anim.current = null } }
+    const shown = () => nodes.filter((n) => (alpha.current[n.category] ?? 1) > 0.5) // nodes of categories not filtered out
     const onWheel = (e: WheelEvent) => {
       e.preventDefault()
       stop()
@@ -270,10 +260,17 @@ export function InterestUniverse({ interests, revision, min, selected, onSelect,
       }
       // hover (mouse only)
       const [wx, wy] = toWorld(t.current, p.x, p.y)
-      const c = pickCell(wx, wy)
-      const id = c?.id ?? null
+      const n = nodeAt(shown(), t.current.k, wx, wy, 4)
+      const id = n?.interest_id ?? null
       if (id !== hoverRef.current) { hoverRef.current = id; schedule() }
-      if (c) { setHover({ kind: 'node', id: c.id, sx: p.x, sy: p.y, maxX: size.current.w - 230 }); cv.style.cursor = 'pointer'; return }
+      if (n) { setHover({ kind: 'node', id: n.interest_id, sx: p.x, sy: p.y, maxX: size.current.w - 230 }); cv.style.cursor = 'pointer'; return }
+      // a record's dot cloud: kind and number of days only (titles stay in the detail panel)
+      const rec = recordAt((u?.records ?? []).filter((r) => (alpha.current[nodeById.get(r.interest_id)?.category ?? ''] ?? 1) > 0.5), t.current.k, wx, wy)
+      if (rec) {
+        setHover({ kind: 'record', evidence: rec.evidence_id, interest: rec.interest_id, label: EVIDENCE_KIND_LABEL[rec.kind as keyof typeof EVIDENCE_KIND_LABEL] ?? bi('기록', 'Record'), days: rec.days, plays: rec.plays ?? rec.days, sx: p.x, sy: p.y, maxX: size.current.w - 230 })
+        cv.style.cursor = 'pointer'
+        return
+      }
       setHover(null)
       cv.style.cursor = 'grab'
     }
@@ -284,7 +281,10 @@ export function InterestUniverse({ interests, revision, min, selected, onSelect,
         if (!down.moved) {
           const p = local(e)
           const [wx, wy] = toWorld(t.current, p.x, p.y)
-          const id = pickCell(wx, wy)?.id ?? null
+          const n = nodeAt(shown(), t.current.k, wx, wy, e.pointerType === 'touch' ? 14 : 4)
+          const label = labelsRef.current.find((l) => p.x >= l.box.x && p.x <= l.box.x + l.box.w && p.y >= l.box.y && p.y <= l.box.y + l.box.h)
+          const rec = !n && !label ? recordAt(u?.records ?? [], t.current.k, wx, wy) : null
+          const id = n?.interest_id ?? label?.id ?? rec?.interest_id ?? null
           onSelect(id && id === selected ? null : id)
         }
         down = null
@@ -308,7 +308,7 @@ export function InterestUniverse({ interests, revision, min, selected, onSelect,
       cv.removeEventListener('pointerleave', onLeave)
       cv.removeEventListener('dblclick', onDbl)
     }
-  }, [pickCell, selected, onSelect, schedule, animateTo])
+  }, [nodes, nodeById, u, selected, onSelect, schedule, animateTo])
 
   const onKey = (e: React.KeyboardEvent) => {
     const { w, h } = size.current
@@ -360,7 +360,10 @@ export function InterestUniverse({ interests, revision, min, selected, onSelect,
     if (!filtered.current && hidden.size === 0) return
     filtered.current = true
     const keep = (c: Category) => !hidden.has(c)
-    const pts = (terr?.meta.tiles ?? []).filter((t) => keep(t.category)).flatMap((t) => [{ x: t.x, y: t.y }, { x: t.x + t.w, y: t.y + t.h }])
+    const pts = [
+      ...nodes.filter((n) => keep(n.category)),
+      ...Object.entries(u.regions).filter(([c]) => keep(c as Category)).flatMap(([, rings]) => (rings ?? []).flatMap((r) => r.map(([x, y]) => ({ x, y })))),
+    ]
     if (pts.length) animateTo(fit(bounds(pts, 22), size.current.w, size.current.h, 28), 520)
   }, [hidden]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -368,6 +371,8 @@ export function InterestUniverse({ interests, revision, min, selected, onSelect,
   const solo = (cat: Category) => setHidden(() => new Set(CATEGORY_ORDER.filter((c) => c !== cat && counts[c])))
 
   const hoverInterest = hover?.kind === 'node' ? byId.get(hover.id) : hover?.kind === 'record' ? byId.get(hover.interest) : undefined
+  const dots = u?.records.reduce((s, r) => s + r.dots.length, 0) ?? 0
+  const plays = u?.records.reduce((s, r) => s + (r.plays ?? r.days), 0) ?? 0
 
   if (error) return <div className="pf-alert" role="alert"><span><Tx>{bi('관심사 지도를 불러오지 못했어요', "Couldn't load the interest map")}</Tx> <Tx>{error}</Tx></span></div>
   return (
@@ -376,10 +381,6 @@ export function InterestUniverse({ interests, revision, min, selected, onSelect,
         <canvas ref={canvas} className="uv__canvas" tabIndex={0} onKeyDown={onKey} role="img"
           aria-label={plain(bi(`관심사 ${nodes.length}개, 근거 기록 ${u?.records.length ?? 0}개. 확대: +, 축소: -, 전체 보기: 0, 이동: 화살표`,
             `${nodes.length} interests, ${u?.records.length ?? 0} evidence records. Zoom in: +, out: -, fit: 0, move: arrow keys`))} />
-        <div className="uv__count" aria-hidden="true">
-          <Tx>{bi(`관심사 ${nodes.length}개 · 기록 ${(u?.records.length ?? 0).toLocaleString()}개 · 재생 ${(u?.records.reduce((a, r) => a + r.dots.length, 0) ?? 0).toLocaleString()}회`,
-            `${nodes.length} interests · ${(u?.records.length ?? 0).toLocaleString()} records · ${(u?.records.reduce((a, r) => a + r.dots.length, 0) ?? 0).toLocaleString()} plays`)}</Tx>
-        </div>
         {!u && <div className="skeleton uv__loading" aria-busy="true" />}
         <div className="uv__search">
           <input type="search" value={query} placeholder={plain(bi('관심사 찾기', 'Find an interest'))} aria-label={plain(bi('관심사 찾기', 'Find an interest'))} onChange={(e) => setQuery(e.target.value)}
@@ -395,9 +396,20 @@ export function InterestUniverse({ interests, revision, min, selected, onSelect,
           )}
         </div>
         <div className="uv__zoom" role="group" aria-label={plain(bi('확대·축소', 'Zoom'))}>
-          <button type="button" onClick={() => animateTo(zoomAt(t.current, 1 / 1.5, size.current.w / 2, size.current.h / 2), 260)} aria-label={plain(bi('축소', 'Zoom out'))}>−</button>
           <button type="button" onClick={() => animateTo(zoomAt(t.current, 1.5, size.current.w / 2, size.current.h / 2), 260)} aria-label={plain(bi('확대', 'Zoom in'))}>+</button>
-          <button type="button" className="uv__fit" onClick={() => fitView()} title={plain(bi('전체 보기 (0)', 'Fit to view (0)'))}><B ko="전체 보기" en="Fit" /></button>
+          <button type="button" onClick={() => animateTo(zoomAt(t.current, 1 / 1.5, size.current.w / 2, size.current.h / 2), 260)} aria-label={plain(bi('축소', 'Zoom out'))}>−</button>
+          <button type="button" onClick={() => fitView()} aria-label={plain(bi('전체 보기', 'Fit to view'))} title={plain(bi('전체 보기 (0)', 'Fit to view (0)'))}>
+            <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4" fill="none" stroke="currentColor" strokeWidth="1.6" /></svg>
+          </button>
+        </div>
+        <div className="uv__filters" role="group" aria-label={plain(bi('분류 보기', 'Show categories'))}>
+          {CATEGORY_ORDER.filter((c) => counts[c]).map((c) => (
+            <button key={c} type="button" className={`uv__chip ${hidden.has(c) ? 'is-off' : ''}`} aria-pressed={!hidden.has(c)}
+              onClick={() => toggle(c)} onDoubleClick={() => solo(c)} title={plain(bi('누르면 숨김/보임, 두 번 누르면 이 분류만', 'Click to hide/show, double-click to show only this one'))}>
+              <i className={`uv__dot uv__dot--${c}`} /><Tx>{CATEGORY_LABEL[c]}</Tx><b>{counts[c]}</b>
+            </button>
+          ))}
+          {hidden.size > 0 && <button type="button" className="uv__chip uv__chip--all" onClick={() => setHidden(new Set())}><B ko="모두 보기" en="Show all" /></button>}
         </div>
         <canvas ref={mini} className="uv__mini" width={MINI_W} height={MINI_H} style={{ width: MINI_W, height: MINI_H }}
           aria-label={plain(bi('전체 지도: 누르거나 끌어서 이동', 'Overview map: click or drag to move'))} />
@@ -408,14 +420,7 @@ export function InterestUniverse({ interests, revision, min, selected, onSelect,
                 <strong>{hoverInterest.canonical_name}</strong>
                 <span><Tx inline>{CATEGORY_LABEL[hoverInterest.categories[0]]}</Tx>{hoverInterest.sub_category ? ` · ${hoverInterest.sub_category}` : ''}</span>
                 <span><Tx inline>{STATE_LABEL[interestState(hoverInterest)]}</Tx></span>
-                <span className="uv__tip-num"><Tx inline>{bi(`${hoverInterest.support_days ?? '–'}일 동안 봄`, `watched on ${hoverInterest.support_days ?? '–'} days`)}</Tx></span>
-                {(() => {
-                  const e = Object.entries(recordKinds[hoverInterest.interest_id] ?? {}).filter(([, n]) => n)
-                  if (!e.length) return null
-                  const ko = e.map(([k, n]) => `${koOf(EVIDENCE_KIND_LABEL[k as keyof typeof EVIDENCE_KIND_LABEL] ?? k)} ${n}`).join(' · ')
-                  const en = e.map(([k, n]) => `${parts(EVIDENCE_KIND_LABEL[k as keyof typeof EVIDENCE_KIND_LABEL] ?? k).en || k} ${n}`).join(' · ')
-                  return <span><Tx>{bi(`근거 기록: ${ko}`, `Evidence records: ${en}`)}</Tx></span>
-                })()}
+                <span className="uv__tip-num"><Tx inline>{bi(`기록 ${hoverInterest.evidence_count}개 · ${hoverInterest.support_days ?? '–'}일`, `${hoverInterest.evidence_count} records · ${hoverInterest.support_days ?? '–'} days`)}</Tx></span>
               </>
             ) : (
               <>
@@ -427,22 +432,13 @@ export function InterestUniverse({ interests, revision, min, selected, onSelect,
           </div>
         )}
       </div>
-      <div className="uv__filters" role="group" aria-label={plain(bi('분류 보기', 'Show categories'))}>
-        {CATEGORY_ORDER.filter((c) => counts[c]).map((c) => (
-          <button key={c} type="button" className={`uv__chip ${hidden.has(c) ? 'is-off' : ''}`} aria-pressed={!hidden.has(c)}
-            onClick={() => toggle(c)} onDoubleClick={() => solo(c)} title={plain(bi('누르면 숨김/보임, 두 번 누르면 이 분류만', 'Click to hide/show, double-click to show only this one'))}>
-            <i className={`uv__dot uv__dot--${c}`} /><Tx>{CATEGORY_LABEL[c]}</Tx><b>{counts[c]}</b>
-          </button>
-        ))}
-        {hidden.size > 0 && <button type="button" className="uv__chip uv__chip--all" onClick={() => setHidden(new Set())}><B ko="모두 보기" en="Show all" /></button>}
-      </div>
       <figcaption className="uv__legend">
-        <span className="uv__key"><i className="uv__lg uv__lg--terr" /><Tx>{bi('색 구역 = 분류 (많이 볼수록 넓음)', 'Coloured region = category (bigger = watched more)')}</Tx></span>
-        <span className="uv__key"><i className="uv__lg uv__lg--dot" /><Tx>{bi('작은 점 하나 = 그 관심사의 근거 기록을 한 번 본·들은 것', 'One small dot = one play of the interest’s evidence records')}</Tx></span>
-        <span className="uv__key"><i className="uv__lg uv__lg--label" /><Tx>{bi('작은 칸 = 관심사 하나 (넓을수록 많이 봄, ✓ = 맞아요, 옅은 점 = 근거 적음)', 'Small block = one interest (bigger = watched more, ✓ = confirmed, pale dots = thin evidence)')}</Tx></span>
-        <span className="uv__key"><i className="uv__lg uv__lg--hatch" /><Tx>{bi('빗금 칸 = 묶음 관심사 (그 기록은 안에 든 관심사 칸에 있음)', 'Hatched block = a group (its records sit in its members’ blocks)')}</Tx></span>
-        <span className="uv__key"><i className="uv__lg uv__lg--live" /><Tx>{bi('주황 테두리 = 지금 추천에 쓰이는 중', 'Orange outline = used by a live suggestion')}</Tx></span>
-        <span className="uv__meta"><Tx inline>{bi(`프로필 버전 v${u?.revision ?? revision}`, `Profile version v${u?.revision ?? revision}`)}</Tx></span>
+        <span><i className="uv__lg uv__lg--node" /><Tx>{bi('관심사 (크기 = 본 날 수, 진하기 = 맞아요 / 추천에 쓰임 / 근거 적음)', 'Interest (size = days watched, shade = confirmed / used for suggestions / thin evidence)')}</Tx></span>
+        <span><i className="uv__lg uv__lg--dot" /><Tx>{bi(`점 하나 = 근거 기록을 한 번 본·들은 기록 (${dots.toLocaleString()}개${dots < plays ? `, 기록당 최대 160개 표시 · 전체 ${plays.toLocaleString()}회` : ''})`,
+          `One dot = one play of an evidence record (${dots.toLocaleString()}${dots < plays ? `, up to 160 per record · ${plays.toLocaleString()} plays in all` : ''})`)}</Tx></span>
+        <span><i className="uv__lg uv__lg--ring" /><Tx>{bi('묶음 관심사 → 포함된 관심사', 'Group interest → its members')}</Tx></span>
+        <span className="uv__meta"><Tx inline>{bi(`버전 v${u?.revision ?? revision}${u ? ` · ${u.from_cache ? '저장된 배치' : `새로 배치 ${Math.round(u.compute_ms)}ms`}` : ''}`,
+          `Version v${u?.revision ?? revision}${u ? ` · ${u.from_cache ? 'stored layout' : `new layout ${Math.round(u.compute_ms)} ms`}` : ''}`)}</Tx></span>
       </figcaption>
     </figure>
   )
