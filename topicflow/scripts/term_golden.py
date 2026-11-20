@@ -21,6 +21,7 @@ Files in --out: recording.json, golden.json, replay.json — synthetic personas 
 of git anyway.
 """
 
+import os
 import argparse
 import hashlib
 import json
@@ -45,7 +46,7 @@ from app.profile.store import ProfileLibrary  # noqa: E402
 from app.topics.recommender import TopicRecommendationService  # noqa: E402
 from tests.persona_support import seed  # noqa: E402
 
-MODEL = "qwen2.5:7b-instruct"
+MODEL = os.environ.get("GOLDEN_MODEL", "qwen3:8b")  # GOLDEN_MODEL: record another model (comparison)
 CONVERSATION = [  # a fixed conversation (학교생활 → 여행 → 여행 중 러닝)
     ("A", "요즘 학교생활 어때요?"),
     ("B", "과제가 많아서 좀 바빠요. 그래도 동아리는 재밌어요."),
