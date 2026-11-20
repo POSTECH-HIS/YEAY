@@ -3,8 +3,8 @@
 CSED404 term project "YEAY": YouTube-derived interests of two people + their live face-to-face conversation (one phone
 microphone, Korean first) → personalized topic suggestions, with a laptop operator/demo screen. Code lives in
 `topicflow/`; this file is at the git root (`~/projects/termproj`). The earlier research prototype (cue engine,
-explorers, labs) is preserved as tag `archive/research-full-2026-11-13` (old feature-branch tips: tags
-`archive/feat-*-2026-11-14`); do not bring its features back into this line unless the user asks.
+explorers, labs) and its `archive/*` tags were deleted on 2026-11-20 (user decision); do not bring its features back
+unless the user asks.
 
 ## Start of every session
 

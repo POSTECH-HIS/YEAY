@@ -128,6 +128,18 @@ pre-existing warning. Screens at 1440 px and 390 px, light and dark, overview + 
 
 Backend and golden replay unchanged by this round (no backend file changed).
 
+## 3c. Results of the 2026-11-20 cleanup round (tile map, server universe reduced, stylesheet, git)
+
+| Check | Result | Label |
+|---|---|---|
+| Interest Universe data endpoint (41-interest synthetic profile, same machine) | payload 95 KB → **10.7 KB**, compute 147 ms → **3.4 ms** (no layout, no cache) | automated measurement (old module from git vs new) |
+| Server universe tests (`tests/test_universe.py`, 6) | fixed categories, deterministic; hidden / rejected absent; every cited record once with its real `plays` / `shown`; related interests are neighbours; no names or titles, the old cache file removed, no slot directory created; API follows edits and deletion | automated |
+| Tile map (`tests/territory.test.ts`, 3) | treemap fills the land with areas in proportion; sub-tiles inside their category tile, never overlapping; exactly the shown plays as dots, each inside its own sub-tile (+4 % spill); area grows as plays^0.6; picking by sub-tile; even low-discrepancy fill | automated |
+| Stylesheet | 1,075 → 988 lines, `!important` 69 → 39; five Interest Universe layers → one block; 10 unused classes removed. 14 screens (진행 / 기록 / 프로필 board, map, data / 기기 / phone, light and dark) **byte-identical** before / after; the map unchanged; chips under the map now use the common button caption | headless Chromium |
+| Backend unit / golden replay / ruff F,E9 | 345 passed / 19 of 19 identical / clean | automated |
+| Frontend | 64 passed; `tsc -b` clean; lint 1 pre-existing warning; build JS 427.9 kB (gzip 135.9 kB), CSS 58.1 kB | automated |
+| Git | the 10 local `archive/*` tags deleted (user decision); on GitHub they remain until a push with `--delete` (no credentials in this session). `origin/feat/interest-profiler` kept (user decision). Local junk removed: a stray `frontend/backend/.venv`, caches, the retired `live_voice.db` | manual |
+
 ## 3a. Results of the 2026-11-20 build-time round (descriptions after the save, commit `bab7f3f`)
 
 **Change.** A build saves the profile before the per-interest description calls and asks them afterwards in the same
