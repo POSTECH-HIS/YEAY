@@ -2,7 +2,7 @@
 // state the server sent; nothing is invented or animated without data.
 
 import { bi, koOf, parts as biParts } from '../i18n.ts'
-import type { DataSourceKind, LiveStatus, SharedSession, Speaker, Suggestion, Turn, Validation, VoiceLinkState } from '../api/client'
+import type { Rationale, DataSourceKind, LiveStatus, SharedSession, Speaker, Suggestion, Turn, Validation, VoiceLinkState } from '../api/client'
 
 // ---- event stream (text/event-stream read with fetch) ----
 
@@ -108,6 +108,7 @@ export interface CardView {
   partner: string | null // "B에게도 '여행'" when both people connect
   redacted: boolean
   unverified: string[]
+  why: Rationale | null // the detailed reason (pending until the second model call returns)
 }
 
 export function cardView(s: Suggestion): CardView {
@@ -135,6 +136,7 @@ export function cardView(s: Suggestion): CardView {
     partner,
     redacted: !!it?.redacted,
     unverified: p?.unverified_claims ?? [],
+    why: s.rationale ?? null,
   }
 }
 

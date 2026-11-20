@@ -138,3 +138,13 @@ test('UI labels and guide lines carry both Korean and English', () => {
   progressSteps(session()).forEach((st) => both(st.label))
   assert.equal(parts(LIVE_STATUS_LABEL.paused).en, 'Paused')
 })
+
+test('cards carry the detailed reason as the server rendered it (pending until the second call returns)', () => {
+  const base = { topic: '여행지 러닝', type: 'bridging', reason: null, basis: 'conversation', interest: null, id: 's1', source: 'context',
+    explanation: null, connection_type: null, related_interest_ids: [], context_turns: [], engagement: null, score: null, factors: null } as const
+  assert.equal(cardView({ ...base } as never).why, null)
+  assert.deepEqual(cardView({ ...base, rationale: { status: 'pending' } } as never).why, { status: 'pending' })
+  const ready = cardView({ ...base, rationale: { status: 'ready', conversation: 'B의 2번 발화', interests: '', why_now: '지금' } } as never)
+  assert.equal(ready.why?.status, 'ready')
+  assert.equal(ready.why?.conversation, 'B의 2번 발화')
+})

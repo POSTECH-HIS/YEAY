@@ -48,6 +48,14 @@ export interface Suggestion {
   score: number | null // debug only
   factors: Record<string, number> | null // debug only
   provenance?: Provenance | null // shared sessions: model claims vs verified facts (backend topics/provenance.py)
+  // why it was suggested (backend topics/rationale.py): written after the card is shown, rendered for this screen
+  rationale?: Rationale | null
+}
+export interface Rationale {
+  status: 'pending' | 'ready' | 'failed'
+  conversation?: string
+  interests?: string
+  why_now?: string
 }
 
 // ---- shared (multi-device) session, backend chat/pair_routes.py ----

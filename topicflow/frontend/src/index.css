@@ -977,3 +977,17 @@ code, .tbl td, .pf-stat__v, .tr__meta, .rec__owner, .sbar__meta, .uv__chip b, .p
 .uv__chip .bi, .uv__results .bi { align-items: flex-start; }
 .uv__chip .bi__en { text-transform: none; letter-spacing: 0; font-size: 0.72em; }
 .uv__legend .bi__en { font-size: 0.68rem; }
+
+/* the detailed reason of a suggestion (components/term/Why.tsx) */
+.why { margin: var(--s2) 0 0; display: grid; gap: var(--s2); }
+.why__row { display: grid; grid-template-columns: 150px 1fr; gap: var(--s3); align-items: start; padding-top: var(--s2);
+  border-top: 1px dashed var(--border); }
+.why__row dt { font-size: 0.78rem; font-weight: 800; color: var(--text); }
+.why__row dd { margin: 0; font-size: var(--t-md); line-height: 1.55; color: var(--text); }
+.why--compact .why__row { grid-template-columns: 120px 1fr; }
+.why--compact .why__row dd { font-size: var(--t-sm); }
+.why--pending, .why--failed { margin: var(--s2) 0 0; font-size: var(--t-sm); color: var(--muted); }
+.why--pending::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 8px; background: var(--signal);
+  animation: lamp 1.2s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .why--pending::before { animation: none; } }
+@media (max-width: 520px) { .why__row, .why--compact .why__row { grid-template-columns: 1fr; gap: 2px; } }

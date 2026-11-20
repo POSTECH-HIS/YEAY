@@ -18,6 +18,7 @@ import { ConnectedPhones, MobileConnectModal } from './MobileConnect'
 import { SessionDetail, SessionList } from './SessionHistory'
 import { TopicRadar } from './Visuals'
 import { B, Tx } from '../Tx'
+import { Why } from './Why'
 import { bi, koOf, parts, plain, serverText } from '../../i18n'
 import { YouTubeConnect } from '../profile/YouTubeConnect'
 
@@ -161,6 +162,7 @@ function Live({ s }: { s: SharedSession }) {
                 <li key={c.id ?? c.topic} className={`rec rec--${c.owner ?? 'conv'}`}>
                   <div className="rec__top"><b>{c.topic}</b><span className="rec__owner"><Tx inline>{c.ownerLabel}</Tx></span></div>
                   <p><Tx>{c.explanation}</Tx></p>
+                  <Why why={c.why} compact />
                 </li>
               )
             })}

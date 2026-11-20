@@ -17,6 +17,7 @@ import { cardView, deviceLabel, enrollmentDone, LIVE_STATUS_LABEL, phoneGuide, s
 import { FLOW_LABEL, presentation } from '../../term/presentation'
 import { SessionDetail } from './SessionHistory'
 import { B, Tx } from '../Tx'
+import { Why } from './Why'
 import { bi, koOf, parts, plain, serverText } from '../../i18n'
 
 const CONN: Record<Connection, string> = {
@@ -107,6 +108,7 @@ function WhySheet({ c, onClose }: { c: CardView; onClose: () => void }) {
         <div className="sheet__grip" aria-hidden />
         <h2 className="sheet__title">{c.topic}</h2>
         <p className="sheet__lead"><Tx>{c.explanation}</Tx></p>
+        <Why why={c.why} />
         {c.partner && <p className="ph-partner"><Tx>{c.partner}</Tx></p>}
         {c.turns.length > 0 && (
           <>
