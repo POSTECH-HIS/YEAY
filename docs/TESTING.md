@@ -102,6 +102,39 @@ mid-call drops the call at its next tokens and the model is unloaded until the r
 1.9 / 0.75 / 1.8 GB on GPU 0 / 1 / 2 within 2 s; the next call reloads in ~10 s extra — 13.5 s vs 3.2 s warm); the
 dropped call is asked again (automated test). Backend 342 passed; golden replay 19/19 identical.
 
+## 3a. Results of the 2026-11-20 build-time round (descriptions after the save, commit `bab7f3f`)
+
+**Change.** A build saves the profile before the per-interest description calls and asks them afterwards in the same
+job (stage `explain`, one more version `describe`); ARCHITECTURE.md §8.
+
+**Real stack** (real sample 1, 858 events; system Ollama `:11434`, qwen3:8b, GPU 0 shared as in §3; fresh model-answer
+cache per run; one run at a time, holding the server's endpoint lock; `scripts/profile_eval.py build` without / with
+`--defer`):
+
+| Run | Profile saved (usable) | Total incl. descriptions | Calls | Description calls | Interests |
+|---|---|---|---|---|---|
+| before (inline) | 532 s | 532 s | 49 | 16 · 243 s (46 % of the build) | 16 |
+| after (`--defer`) | **294 s (−45 %)** | 549 s (+3 %, noise) | 49 | 16 · 255 s, after the save | 16 |
+
+Same profile in both runs: 16/16 interests with the same id, category, evidence and label; all 16 described; score
+metrics identical (labels 3/6/7, grounded 0.88, evidence valid 1.0, 0 redundant pairs). Total model work is unchanged
+by design: what moves is when the profile can be used. Sample 2 (descriptions ~16 % of its build) **not run** this
+round.
+
+**Automated** (`tests/test_profiler_deferred.py`, 4): a deferred build gives field-for-field the inline build's profile
+once descriptions are applied (chunked path, identity merge, culture roll-up, echo and non-echo descriptions; a
+mutation of the apply step is caught), the inline cache answers every deferred description; through the service the
+saved profile is readable and answerable while descriptions are written (job stage `explain`), answers given meanwhile
+survive, versions read build → patch → describe; a model failure while describing keeps the saved profile (job done);
+a cancel while describing keeps it (job cancelled). Four version-count tests updated (a build is two versions now).
+
+| Suite | Result |
+|---|---|
+| Backend unit | 346 passed |
+| Frontend | 57 passed; `tsc -b` clean; lint 1 pre-existing warning; build ok |
+| Golden replay | 19/19 identical, 0 misses (recommendation path untouched) |
+| Real browser / real phone | **not verified** for the new `explain` stage wording |
+
 ## 4. Results of the 2026-11-19 reliability + redesign round (commits `20e3943`, `9e9426d`, `2c13c40`, and after)
 
 **Why builds failed or looked stuck** (user's :8000, real sample 2, 23,520 events, system Ollama, qwen3:8b with 1.6 of
