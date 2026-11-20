@@ -102,6 +102,18 @@ mid-call drops the call at its next tokens and the model is unloaded until the r
 1.9 / 0.75 / 1.8 GB on GPU 0 / 1 / 2 within 2 s; the next call reloads in ~10 s extra — 13.5 s vs 3.2 s warm); the
 dropped call is asked again (automated test). Backend 342 passed; golden replay 19/19 identical.
 
+## 3b. Results of the 2026-11-20 UI round (redesign, bilingual text, Interest Universe)
+
+| Check | Result | Label |
+|---|---|---|
+| Frontend unit | 64 passed (+ `i18n`, `serverEn` (102 server sentences + 9 patterns, each key still in the backend source), bilingual label tables in `term/model`, `usermodel/view`, `job`) | automated |
+| `tsc -b`, lint, production build, `npm audit` | clean; 1 pre-existing warning; ok (JS 430.5 kB / gzip 137.1 kB, CSS 58.0 kB); 0 | automated |
+| Korean without English | source sweep: none in UI strings; left on purpose: `deviceLabel()` (stored device name = data), the default `참가자 N` profile name (editable data), the file name `시청 기록.html` | automated (grep) |
+| Screens | 진행, 기록, 프로필 (board, Interest Universe, data & analysis), 기기, phone at 390 px, light and dark, synthetic profiles (`tests/universe_support.py` 41 interests + the fake-model profile), test server `:8001` with its own data, no page errors | headless Chromium |
+| Real phone, real Mac browser, real profiles, live recording | **not verified** | — |
+
+Backend and golden replay unchanged by this round (no backend file changed).
+
 ## 3a. Results of the 2026-11-20 build-time round (descriptions after the save, commit `bab7f3f`)
 
 **Change.** A build saves the profile before the per-interest description calls and asks them afterwards in the same
