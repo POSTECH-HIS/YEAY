@@ -128,6 +128,37 @@ pre-existing warning. Screens at 1440 px and 390 px, light and dark, overview + 
 
 Backend and golden replay unchanged by this round (no backend file changed).
 
+## 3d. Results of the 2026-11-20 suggestion-quality round (rec-v4, reasons, model choice, Korean/English STT)
+
+**Model comparison** (golden conversations: Korean turn by turn, topic shift, personalization off / on, refresh, phone /
+operator views, the voice path; system Ollama `:11434`, nothing else calling it; `GOLDEN_MODEL=… term_golden.py record`):
+
+| Model | Suggestion call median (max) | Output tokens median | Reason call median (max) | Valid JSON |
+|---|---|---|---|---|
+| qwen2.5:7b-instruct | 17.8 s (23.6 s) | 258 | 13.8 s (22.0 s) | 24 / 24 |
+| qwen3:8b (think off) | 35.1 s (38.7 s) | 419 | 12.9 s (21.8 s); 21.2 s after why-v2/v3 (longer reasons) | 24 / 24 |
+
+Read side by side (synthetic personas, the same turns): qwen3:8b's topics were specific to what was said ("오사카에서
+러닝할 만한 장소", "사진 동아리에서 배운 기술", "학업과 여가 균형") where qwen2.5's were generic ("동아리 활동", "주말 활동",
+"과제 관리 팁"); qwen3's why-now lines named the actual connection, qwen2.5 repeated "자연스럽게 이어지는 대화가 될 수
+있습니다". Both stretched once on the voice conversation (Japanese city pop → an unrelated interest). Chosen: qwen3:8b
+(ARCHITECTURE.md §8). Judged by reading, not by a metric: **no quantitative quality score**.
+
+**Reason step** (why-v1 → v3, found by reading real outputs): v1 echoed the data notation ("A의 관심사 'A의 관심사 ‘러닝’'"),
+copied turn texts after their tokens and replaced a word people had said ('러닝') inside quotes; v2 changed the data
+format, added a worked example and the clean-up (copied turn text removed, interest names scrubbed only when nobody said
+them); v3 merges records of one channel, collapses "A의 A의", turns an invented turn token into "다음 발화" and forbids
+describing turns that have not happened (one v2 reason claimed a request nobody made). Remaining, seen in v2 output: a
+reason can still over-claim the partner's interest ("B에게도 … 관심이 있어요") when only a bridge exists.
+
+| Check | Result | Label |
+|---|---|---|
+| Reason unit tests (`tests/test_rationale.py`, 6) | tokens offered for turns / interests / evidence (+ partner link); copied names → tokens, invented tokens dropped; operator sees names, phone sees "A의 YouTube 관심사" / "A의 시청 기록"; cards first, reasons follow; history never exposes the token table; a failed reason call keeps the cards | automated |
+| Korean / English STT (`tests/test_stt_language.py`, 3) | another detected language decoded again as ko / en; mostly-other-script text dropped; a session language outside the two treated as auto | automated (fake Whisper) |
+| English topics | allowed (≤ 5 words / 36 chars) only when the last 6 turns are ≥ 25 % Latin; 'HACKED' in a Korean conversation still rejected | automated |
+| Backend unit / lint | 356 passed / clean | automated |
+| Real audio (GPU STT) with the language rule | **not verified** (GPU 1/2 in use by the running `:8000`) | — |
+
 ## 3c. Results of the 2026-11-20 cleanup round (tile map, server universe reduced, stylesheet, git)
 
 | Check | Result | Label |
