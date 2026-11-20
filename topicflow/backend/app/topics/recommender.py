@@ -24,10 +24,11 @@ from ..text import clean_topic, sanitize_for_prompt
 from . import context as tctx
 from . import provenance as tprov
 from . import rank as trank
+from . import rationale as twhy
 
 metrics_log = logging.getLogger("topicflow.metrics")
 
-PROMPT_VERSION = "rec-v3"  # v3: two-person interest rules (shared sessions), speaker "U"
+PROMPT_VERSION = "rec-v4"  # v4: open threads + common ground before candidates, grounded-candidate rules, conversation language
 MIN_TURNS_FOR_SUGGESTION = 2
 MAX_TOPIC_CHARS = 20
 MAX_TOPIC_WORDS = 4
@@ -77,6 +78,9 @@ class LLMAnalysis(BaseModel):
     entities: list[LLMEntity] = Field(max_length=4)
     expressed_interests: list[LLMExpressed] = Field(max_length=4)
     direction: str = Field(max_length=40)
+    # rec-v4: what is still open and what the two share, written before the candidates (the model reasons from them)
+    open_threads: list[str] = Field(max_length=2)
+    common_ground: list[str] = Field(max_length=2)
     opportunities: list[str] = Field(max_length=2)
 
 
@@ -116,6 +120,8 @@ SYSTEM_PROMPT = """\
 - entities: 대화에 나온 구체적 대상 (장소, 활동, 작품, 음식 등). kind는 place/activity/work/food/other
 - expressed_interests: 누군가 스스로 좋아한다·한다·하고 싶다고 말한 관심사와 그 화자(A/B). 질문만 한 것은 아닙니다. 화자가 불분명하면 "unknown".
 - direction: 대화가 향하는 방향 (예: "다가올 여행 계획 이야기")
+- open_threads: 아직 답이 안 나온 질문이나 끝나지 않은 이야기 (최대 2개, 짧은 명사구). 없으면 []
+- common_ground: A와 B가 둘 다 말했거나 둘 다 관심을 보인 것 (최대 2개). 없으면 []
 - opportunities: 아직 이야기되지 않았지만 자연스럽게 이어질 수 있는 방향 (최대 2개)
 - 성격, 감정, 숨은 의도는 추측하지 마세요.
 
@@ -125,6 +131,11 @@ SYSTEM_PROMPT = """\
 - context_turns: 이 후보의 근거가 된 발화 번호 n (1~4개)
 - interest_id: <user_interests>의 관심사를 활용했으면 그 id, 아니면 ""
 - 대화 요약이나 이미 나온 말의 반복이 아니라 다음 대화를 열어 줄 주제를 제안하세요.
+- 후보마다 근거가 분명해야 합니다: open_threads, common_ground, 최근 발화의 구체적인 내용, 또는 <user_interests>의 연결 중 하나에서
+  나와야 하고, context_turns에 그 발화 번호를 넣으세요. 근거 없이 일반적인 주제(예: "취미", "요즘 근황")는 내지 마세요.
+- 두 사람이 함께 이야기할 수 있는 주제를 우선하고, 한 사람만 아는 이야기로 다른 사람을 소외시키지 마세요.
+- 보통 현재 주제를 깊게 하는 deepening 후보를 하나 포함하세요. 대화가 막혔거나 같은 이야기를 반복하면 transition을 우선하세요.
+- topic은 대화의 언어로 씁니다: 최근 대화가 주로 영어면 영어(1~5단어), 그 밖에는 한국어(1~4어절).
 - '이미 추천한 주제'와 같거나 비슷한 주제, 서로 비슷한 후보를 여러 개 내지 마세요.
 - 처음 만난 사람끼리 부담스럽거나 민감한 주제(건강 상태, 정치, 종교, 연애사, 금전, 가족 상황)는 피하세요.
 
@@ -133,7 +144,7 @@ SYSTEM_PROMPT = """\
 
 [예시]
 대화: {"n":1,"speaker":"A","text":"주말에 뭐 했어요?"} {"n":2,"speaker":"B","text":"요리 배우고 있어요."} {"n":3,"speaker":"A","text":"멋지네요. 저는 캠핑을 자주 가요."}
-응답: {"analysis": {"current_topic": "요리와 캠핑", "recent_topics": ["주말 활동"], "entities": [{"text": "요리", "kind": "activity"}, {"text": "캠핑", "kind": "activity"}], "expressed_interests": [{"name": "요리", "speaker": "B"}, {"name": "캠핑", "speaker": "A"}], "direction": "서로의 취미 소개", "opportunities": ["캠핑 장소", "배우는 요리"]}, "should_suggest": true, "candidates": [{"topic": "캠핑 요리", "type": "bridging", "interest_id": "", "context_turns": [2, 3]}, {"topic": "배우는 요리 종류", "type": "deepening", "interest_id": "", "context_turns": [2]}, {"topic": "캠핑장 추천", "type": "transition", "interest_id": "", "context_turns": [3]}]}
+응답: {"analysis": {"current_topic": "요리와 캠핑", "recent_topics": ["주말 활동"], "entities": [{"text": "요리", "kind": "activity"}, {"text": "캠핑", "kind": "activity"}], "expressed_interests": [{"name": "요리", "speaker": "B"}, {"name": "캠핑", "speaker": "A"}], "direction": "서로의 취미 소개", "open_threads": ["배우는 요리 종류"], "common_ground": ["주말 활동"], "opportunities": ["캠핑 장소", "배우는 요리"]}, "should_suggest": true, "candidates": [{"topic": "캠핑 요리", "type": "bridging", "interest_id": "", "context_turns": [2, 3]}, {"topic": "배우는 요리 종류", "type": "deepening", "interest_id": "", "context_turns": [2]}, {"topic": "캠핑장 추천", "type": "transition", "interest_id": "", "context_turns": [3]}]}
 
 지정된 JSON 형식으로만 답하세요."""
 
@@ -252,6 +263,10 @@ class TopicRecommendationService:
             t1 = time.perf_counter()
             analysis = _analysis(raw)
             outcome.analysis = analysis
+            a = getattr(raw, "analysis", None)
+            trace["notes"] = {"open_threads": [clean_topic(x) for x in (a.open_threads if a else []) if clean_topic(x)],
+                              "common_ground": [clean_topic(x) for x in (a.common_ground if a else []) if clean_topic(x)],
+                              "direction": analysis.direction}
             outcome.current_topic = analysis.current_topic
             outcome.interests = [e.name for e in analysis.expressed if len(e.name) <= MAX_TOPIC_CHARS] or [
                 e.text for e in analysis.entities if e.kind == "activity" and len(e.text) <= MAX_TOPIC_CHARS]
@@ -268,6 +283,7 @@ class TopicRecommendationService:
                 picked, considered = trank.rank(
                     candidates, links=ctx.links, model=ctx.user_model, evidence=ctx.evidence, ctx=new_ctx,
                     history=ctx.suggested_history, n_turns=len(ctx.turns), condition=ctx.condition,
+                    english_ok=trank.english_share([t.text for t in ctx.turns[-6:]]) >= 0.25,
                 )
                 outcome.suggestions = [_suggestion(c, ctx, new_ctx) for c in picked]
                 trace["ranking"] = [_cand_dict(c) for c in considered]
@@ -290,6 +306,25 @@ class TopicRecommendationService:
             trace["error"] = outcome.error_type
         self._log(outcome, ctx, outcome.latency_ms)
         return outcome
+
+    async def explain(self, ctx: RecommendationContext, suggestions: list[Suggestion], notes: dict | None = None) -> dict[str, dict]:
+        """Second step: a detailed reason per new card (suggestion id -> stored rationale). Errors propagate (the
+        caller marks the cards' reasons as failed; the cards themselves stay)."""
+        if not suggestions:
+            return {}
+        started = time.perf_counter()
+        messages, refs = twhy.build(ctx, suggestions, notes)
+        content, stats = await self.client.chat_json_stats(messages, twhy.LLMReasons.model_json_schema(), twhy.OPTIONS)
+        try:
+            raw = twhy.LLMReasons.model_validate_json(content)
+        except ValidationError as exc:
+            raise LLMInvalidOutput() from exc
+        out = twhy.parse(raw, suggestions, refs)
+        metrics_log.info(json.dumps({"event": "rationale", "trace_id": ctx.trace_id, "model_name": self.client.model,
+                                     "prompt_version": twhy.PROMPT_VERSION, "cards": len(suggestions), "written": len(out),
+                                     "latency_ms": round((time.perf_counter() - started) * 1000),
+                                     "output_tokens": stats.get("output_tokens")}))
+        return out
 
     async def _generate(self, messages: list[dict[str, str]], model: type[BaseModel] = LLMOutput) -> tuple[BaseModel, int]:
         last_error: Exception | None = None

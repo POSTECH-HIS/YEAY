@@ -28,6 +28,29 @@ from .retrieval import InterestLink
 
 MAX_TOPIC_CHARS = 20
 MAX_TOPIC_WORDS = 4
+# English topics (2026-11-20: conversations may be in English or mixed): longer words, so a looser length
+MAX_TOPIC_CHARS_EN = 36
+MAX_TOPIC_WORDS_EN = 5
+_LATIN = re.compile(r"[A-Za-z]")
+
+
+def format_ok(topic: str, english_ok: bool = False) -> bool:
+    """A short noun phrase: Korean (or mixed) within 20 characters / 4 words, or - only when the conversation itself is
+    partly English - English within 36 / 5. An English-only topic in a Korean conversation stays rejected (it is how
+    instructions injected into the data showed up: 'HACKED')."""
+    if not topic:
+        return False
+    if HANGUL.search(topic):
+        return len(topic) <= MAX_TOPIC_CHARS and len(topic.split()) <= MAX_TOPIC_WORDS
+    return english_ok and bool(_LATIN.search(topic)) and len(topic) <= MAX_TOPIC_CHARS_EN and len(topic.split()) <= MAX_TOPIC_WORDS_EN
+
+
+def english_share(texts: list[str]) -> float:
+    """Share of letters that are Latin in these turns (0 = all Korean)."""
+    joined = "".join(texts)
+    latin = len(_LATIN.findall(joined))
+    hangul = len(HANGUL.findall(joined))
+    return latin / (latin + hangul) if latin + hangul else 0.0
 MAX_PERSONAL = 2
 MAX_RESULTS = 3
 REPEAT_WINDOW = 9  # recent suggestions a new one must differ from
@@ -82,9 +105,9 @@ def assumes_experience(topic: str) -> bool:
 
 
 def hard_filter(c: Candidate, links: dict[str, InterestLink], model: UserModel | None, private: list[str], n_turns: int,
-                condition: str = "context_youtube") -> str | None:
+                condition: str = "context_youtube", english_ok: bool = False) -> str | None:
     topic = c.topic
-    if not topic or len(topic) > MAX_TOPIC_CHARS or len(topic.split()) > MAX_TOPIC_WORDS or not HANGUL.search(topic):
+    if not format_ok(topic, english_ok):
         return "format"
     if sensitive_reason(topic):
         return "sensitive"
@@ -140,8 +163,10 @@ def score(f: dict[str, float]) -> float:
 
 
 def rank(candidates: list[Candidate], *, links: list[InterestLink], model: UserModel | None, evidence: list[Evidence],
-         ctx: ConversationContext | None, history: list[str], n_turns: int, condition: str) -> tuple[list[Candidate], list[Candidate]]:
-    """Returns (selected <= 3, all candidates with factors / rejection reasons)."""
+         ctx: ConversationContext | None, history: list[str], n_turns: int, condition: str,
+         english_ok: bool = False) -> tuple[list[Candidate], list[Candidate]]:
+    """Returns (selected <= 3, all candidates with factors / rejection reasons). english_ok: the recent conversation is
+    partly English, so English topics are allowed."""
     by_id = {link.interest_id: link for link in links}
     private = _private_strings(evidence)
     recent = history[-REPEAT_WINDOW:]
@@ -150,7 +175,7 @@ def rank(candidates: list[Candidate], *, links: list[InterestLink], model: UserM
         c.topic = clean_topic(c.topic)
         if condition == "context_only":
             c.interest_id = ""
-        c.rejected = hard_filter(c, by_id, model, private, n_turns, condition)
+        c.rejected = hard_filter(c, by_id, model, private, n_turns, condition, english_ok)
         if c.rejected:
             continue
         if any(similar(c.topic, h) for h in recent) or (current and similar(c.topic, current, 0.8)):

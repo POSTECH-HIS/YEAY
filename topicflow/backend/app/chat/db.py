@@ -124,8 +124,10 @@ class SessionDB:
                         t)
                 for r in recommendations:
                     con.execute(
-                        "INSERT OR IGNORE INTO recommendations (id, session_id, created_at, based_on_turn_count, topic, type, source, status, doc, model_versions)"
-                        " VALUES (:id, :session_id, :created_at, :based_on_turn_count, :topic, :type, :source, 'shown', :doc, :model_versions)",
+                        "INSERT INTO recommendations (id, session_id, created_at, based_on_turn_count, topic, type, source, status, doc, model_versions)"
+                        " VALUES (:id, :session_id, :created_at, :based_on_turn_count, :topic, :type, :source, 'shown', :doc, :model_versions)"
+                        # a card's reason is written after it is shown (topics/rationale.py): update the stored document
+                        " ON CONFLICT(id) DO UPDATE SET doc=excluded.doc WHERE recommendations.doc != excluded.doc",
                         r)
                 marks = ",".join("?" * len(shown_ids))
                 con.execute(f"UPDATE recommendations SET status='replaced' WHERE session_id=? AND status='shown'"

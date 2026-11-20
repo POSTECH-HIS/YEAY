@@ -1,0 +1,104 @@
+"""Why a suggestion was made (topics/rationale.py, 2026-11-20): a second model call writes a grounded reason per card
+after the cards are shown; the model refers to turns / interests / records by tokens only; the server checks them,
+turns copied names back into tokens and fills them in per viewer (the phone never names a private interest)."""
+from types import SimpleNamespace
+
+from app.chat.schemas import Suggestion, Turn
+from app.chat.session_store import utcnow
+from app.topics import rationale as twhy
+from app.usermodel.schemas import Evidence, Interest
+from tests.test_recommendation import GOOD, RUNNING, FakeOllama, api_with, post_turns
+
+
+def _turns(lines):
+    return [Turn(speaker=s, text=t, timestamp=utcnow(), source="text") for s, t in lines]
+
+
+def _ctx():
+    now = utcnow()
+    run = Interest(interest_id="A:run", canonical_name="러닝 크루", categories=["hobbies_activities"], evidence_ids=["A:e1", "A:e2"],
+                   confidence=0.8, inferred_at=now, updated_at=now)
+    link = SimpleNamespace(interest_id="A:run", name="러닝 크루", matched_terms=["러닝"], connection_type="direct")
+    ev = [Evidence(evidence_id="A:e1", source_type="watch_history", title="새벽 10km", channel_title="달리는채널", active_days=12),
+          Evidence(evidence_id="A:e2", source_type="watch_history", title="러닝화 리뷰", channel_title="신발연구소", active_days=4)]
+    return SimpleNamespace(
+        turns=_turns(RUNNING), user_model=SimpleNamespace(interests=[run]), links=[link], evidence=ev,
+        pair_connections=[{"kind": "same", "a": "A:run", "b": "B:run2", "a_name": "러닝 크루", "b_name": "러닝"}], trace_id="t")
+
+
+def test_the_prompt_offers_tokens_for_turns_interests_and_youtube_evidence():
+    s = Suggestion(topic="여행지 러닝", type="bridging", id="s1", context_turns=[2, 4], related_interest_ids=["A:run"])
+    messages, refs = twhy.build(_ctx(), [s])
+    user = messages[1]["content"]
+    assert "{T2}" in user and "{T4}" in user and "{A:run}" in user and "{E1}" in user and "{E2}" in user
+    assert "12일 시청" in user and "상대(B)에게도 같은 관심사" in user  # evidence and the partner link reach the model
+    assert refs["E1"]["label"] == "달리는채널" and refs["A:run"]["participant"] == "A" and refs["T2"]["n"] == 2
+    assert "토큰" in messages[0]["content"]
+
+
+def test_copied_names_become_tokens_and_invented_tokens_are_dropped():
+    s = Suggestion(topic="여행지 러닝", type="bridging", id="s1", context_turns=[2], related_interest_ids=["A:run"])
+    _, refs = twhy.build(_ctx(), [s])
+    raw = twhy.LLMReasons(reasons=[twhy.LLMReason(card=1, conversation="{T2}에서 B가 러닝을 말했고 {T99}도 있어요.",
+                                                  interests="러닝 크루를 좋아하는 A가 달리는채널을 12일 봤어요 {E1} {B:ghost}",
+                                                  why_now="지금 여행 이야기와 이어져요.")])
+    out = twhy.parse(raw, [s], refs)["s1"]
+    assert "{T99}" not in out["conversation"] and "{T2}" in out["conversation"]
+    assert "러닝 크루" not in out["interests"] and "{A:run}" in out["interests"]
+    assert "달리는채널" not in out["interests"] and out["interests"].count("{E1}") == 2 and "{B:ghost}" not in out["interests"]
+    assert set(out["refs"]) == {"T2", "A:run", "E1"}  # only what is used is stored
+
+
+def test_rendering_names_on_the_dashboard_and_hides_private_ones_on_the_phone():
+    s = Suggestion(topic="여행지 러닝", type="bridging", id="s1", context_turns=[2], related_interest_ids=["A:run"])
+    _, refs = twhy.build(_ctx(), [s])
+    raw = twhy.LLMReasons(reasons=[twhy.LLMReason(card=1, conversation="{T2}", interests="{A:run} · {E1}", why_now="지금")])
+    stored = twhy.parse(raw, [s], refs)["s1"]
+    op = twhy.render(stored, lambda who, iid: False)
+    phone = twhy.render(stored, lambda who, iid: True)
+    assert "‘러닝 크루’" in op["interests"] and "‘달리는채널’(12일 봄)" in op["interests"]
+    assert "러닝 크루" not in phone["interests"] and "달리는채널" not in phone["interests"]
+    assert "A의 YouTube 관심사" in phone["interests"] and "A의 시청 기록" in phone["interests"]
+    assert "B의 2번 발화" in op["conversation"] and "refs" not in op and "refs" not in phone
+    assert twhy.render({"status": "pending"}, lambda *a: False) == {"status": "pending"}
+
+
+def test_cards_come_first_and_their_reasons_follow_in_the_same_round():
+    fake = FakeOllama(GOOD)
+    client = api_with(fake)
+    sid = client.post("/api/shared").json()["session_id"]
+    body = post_turns(client, sid, RUNNING)
+    cards = body["suggestions"]
+    assert cards and fake.reason_requests  # the second call ran after the round
+    for c in cards:
+        r = c["rationale"]
+        assert r["status"] == "ready" and r["why_now"] and "‘" in r["conversation"]  # {T1} rendered as a quoted turn
+    stored = client.get(f"/api/shared/{sid}/history").json()["recommendations"]
+    shown = [r for r in stored if r["status"] == "shown"]
+    assert shown and all(r["suggestion"]["rationale"]["status"] == "ready" for r in shown)  # stored with the card (upsert)
+    assert all("refs" not in r["suggestion"]["rationale"] for r in shown)  # rendered per viewer; the token table stays on the server
+
+
+def test_a_failed_reason_call_keeps_the_cards():
+    fake = FakeOllama(GOOD)
+    fake.reasons = RuntimeError("model down")
+    client = api_with(fake)
+    sid = client.post("/api/shared").json()["session_id"]
+    body = post_turns(client, sid, RUNNING)
+    assert body["suggestions"] and all(c["rationale"]["status"] == "failed" for c in body["suggestions"])
+
+
+def test_copied_turn_text_is_removed_and_a_word_people_said_is_kept():
+    s = Suggestion(topic="여행지 러닝", type="bridging", id="s1", context_turns=[2], related_interest_ids=["A:run"])
+    ctx = _ctx()
+    ctx.links[0].name = "러닝"  # an interest name the conversation itself contains
+    _, refs = twhy.build(ctx, [s])
+    refs["A:run"]["name"] = "러닝"
+    said = refs["T2"]["text"]
+    raw = twhy.LLMReasons(reasons=[twhy.LLMReason(card=1, conversation=f"{{T2}} B: {said} 그래서 이어져요.",
+                                                  interests="{A:run} · · {E1}", why_now="지금")])
+    out = twhy.parse(raw, [s], refs)["s1"]
+    assert said not in out["conversation"] and out["conversation"].startswith("{T2}")
+    assert " · · " not in out["interests"]
+    if "러닝" in said:
+        assert "러닝" in twhy._scrub("A는 러닝을 좋아해요", refs)  # said by someone: not private, not replaced

@@ -32,7 +32,7 @@ CONVERSATION = [
 
 def llm(candidates, current="여행 중 러닝"):
     return {"analysis": {"current_topic": current, "recent_topics": ["학교생활"], "entities": [{"text": "오사카", "kind": "place"}],
-                         "expressed_interests": [], "direction": "여행 이야기", "opportunities": []},
+                         "expressed_interests": [], "direction": "여행 이야기", "open_threads": [], "common_ground": [], "opportunities": []},
             "should_suggest": True,
             "candidates": [{"topic": t, "type": ty, "interest_id": iid, "context_turns": turns} for t, ty, turns, iid in candidates]}
 

@@ -306,7 +306,7 @@ def test_personalization_api_and_debug_traces():
         body = client.post(f"/api/shared/{sid}/turns", json={"speaker": sp, "text": text}).json()
     assert body["condition"] == "context_youtube"
     tr = next(t for t in body["traces"] if t.get("final"))
-    assert tr["prompt_version"] == "rec-v3" and tr["links"] and tr["ranking"] and tr["final"] and "generation" in tr["stages_ms"]
+    assert tr["prompt_version"] == "rec-v4" and tr["links"] and tr["ranking"] and tr["final"] and "generation" in tr["stages_ms"]
     off = client.post(f"/api/shared/{sid}/personalization", json={"on": False}).json()
     assert off["condition"] == "context_only" and "<user_interests>" not in fake.requests[-1]["messages"][1]["content"]
     assert all(not x["related_interest_ids"] for x in off["suggestions"])  # interest-based cards removed at once

@@ -5,6 +5,8 @@ Input paths: phone voice turns (chat/voice_bridge.py -> `append_turn` + `backgro
 one LLM call (topics/recommender.py) -> ranking, provenance -> the session's suggestions.
 """
 
+import json
+import logging
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -16,6 +18,8 @@ from ..topics.context import ConversationContext
 from ..usermodel.schemas import Evidence, UserModel
 from .schemas import Condition, RecommendationInfo, Speaker, Suggestion, Turn, TurnSource
 from .session_store import Session, SessionEnded, SessionStore, utcnow
+
+metrics_log = logging.getLogger("topicflow.metrics")
 
 
 class InvalidTurn(Exception):
@@ -78,6 +82,9 @@ class RecommendationOutcome:
 
 class Recommender(Protocol):
     async def recommend(self, ctx: RecommendationContext) -> RecommendationOutcome: ...
+
+    # optional second step (topics/rationale.py): suggestion id -> stored rationale
+    # async def explain(self, ctx: RecommendationContext, suggestions: list[Suggestion]) -> dict[str, dict]: ...
 
 
 class ConversationService:
@@ -269,7 +276,40 @@ class ConversationService:
         session.last_round_turns = turn_count
         session.last_link_signature = signature
         outcome.model_versions = ctx.model_versions
+        previous = {s.topic: s.rationale for s in session.suggestions if s.rationale and s.rationale.get("status") == "ready"}
         self._apply(session, outcome, turn_count)
+        if session.suggestions is outcome.suggestions and outcome.suggestions:
+            await self._explain(session, ctx, outcome.suggestions, previous, (outcome.trace or {}).get("notes"))
+
+    async def _explain(self, session: Session, ctx: RecommendationContext, suggestions: list, previous: dict,
+                       notes: dict | None = None) -> None:
+        """Second step: a detailed reason per new card, written after the cards are shown (they never wait for it).
+        A card that was already shown with a reason (same topic) keeps it. Applied only while those cards are still
+        the ones shown."""
+        explain = getattr(self.recommender, "explain", None)
+        if explain is None:
+            return
+        todo = []
+        for s in suggestions:
+            if s.topic in previous:
+                s.rationale = previous[s.topic]
+            else:
+                s.rationale = {"status": "pending"}
+                todo.append(s)
+        if not todo:
+            session.touch()
+            return
+        session.touch()
+        try:
+            written = await explain(ctx, todo, notes)
+        except Exception as exc:  # the cards stay; only their reasons are missing
+            metrics_log.warning(json.dumps({"event": "rationale_failed", "trace_id": ctx.trace_id, "error": type(exc).__name__}))
+            written = {}
+        if not self.store.contains(session) or session.suggestions is not suggestions:
+            return  # a newer round replaced these cards meanwhile
+        for s in todo:
+            s.rationale = written.get(s.id) or {"status": "failed"}
+        session.touch()
 
     @staticmethod
     def _hold(session: Session, reason: str, turn_count: int) -> None:

@@ -67,6 +67,8 @@ class OllamaClient:
             "keep_alive": self.keep_alive,
             "options": options or {},
         }
+        if self.model.startswith("qwen3"):
+            body["think"] = False  # qwen3 reasons in hidden tokens by default: minutes per round on this server
         try:
             await asyncio.wait_for(self._semaphore.acquire(), timeout=self.timeout_s)
         except TimeoutError:

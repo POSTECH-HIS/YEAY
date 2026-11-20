@@ -27,7 +27,7 @@ def output(current="러닝과 여행", candidates=(), should=True, expressed=(("
         "analysis": {"current_topic": current, "recent_topics": ["주말 활동"],
                      "entities": [{"text": "강변", "kind": "place"}],
                      "expressed_interests": [{"name": n, "speaker": sp} for n, sp in expressed],
-                     "direction": "취미 이야기", "opportunities": ["러닝 코스"]},
+                     "direction": "취미 이야기", "open_threads": [], "common_ground": ["러닝"], "opportunities": ["러닝 코스"]},
         "should_suggest": should,
         "candidates": [{"topic": t, "type": ty, "interest_id": "", "context_turns": turns, "reason": "r"} for t, ty, turns in candidates],
     }
@@ -42,12 +42,24 @@ class FakeOllama:
 
     def __init__(self, *responses):
         self.responses = list(responses)
-        self.requests: list[dict] = []
+        self.requests: list[dict] = []  # suggestion calls
+        self.reason_requests: list[dict] = []  # reason calls (topics/rationale.py), answered by `reasons`
+        self.reasons: dict | Exception | None = None  # None: one generic reason per card
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         if request.url.path == "/api/tags":
             return httpx.Response(200, json={"models": [{"name": "qwen2.5:7b-instruct"}]})
-        self.requests.append(json.loads(request.content))
+        body = json.loads(request.content)
+        if "reasons" in json.dumps(body.get("format", {})):
+            self.reason_requests.append(body)
+            if isinstance(self.reasons, Exception):
+                raise self.reasons
+            cards = body["messages"][1]["content"].split("<cards>")[1].split("</cards>")[0]
+            n = sum(1 for line in cards.splitlines() if line[:1].isdigit())
+            reasons = self.reasons or {"reasons": [{"card": k, "conversation": "{T1}에서 이야기가 시작됐어요.", "interests": "",
+                                                     "why_now": "지금 흐름에 이어져요."} for k in range(1, max(1, n) + 1)]}
+            return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(reasons, ensure_ascii=False)}})
+        self.requests.append(body)
         item = self.responses.pop(0) if len(self.responses) > 1 else self.responses[0]
         if isinstance(item, Exception):
             raise item
@@ -292,9 +304,9 @@ def test_logs_contain_metadata_but_no_conversation_or_session_id(caplog):
         post_turns(client, sid, RUNNING)
     records = [r.getMessage() for r in caplog.records if r.name == "topicflow.metrics"]
     assert records
-    entries = [json.loads(r) for r in records]
+    entries = [e for e in (json.loads(r) for r in records) if e["event"] == "recommendation"]
     assert entries[0]["turn_count"] == 2 and entries[0]["generated_topic_count"] == 3
-    assert entries[-1]["turn_count"] == 4 and entries[-1]["condition"] == "context_youtube" and entries[-1]["prompt_version"] == "rec-v3"
+    assert entries[-1]["turn_count"] == 4 and entries[-1]["condition"] == "context_youtube" and entries[-1]["prompt_version"] == "rec-v4"
     entry = entries[-1]
     assert {"request_id", "trace_id", "model_name", "inference_latency_ms", "error_type"} <= entry.keys()
     joined = "\n".join(r.getMessage() for r in caplog.records if r.name.startswith("topicflow"))
@@ -332,7 +344,16 @@ def test_filter_drops_foreign_script_reordered_duplicates_and_long_phrases():
 
 def test_filter_requires_korean_topics():
     topics, _ = topics_for([("HACKED", "transition", [4]), ("AI 드라마", "deepening", [4])], current="캠핑")
-    assert topics == ["AI 드라마"]
+    assert topics == ["AI 드라마"]  # a Korean conversation: an English-only topic is still rejected
+
+
+def test_english_topics_are_allowed_when_the_conversation_is_english():
+    from app.topics import rank
+
+    assert rank.format_ok("Weekend hiking spots", english_ok=True) and not rank.format_ok("Weekend hiking spots")
+    assert not rank.format_ok("A very long English topic phrase here", english_ok=True)  # > 5 words
+    assert rank.english_share(["I love hiking", "Me too!"]) == 1.0 and rank.english_share(["러닝 좋아요"]) == 0.0
+    assert 0.25 < rank.english_share(["오늘 meeting 어땠어?"]) < 1
 
 
 def test_context_turns_outside_the_conversation_are_dropped():

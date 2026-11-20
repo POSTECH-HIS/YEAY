@@ -61,6 +61,9 @@ class Suggestion(BaseModel):
     factors: dict[str, float] | None = None
     # What the model wrote vs what code verified (topics/provenance.py). User-facing; no video titles.
     provenance: dict | None = None
+    # Why this was suggested (topics/rationale.py): written by a second model call after the card is shown. Stored with
+    # tokens + the data they stand for; responses carry it rendered for the viewer (status pending | ready | failed).
+    rationale: dict | None = None
 
 
 class RecommendationInfo(BaseModel):

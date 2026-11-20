@@ -24,6 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..config import Settings
 from ..errors import error, map_errors
+from ..topics import rationale as twhy
 from ..topics import flow
 from ..usermodel.service import UserModelService
 from .devices import OPERATOR_PRINCIPAL, DeviceRegistry, JoinError, Principal
@@ -156,6 +157,8 @@ def _interests(session: Session, viewer: str, speaker: str) -> list[dict]:
 
 
 def _redact(session: Session, viewer: str, s: Suggestion) -> Suggestion:
+    # the reason, rendered for this viewer (names of private interests / their records never reach the phone)
+    s = s.model_copy(update={"rationale": twhy.render(s.rationale, lambda who, iid: _hidden(session, viewer, who, iid))})
     prov = s.provenance
     interest = (prov or {}).get("verified", {}).get("interest")
     if not interest or not _hidden(session, viewer, interest.get("participant"), interest.get("interest_id") or ""):
