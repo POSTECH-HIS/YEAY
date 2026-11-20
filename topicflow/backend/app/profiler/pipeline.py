@@ -117,6 +117,18 @@ class InferenceResult:
     seconds_by_schema: Counter = field(default_factory=Counter)  # wall time of those calls per output schema
     topic_checks: Counter = field(default_factory=Counter)  # {True: kept, False: dropped} by the topic-support check
     split_fallbacks: int = 0  # calls split in two because the answer did not fit (UNFIT_ANSWER)
+    # defer_descriptions: interest id -> the description call it was not asked yet (see describe_pending)
+    pending_descriptions: dict[str, "PendingDescription"] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class PendingDescription:
+    """A description call left for after the profile is saved (app addition 2026-11-20). `name` is the interest's
+    final name (what assess() checks the description against); `message` is exactly the user message the build
+    would have sent, so the answer (and its cache entry) is the same as in a build that describes inline."""
+
+    name: str
+    message: str
 
 
 def _call_cached(
@@ -204,9 +216,16 @@ def infer_interests(
     progress: Callable[[str], None] | None = None,
     explicit: list[ExplicitItem] | None = None,
     guard: WriteGuard | None = None,
+    defer_descriptions: bool = False,
 ) -> InferenceResult:
+    """defer_descriptions (app addition 2026-11-20): the per-interest description calls (the most expensive stage:
+    ~half of a build on real sample 1) are not made; each kept interest is returned without a description (assess()
+    shows the evidence summary meanwhile) and its call is listed in `pending_descriptions`, to be asked by
+    `describe_pending` after the profile is saved. Every other call and every decision is the same, so the profile
+    (names, ids, categories, evidence, labels) is identical, and so are the descriptions once filled in."""
     events = list(events)
     result = InferenceResult(interests=[])
+    deferred: dict[tuple[str, int], str] = {}  # (track prefix, position in the track's list) -> description message
     llm = CountingLLM(llm, result.calls_by_schema, guard, result.seconds_by_schema)
 
     video_in = build_video_input(aggregate_channels(events), aggregate_videos(events), limits)
@@ -241,9 +260,11 @@ def infer_interests(
                         result.topic_checks[checked[key]] += 1
             return checked[key]
 
+        track_deferred: dict[int, str] | None = {} if defer_descriptions else None
         raw, all_hit = _infer_track(llm, system, prepared, chunk_size, cache_dir, result, progress, source, merged_names,
-                                    verify_topic)
+                                    verify_topic, track_deferred)
         result.from_cache[source] = all_hit
+        deferred.update({(prefix, n): msg for n, msg in (track_deferred or {}).items()})
         interests, dropped = resolve(raw, prepared, source, prefix, verify_topic)
         # names consolidation merged into an interest stay as its aliases (explainable merge; conversation matches)
         interests = [i.model_copy(update={"aliases": list(dict.fromkeys([*i.aliases, *merged_names.get(i.name, [])]))})
@@ -253,9 +274,45 @@ def infer_interests(
         result.interests.extend(interests)
         result.dropped_interests.extend(dropped)
     result.interests = _merge_identities(llm, result.interests, cache_dir, result, progress)
-    result.interests = _add_cultures(llm, result.interests, cache_dir, result, progress)
+    rollup_deferred: dict[str, str] | None = {} if defer_descriptions else None
+    result.interests = _add_cultures(llm, result.interests, cache_dir, result, progress, rollup_deferred)
     result.interests = assess_all(result.interests)
+    if defer_descriptions:
+        # resolve() numbers a track's interests by their position (id = prefix + position); an identity merge keeps
+        # the strongest member's id and its description, exactly as the inline build keeps that member's description
+        for i in result.interests:
+            head, tail = i.id[:1], i.id[1:]
+            if head == "c":  # a culture roll-up (culture.roll_up): one per name
+                msg = (rollup_deferred or {}).get(i.name)
+            else:
+                msg = deferred.get((head, int(tail))) if tail.isdigit() else None
+            if msg is not None:
+                result.pending_descriptions[i.id] = PendingDescription(name=i.name, message=msg)
     return result
+
+
+def describe_pending(llm: InterestLLM, pending: dict[str, PendingDescription], cache_dir: Path | None = None,
+                     progress: Callable[[str], None] | None = None, guard: WriteGuard | None = None,
+                     counts: Counter | None = None, seconds: Counter | None = None) -> dict[str, tuple[str, str]]:
+    """Asks the description calls a `defer_descriptions` build left out (same prompts, same cache). Returns
+    interest id -> (description, rationale) as the profile should show them: a description that says nothing beyond
+    the name is replaced by the evidence summary by the caller, as assess() does (see `description_echoes`)."""
+    counted = CountingLLM(llm, counts if counts is not None else Counter(), guard, seconds)
+    items = list(pending.items())
+    done = [0]
+    if progress and items:
+        progress(f"explain: describing 0/{len(items)}")
+
+    def one(item):
+        key, p = item
+        out, _ = _call_cached(counted, prompts.DESCRIBE_SYSTEM, p.message, cache_dir, schema=LLMDescription)
+        with counted._lock:
+            done[0] += 1
+        if progress:
+            progress(f"explain: describing {done[0]}/{len(items)}")
+        return key, (out.description, out.rationale)
+
+    return dict(counted.map(one, items))
 
 
 def _link_tastes(interests: list[Interest]) -> list[Interest]:
@@ -307,7 +364,8 @@ def _merge_identities(llm, interests: list[Interest], cache_dir, result, progres
     return identity.merge_identities(interests, aliases, same)
 
 
-def _add_cultures(llm, interests: list[Interest], cache_dir, result, progress) -> list[Interest]:
+def _add_cultures(llm, interests: list[Interest], cache_dir, result, progress,
+                  deferred: dict[str, str] | None = None) -> list[Interest]:
     """Tag media interests with a culture sphere, then roll up Cultural Affinities."""
     def call(sys_, user, schema):
         out, hit = _call_cached(llm, sys_, user, cache_dir, schema=schema)
@@ -328,6 +386,9 @@ def _add_cultures(llm, interests: list[Interest], cache_dir, result, progress) -
     interests = llm.map(tag, interests)
 
     def describe(name, sub, lines):
+        if deferred is not None:  # asked after the profile is saved (describe_pending)
+            deferred[name] = prompts.describe_message(name, sub, lines)
+            return "", ""
         if progress:
             progress(f"culture: describing {name}")
         d = call(prompts.DESCRIBE_SYSTEM, prompts.describe_message(name, sub, lines), LLMDescription)
@@ -374,7 +435,7 @@ def will_be_dropped(name: str, category: str, evidence: list, source: Source,
 
 
 def _infer_track(llm, system, prepared, chunk_size, cache_dir, result, progress, source, merged_names=None,
-                 verify_topic=None):
+                 verify_topic=None, deferred: dict[int, str] | None = None):
     """Single call (hosted models), or for small-context local models:
     map (LLM candidates per chunk) -> consolidate (code) -> per interest: categorize, [drop?], describe (LLM).
     A cluster that `resolve` would drop is kept as a placeholder without evidence (so it is reported as dropped
@@ -393,7 +454,7 @@ def _infer_track(llm, system, prepared, chunk_size, cache_dir, result, progress,
                 raise
             result.split_fallbacks += 1
             return _infer_track(llm, system, prepared, (len(prepared.lookup) + 1) // 2, cache_dir, result, progress,
-                                source, merged_names, verify_topic)
+                                source, merged_names, verify_topic, deferred)
         llm.add_call(result, hit)
         if progress:
             progress(f"{source}: whole list 1/1")
@@ -441,9 +502,9 @@ def _infer_track(llm, system, prepared, chunk_size, cache_dir, result, progress,
 
     described = [0]
 
-    def detail(cluster) -> LLMInterest:
+    def detail(indexed) -> LLMInterest:
         """One cluster's own chain (category -> [person kind] -> [drop?] -> description); clusters are independent."""
-        name, category, ids, confidence = cluster
+        n, (name, category, ids, confidence) = indexed
         ev_lines = _evidence_lines(ids, prepared.lookup)
         placeholder = LLMInterest(name=name, category=category, description="", rationale="", evidence_ids=[],
                                   confidence=confidence)
@@ -455,15 +516,21 @@ def _infer_track(llm, system, prepared, chunk_size, cache_dir, result, progress,
                 category = PERSON_KIND_CATEGORY[_person_kind(call, name, ev_lines)]
         if will_be_dropped(name, category, [prepared.lookup[e] for e in ids if e in prepared.lookup], source, verify_topic):
             return placeholder.model_copy(update={"category": category})
-        d = call(prompts.DESCRIBE_SYSTEM, prompts.describe_message(name, category, ev_lines), LLMDescription)
+        message = prompts.describe_message(name, category, ev_lines)
+        if deferred is not None:  # asked after the profile is saved (describe_pending); position n = resolve's id
+            deferred[n] = message
+            description, rationale = "", ""
+        else:
+            d = call(prompts.DESCRIBE_SYSTEM, message, LLMDescription)
+            description, rationale = d.description, d.rationale
         with llm._lock:
             described[0] += 1
         if progress:
             progress(f"{source}: describing {described[0]}/{len(merged)}")
-        return LLMInterest(name=name, category=category, description=d.description,
-                           rationale=d.rationale, evidence_ids=ids, confidence=confidence)
+        return LLMInterest(name=name, category=category, description=description,
+                           rationale=rationale, evidence_ids=ids, confidence=confidence)
 
     if progress and merged:
         progress(f"{source}: describing 0/{len(merged)}")
-    final = llm.map(detail, merged)
+    final = llm.map(detail, list(enumerate(merged, 1)))
     return LLMInterestList(interests=final), all(hits)

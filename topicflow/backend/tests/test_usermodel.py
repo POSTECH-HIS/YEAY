@@ -97,6 +97,7 @@ def test_progress_messages_become_stages_without_names():
     assert parse_progress("culture: describing IU 3/4") == ("culture", None, None)
     assert parse_progress("culture: tagging 2/9") == ("culture", 2, 9)
     assert parse_progress("youtube: 40 candidates -> 18 interests") == ("candidates", None, None)
+    assert parse_progress("explain: describing 3/12") == ("explain", 3, 12)
     assert parse_progress("something else") is None
 
 
@@ -249,11 +250,12 @@ def test_every_build_and_edit_is_a_new_version(tmp_path):
     iid = by_name(first)["러닝"].interest_id
     svc.patch_interest(iid, InterestPatch(validation="rejected"))
     versions = svc.versions()
-    assert [v["revision"] for v in versions] == [2, 1] and [v["action"] for v in versions] == ["patch", "build"]
-    assert versions[1]["engine"] == "profiler-v1" and versions[0]["validated_count"] == 1
+    # a build is two versions: the profile (usable at once), then the same profile with its descriptions written
+    assert [v["revision"] for v in versions] == [3, 2, 1] and [v["action"] for v in versions] == ["patch", "describe", "build"]
+    assert versions[2]["engine"] == "profiler-v1" and versions[0]["validated_count"] == 1
     v1 = svc.version(1)
     assert v1.revision == 1 and by_name(v1)["러닝"].validation is None  # the earlier version is not overwritten
-    assert by_name(svc.version(2))["러닝"].validation == "rejected"
+    assert by_name(svc.version(3))["러닝"].validation == "rejected"
 
 
 def test_account_records_feed_the_same_pipeline(tmp_path):
@@ -443,9 +445,9 @@ def test_legacy_model_then_takeout_upload_carries_the_answer(tmp_path):
     assert svc.state()["legacy_model"] is True
     upload(svc, takeout_html(), tmp_path)
     model = svc.model()
-    assert model.build.engine == "profiler-v1" and model.revision == 8
+    assert model.build.engine == "profiler-v1" and model.revision == 9  # build 8, descriptions 9
     assert by_name(model)["러닝"].validation == "confirmed"  # same name -> same id -> the answer carries over
-    assert [v["revision"] for v in svc.versions()] == [8, 7]
+    assert [v["revision"] for v in svc.versions()] == [9, 8, 7]
 
 
 # ---------- API ----------
@@ -485,7 +487,7 @@ def test_api_flow_and_access_rules(tmp_path):
         assert client.patch(f"/api/usermodel/interests/{iid}", json={"status": "disabled"}, headers=AUTH).status_code == 200
         assert client.patch(f"/api/usermodel/interests/{iid}", json={"bogus": 1}, headers=AUTH).status_code == 422
         versions = client.get("/api/usermodel/versions", headers=AUTH).json()["versions"]
-        assert [v["revision"] for v in versions] == [2, 1]
+        assert [v["revision"] for v in versions] == [3, 2, 1]  # build, descriptions, patch
         assert client.get("/api/usermodel/versions/1", headers=AUTH).json()["revision"] == 1
         assert client.get("/api/usermodel/versions/99", headers=AUTH).status_code == 404
         bad = client.post("/api/usermodel/takeout", content=b'{"format": "topicflow-youtube-extract"}', headers=AUTH)
@@ -541,8 +543,8 @@ def test_versions_survive_restart(tmp_path):
     upload(svc, takeout_html(), tmp_path)
     svc.patch_interest(by_name(svc.model())["러닝"].interest_id, InterestPatch(validation="confirmed"))
     fresh = UserModelService(ProfileLibrary(tmp_path), svc.engine)
-    assert [v["revision"] for v in fresh.versions()] == [2, 1]
-    assert isinstance(fresh.version(1), UserModel) and json.loads(fresh.model().model_dump_json())["revision"] == 2
+    assert [v["revision"] for v in fresh.versions()] == [3, 2, 1]
+    assert isinstance(fresh.version(1), UserModel) and json.loads(fresh.model().model_dump_json())["revision"] == 3
 
 
 def test_no_build_starts_while_a_conversation_is_recorded(tmp_path):

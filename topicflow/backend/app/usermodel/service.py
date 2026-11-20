@@ -16,6 +16,7 @@ import shutil
 import tempfile
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
@@ -24,11 +25,11 @@ from typing import Any
 
 
 from ..profile.store import ProfileLibrary
-from ..profiler.adapter import ENGINE, build_user_model, event_rows
+from ..profiler.adapter import ENGINE, apply_descriptions, build_user_model, event_rows
 from ..profiler.filtering import FilterConfig
 from ..profiler.llm import (Cancelled, InferenceError, InterestLLM, InvalidOutput, LLMUnavailable, OllamaInterestLLM,
                             OutputCapped, Preempted, PromptTooLong)
-from ..profiler.pipeline import WriteGuard
+from ..profiler.pipeline import PendingDescription, WriteGuard, describe_pending
 from ..profiler.upload import UploadError, read_takeout
 from ..text import clean_name
 from . import confidence as conf
@@ -422,9 +423,11 @@ class UserModelService:
             takeout = store.takeout_summary() or {}
             takeout_at = datetime.fromisoformat(takeout["uploaded_at"]) if takeout.get("uploaded_at") else None
             llm = ScheduledLLM(self.engine.llm(cancel, activity=tracker.tokens), tracker, self.live_conversation, cancel, lock)
+            cache_dir = self.library.store(slot).dir / CACHE_DIR
+            pending: dict[str, PendingDescription] = {}
             model, evidence = await asyncio.to_thread(
-                build_user_model, rows, accounts, llm, self.engine.period, self.library.store(slot).dir / CACHE_DIR,
-                tracker.progress, previous.rejected if previous else [], takeout_at, guard=guard)
+                build_user_model, rows, accounts, llm, self.engine.period, cache_dir,
+                tracker.progress, previous.rejected if previous else [], takeout_at, guard=guard, pending=pending)
             if cancel.is_set():
                 raise Cancelled("cancelled")
             tracker.stage("save")
@@ -432,6 +435,10 @@ class UserModelService:
                 model.interests = self._carry_edits(previous, model)
             revision = store.save(model, evidence)
             self._cache.pop(slot, None)
+            # the profile is usable from here on (recommendations, validation, the map); the descriptions shown in
+            # the evidence panel are written now, the most expensive calls of a build
+            if pending:
+                await self._describe(slot, llm, pending, cache_dir, guard, tracker)
             self.job = tracker.finish("done")
             log.info("user model built: engine=%s revision=%d interests=%d events=%d account=%d llm_calls=%d "
                      "retries=%d splits=%d preempted=%d ms=%s", ENGINE, revision, len(model.interests), len(rows), len(accounts),
@@ -447,6 +454,36 @@ class UserModelService:
                         next((st.key for st in tracker.job.stages if st.state == "stopped"), "-"), tracker.job.model_calls)
         finally:
             lock.release()
+
+    async def _describe(self, slot: str, llm, pending: dict[str, PendingDescription], cache_dir: Path,
+                        guard: WriteGuard, tracker: JobTracker) -> None:
+        """Second part of a build (2026-11-20): the description calls left out of the saved profile, then one new
+        revision with them. The profile is read again when they are ready, so answers and edits made meanwhile stay.
+        If the model fails here the build still counts as done: the evidence summaries stay as descriptions."""
+        tracker.stage("explain")
+        counts, seconds = Counter(), Counter()
+        t0 = time.perf_counter()
+        try:
+            texts = await asyncio.to_thread(describe_pending, llm, pending, cache_dir, tracker.progress, guard, counts, seconds)
+        except Cancelled:
+            raise
+        except InferenceError as exc:
+            log.warning("user model descriptions skipped: %s (%s)", _error_code(exc), type(exc).__name__)
+            return
+        if guard.cancel.is_set():
+            raise Cancelled("cancelled")
+        store = self.store(slot)
+        current = store.load() if store else None
+        if store is None or current is None:
+            return
+        interests, changed = apply_descriptions(current.interests, pending, texts)
+        if changed:
+            store.put_interests(interests, current.rejected, "describe", None,
+                                {"described": changed, "llm_calls": sum(counts.values()),
+                                 "llm_seconds": round(sum(seconds.values()), 1)})
+            self._cache.pop(slot, None)
+        log.info("user model descriptions: described=%d llm_calls=%d ms=%d", changed, sum(counts.values()),
+                 round((time.perf_counter() - t0) * 1000))
 
     @staticmethod
     def _carry_edits(previous: UserModel, model: UserModel) -> list[Interest]:

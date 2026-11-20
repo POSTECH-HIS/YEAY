@@ -15,6 +15,7 @@ import { YouTubeConnect } from './YouTubeConnect'
 import { InterestUniverse } from './InterestUniverse'
 import type { Category, Evidence, InterestPatch, TakeoutSummary, UserInterest, UserModelState } from '../../api/client'
 import { useUserModel } from '../../hooks/useUserModel'
+import { jobExplaining } from '../../usermodel/job'
 import {
   CATEGORY_HINT,
   CATEGORY_LABEL,
@@ -40,6 +41,10 @@ type Ask = (spec: ConfirmSpec) => Promise<boolean>
 
 function analysing(ops: Ops): boolean {
   return ops.job?.status === 'running' || ops.job?.status === 'cancelling'
+}
+/** Answers and edits wait for a running analysis, except while it only writes descriptions (profile already saved). */
+function editsLocked(ops: Ops): boolean {
+  return analysing(ops) && !jobExplaining(ops.job)
 }
 type View = 'board' | 'map' | 'data' | 'versions'
 
@@ -149,7 +154,7 @@ function Board({ state, ops, selected, onSelect }: { state: UserModelState; ops:
   const [filter, setFilter] = useState<InterestState | 'all'>('all')
   const interests = useMemo(() => state.model?.interests ?? [], [state.model])
   const counts = stateCounts(interests)
-  const lock = ops.busy || analysing(ops)
+  const lock = ops.busy || editsLocked(ops)
   const shown = interests.filter((i) => filter === 'all' || interestState(i) === filter)
   return (
     <>
@@ -211,7 +216,7 @@ function Detail({ i, state, ops, ask, onClose, related = [], onPick }: {
   i: UserInterest; state: UserModelState; ops: Ops; ask: Ask; onClose: () => void; related?: UserInterest[]; onPick?: (id: string) => void
 }) {
   const st = interestState(i)
-  const lock = ops.busy || analysing(ops)
+  const lock = ops.busy || editsLocked(ops)
   const evidence = ops.evidence[i.interest_id]
   const reasons = strengthReasons(i)
   const patch = (p: InterestPatch) => void ops.patch(i.interest_id, p)
@@ -435,7 +440,7 @@ function TakeoutGuide({ period }: { period: string[] | null }) {
 
 // ---------------------------------------------------------------- versions
 
-const ACTION_LABEL: Record<string, string> = { build: '분석', migrated: '이전 형식에서 옮김', patch: '답·수정', add: '직접 추가', remove: '삭제' }
+const ACTION_LABEL: Record<string, string> = { build: '분석', migrated: '이전 형식에서 옮김', patch: '답·수정', add: '직접 추가', remove: '삭제', describe: '설명 추가' }
 
 function Versions({ current, ops }: { current: number; ops: Ops }) {
   const { versions, loadVersions } = ops

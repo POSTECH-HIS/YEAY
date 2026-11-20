@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api, errorMessage, type Evidence, type InterestCreate, type InterestPatch, type JobState, type ModelVersion, type UserModelState } from '../api/client'
 import { revocationNotice } from '../api/revocation'
+import { jobExplaining } from '../usermodel/job'
 
 const MAX_UPLOAD_BYTES = 256 * 1024 * 1024 // server default TAKEOUT_MAX_UPLOAD_BYTES
 
@@ -38,6 +39,7 @@ export function useUserModel(active: boolean) {
     if (!active || !running) return
     let alive = true
     let wasRunning = true
+    let sawSaved = false
     const tick = async () => {
       try {
         const j = await api.userModelJob()
@@ -46,6 +48,10 @@ export function useUserModel(active: boolean) {
         setLink({ ok: true, at: Date.now() })
         const now = j.job.status === 'running' || j.job.status === 'cancelling' || !!j.building_slot
         if (wasRunning && !now) void load() // finished / failed / cancelled: read the new profile and versions
+        else if (!sawSaved && jobExplaining(j.job)) {
+          sawSaved = true
+          void load() // the profile is saved and usable; only its descriptions are still being written
+        }
         wasRunning = now
       } catch {
         if (alive) setLink((l) => ({ ok: false, at: l.at }))

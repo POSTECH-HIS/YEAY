@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { BuildJob } from '../src/api/client.ts'
-import { QUIET_WARN_MS, formatDuration, jobActivity, jobHeadline } from '../src/usermodel/job.ts'
+import { QUIET_WARN_MS, formatDuration, jobActivity, jobExplaining, jobHeadline } from '../src/usermodel/job.ts'
 
 const base: BuildJob = { status: 'running', slot: 's', stage: null, progress: 0, error: null, model_calls: 3, model_tokens: 0 }
 const now = Date.parse('2026-11-19T12:00:00Z')
@@ -23,4 +23,16 @@ test('job: headline and activity come only from what the server reported', () =>
   assert.equal(jobActivity({ ...base, status: 'done' }, now), null)
   assert.equal(formatDuration(689_285), '11분 29초')
   assert.equal(formatDuration(42_000), '42초')
+})
+
+test('job: after the save the profile is ready and only descriptions are being written', () => {
+  const stage = (key: string, state: 'done' | 'active' | 'pending') => ({ key, label: key, state, done: null, total: null }) as never
+  const saved = { ...base, stages: [stage('save', 'done'), stage('explain', 'active')] }
+  assert.equal(jobExplaining(saved), true)
+  assert.match(jobHeadline(saved).title, /프로필 준비됨/)
+  assert.equal(jobExplaining({ ...base, stages: [stage('candidates', 'active'), stage('explain', 'pending')] }), false)
+  assert.equal(jobExplaining({ ...saved, status: 'done' }), false)
+  assert.equal(jobExplaining(null), false)
+  // a pause for a live conversation is still said first
+  assert.equal(jobHeadline({ ...saved, waiting: 'live_conversation' }).tone, 'wait')
 })

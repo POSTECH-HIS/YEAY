@@ -33,7 +33,8 @@ from .filtering import FilterConfig
 from .inputs import ExplicitItem
 from .llm import CHUNK_SIZE, InterestLLM
 from .models import WatchEvent
-from .pipeline import InferenceResult, WriteGuard, infer_interests
+from .assess import description_echoes
+from .pipeline import InferenceResult, PendingDescription, WriteGuard, infer_interests
 from .schema import Evidence as PEvidence
 from .schema import Interest as PInterest
 
@@ -165,8 +166,13 @@ def build_user_model(
     takeout_at: datetime | None = None,
     now: datetime | None = None,
     guard: WriteGuard | None = None,
+    pending: dict[str, PendingDescription] | None = None,
 ) -> tuple[UserModel, list[Evidence]]:
-    """Runs the profiler on the stored inputs and returns the new model and the evidence rows it references."""
+    """Runs the profiler on the stored inputs and returns the new model and the evidence rows it references.
+
+    With `pending` (a dict to fill), the description calls are left out (pipeline `defer_descriptions`): the model
+    comes back with evidence summaries as descriptions and `pending` maps each of its interest ids to the call to ask
+    later (`pipeline.describe_pending`, then `apply_descriptions`)."""
     started = time.perf_counter()
     now = now or datetime.now(timezone.utc)
     events = to_watch_events(rows)
@@ -174,7 +180,7 @@ def build_user_model(
     if not events and not explicit:
         raise ValueError("no_items")
     res: InferenceResult = infer_interests(events, llm, cache_dir=cache_dir, progress=progress, explicit=explicit,
-                                           chunk_size=CHUNK_SIZE, guard=guard)
+                                           chunk_size=CHUNK_SIZE, guard=guard, defer_descriptions=pending is not None)
     by_key = {a.evidence_id: a for a in accounts}
     names = {pi.id: pi.name for pi in res.interests}
     rejected_keys = {norm_key(r) for r in (rejected or [])}
@@ -187,6 +193,7 @@ def build_user_model(
                      llm_seconds_by_stage={k: round(v, 1) for k, v in res.seconds_by_schema.items()},
                      llm_retries=sum(getattr(llm, "retries", {}).values()), split_calls=res.split_fallbacks)
     interests: dict[str, Interest] = {}
+    owner: dict[str, str] = {}  # app interest id -> the profiler interest it was made from
     records: dict[str, Evidence] = {}
     for pi in res.interests:
         if sensitive_reason(pi.name):
@@ -207,6 +214,9 @@ def build_user_model(
             if (prev.support_days or 0) >= (interest.support_days or 0):
                 continue
         interests[interest.interest_id] = interest
+        owner[interest.interest_id] = pi.id
+    if pending is not None:
+        pending.update({iid: res.pending_descriptions[pid] for iid, pid in owner.items() if pid in res.pending_descriptions})
     out = sorted(interests.values(), key=lambda i: (-i.confidence, -(i.support_days or 0), i.canonical_name))
     used = {e for i in out for e in i.evidence_ids}
     for i in out:
@@ -232,3 +242,25 @@ def build_user_model(
     model = UserModel(created_at=now, updated_at=now, sources=sources, build=info, interests=out,
                       rejected=list(rejected or []))
     return model, [records[e] for e in records if e in used]
+
+
+def apply_descriptions(interests: list[Interest], pending: dict[str, PendingDescription],
+                       texts: dict[str, tuple[str, str]]) -> tuple[list[Interest], int]:
+    """Fills in the descriptions a deferred build asked after saving, as the inline build would have shown them: the
+    model's description unless it only echoes the name (then the evidence summary stays and the quality flag
+    `description_echo` too), and its rationale. Interests the person removed meanwhile are simply absent; nothing
+    else of an interest (answers, names, edits) is touched. Returns the list and how many interests changed."""
+    out, changed = [], 0
+    for i in interests:
+        if i.interest_id in texts and i.interest_id in pending:
+            description, rationale = texts[i.interest_id]
+            quality = dict(i.quality or {})
+            update: dict = {"rationale": rationale[:700] or None}
+            if description.strip() and not description_echoes(pending[i.interest_id].name, description):
+                update["description"] = description[:500]
+                quality["flags"] = [f for f in quality.get("flags", []) if f != "description_echo"]
+            update["quality"] = quality
+            i = i.model_copy(update=update)
+            changed += 1
+        out.append(i)
+    return out, changed

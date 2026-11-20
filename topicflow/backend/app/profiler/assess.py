@@ -50,6 +50,11 @@ def _echoes(name: str, description: str) -> bool:
     return len("".join(rest)) < 8
 
 
+def description_echoes(name: str, description: str) -> bool:
+    """The rule assess() applies to a description (used again when a deferred description arrives)."""
+    return not description.strip() or _echoes(name, description)
+
+
 def evidence_summary(i: Interest, sources: int) -> str:
     kinds = {"channel": "채널", "video": "영상", "artist": "아티스트", "liked": "좋아요한 영상", "saved": "재생목록 영상",
              "subscription": "구독 채널"}
@@ -80,7 +85,7 @@ def assess(i: Interest) -> Interest:
             flags.append("concentrated")
             label = _cap(label, "medium")
     description = i.description
-    if not description.strip() or _echoes(i.name, description):
+    if description_echoes(i.name, description):
         flags.append("description_echo")
         description = evidence_summary(i, sources)
     quality = {"evidence_items": len(i.evidence), "sources": sources, "support_days": support, "top_share": top_share,

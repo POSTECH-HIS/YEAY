@@ -31,6 +31,8 @@ STAGES = [
     ("identity", "같은 대상 합치기"),
     ("culture", "문화·장르 취향 묶기"),
     ("save", "프로필 저장"),
+    # after the save the profile is already in use; the descriptions are written last (2026-11-20)
+    ("explain", "관심사 설명 쓰기"),
 ]
 LABEL = dict(STAGES)
 ORDER = [k for k, _ in STAGES]
@@ -80,6 +82,8 @@ def parse_progress(message: str) -> tuple[str, int | None, int | None] | None:
         return "candidates", done, total
     if prefix == "youtube_music":
         return "music", (done if count else None), (total if count else None)
+    if prefix == "explain":
+        return "explain", done, total
     if prefix in ("identity", "culture"):
         return prefix, (done if count and words[0] in ("aliases", "tagging") else None), (total if count and words[0] in ("aliases", "tagging") else None)
     return None
@@ -171,7 +175,12 @@ class JobTracker:
             now = _now()
             if status == "done":
                 self._enter("save")
-                self.job.stages[-1].state = "done"
+                save = ORDER.index("save")
+                for n, st in enumerate(self.job.stages):
+                    if n == save or st.state == "active":
+                        st.state = "done"
+                    elif n > save and st.state == "pending":
+                        st.state = "skipped"  # nothing was left to describe
                 self.job.progress = 1.0
                 self.job.stage = "완료"
             else:

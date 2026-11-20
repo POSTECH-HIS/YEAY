@@ -15,11 +15,18 @@ export function formatDuration(ms: number): string {
   return `${Math.floor(m / 60)}시간 ${String(m % 60).padStart(2, '0')}분`
 }
 
+/** The profile is already saved and in use; only the descriptions of its interests are still being written. */
+export function jobExplaining(job: BuildJob | null | undefined): boolean {
+  return !!job && (job.status === 'running' || job.status === 'cancelling')
+    && !!job.stages?.some((s) => s.key === 'explain' && s.state === 'active')
+}
+
 export function jobHeadline(job: BuildJob): { title: string; tone: Tone } {
   switch (job.status) {
     case 'running':
       if (job.waiting === 'live_conversation') return { title: '잠시 멈춤 — 대화 녹음 중', tone: 'wait' }
       if (job.waiting === 'model_busy') return { title: '대기 중 — 분석 모델 사용 중', tone: 'wait' }
+      if (jobExplaining(job)) return { title: '프로필 준비됨 — 관심사 설명 쓰는 중', tone: 'run' }
       return { title: '분석 중', tone: 'run' }
     case 'cancelling': return { title: '취소하는 중', tone: 'wait' }
     case 'done': return { title: '분석 완료', tone: 'ok' }

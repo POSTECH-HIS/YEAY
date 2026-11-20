@@ -390,7 +390,7 @@ export interface UserModelState {
 
 export type JobStatus = 'idle' | 'running' | 'cancelling' | 'cancelled' | 'done' | 'error' | 'interrupted'
 export interface JobStage {
-  key: 'prepare' | 'candidates' | 'describe' | 'music' | 'identity' | 'culture' | 'save'
+  key: 'prepare' | 'candidates' | 'describe' | 'music' | 'identity' | 'culture' | 'save' | 'explain'
   label: string
   state: 'pending' | 'active' | 'done' | 'skipped' | 'stopped'
   done: number | null

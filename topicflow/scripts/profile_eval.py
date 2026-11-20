@@ -48,10 +48,12 @@ def _private_write(path: Path, text: str) -> None:
 
 
 def build(args) -> None:
-    from app.profiler.adapter import build_user_model, event_rows
+    from app.profiler.adapter import apply_descriptions, build_user_model, event_rows
     from app.profiler.filtering import FilterConfig
     from app.profiler.llm import OllamaInterestLLM
+    from app.profiler.pipeline import describe_pending
     from app.profiler.upload import read_takeout
+    from app.usermodel.service import EndpointLock
 
     cfg = FilterConfig()
     work = Path(args.out).parent
@@ -60,18 +62,31 @@ def build(args) -> None:
     rows = event_rows(events)
     parse_s = time.time() - t_parse
     llm = OllamaInterestLLM(args.base_url, args.model, timeout=1800, cancel=threading.Event(), concurrency=args.concurrency)
+    # the server's lock: never overlap a build of the running instance on the same model server (it waits as queued)
+    lock = EndpointLock(args.base_url)
+    while not lock.try_acquire():
+        time.sleep(5)
     t0 = time.time()
     Path(args.cache).mkdir(mode=0o700, parents=True, exist_ok=True)
-    model, evidence = build_user_model(rows, [], llm, cfg, Path(args.cache))
-    total_s = time.time() - t0
+    pending: dict | None = {} if args.defer else None
+    model, evidence = build_user_model(rows, [], llm, cfg, Path(args.cache), pending=pending)
+    saved_s = time.time() - t0  # when the service saves the profile (usable from here on)
     llm_s = sum(model.build.llm_seconds_by_stage.values())
+    if pending:  # what the service does after the save (UserModelService._describe)
+        seconds: Counter = Counter()
+        texts = describe_pending(llm, pending, Path(args.cache), seconds=seconds)
+        model.interests, _ = apply_descriptions(model.interests, pending, texts)
+        llm_s += sum(seconds.values())
+    total_s = time.time() - t0
+    lock.release()
     usage = {k: {f: round(v, 1) for f, v in c.items()} for k, c in llm.usage.items()}
     doc = {"model": json.loads(model.model_dump_json()), "evidence": [json.loads(e.model_dump_json()) for e in evidence],
-           "seconds": round(total_s), "llm_calls": llm.calls, "concurrency": args.concurrency, "parse_seconds": round(parse_s, 1),
+           "seconds": round(total_s), "saved_seconds": round(saved_s), "deferred": len(pending or {}), "llm_calls": llm.calls, "concurrency": args.concurrency, "parse_seconds": round(parse_s, 1),
            "non_llm_seconds": round(total_s - llm_s, 1), "usage": usage}
     _private_write(Path(args.out), json.dumps(doc, ensure_ascii=False))
     print(json.dumps({"built": Path(args.out).name, "events": len(rows), "parse_seconds": doc["parse_seconds"],
-                      "seconds": doc["seconds"], "non_llm_seconds": doc["non_llm_seconds"], "llm_calls": llm.calls,
+                      "seconds": doc["seconds"], "saved_seconds": doc["saved_seconds"], "deferred": doc["deferred"],
+                      "non_llm_seconds": doc["non_llm_seconds"], "llm_calls": llm.calls,
                       "interests": len(model.interests), "calls_by_stage": model.build.llm_calls_by_stage,
                       "seconds_by_stage": model.build.llm_seconds_by_stage, "usage": usage}))
 
@@ -220,6 +235,7 @@ def main() -> None:
     b.add_argument("--base-url", default="http://127.0.0.1:11435")
     b.add_argument("--model", default="qwen3:8b")
     b.add_argument("--concurrency", type=int, default=1, help="model calls in flight (needs OLLAMA_NUM_PARALLEL >= it)")
+    b.add_argument("--defer", action="store_true", help="descriptions after the save, as the server does (2026-11-20)")
     s = sub.add_parser("score")
     s.add_argument("files", nargs="+")
     pp = sub.add_parser("pairs")
