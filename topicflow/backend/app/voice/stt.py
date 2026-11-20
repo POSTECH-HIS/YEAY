@@ -29,6 +29,30 @@ logging.getLogger("faster_whisper").setLevel(logging.WARNING)  # it logs every i
 # (fast speech is ~10 tokens/s even for Korean), and segments whose text compresses too well are dropped.
 MAX_TOKENS_PER_SECOND = 15
 MAX_COMPRESSION_RATIO = 2.4  # Whisper's own repetition threshold
+# The conversation is recognised as Korean, English or a mix of the two only (user requirement, 2026-11-20).
+ALLOWED_LANGUAGES = ("ko", "en")
+_HANGUL = re.compile(r"[\uac00-\ud7a3\u3131-\u318e]")
+_LATIN = re.compile(r"[A-Za-z]")
+_LETTER = re.compile(r"[^\W\d_]", re.UNICODE)
+
+
+def allowed_language(detected: str | None, probs: list | None) -> str:
+    """Korean or English: the detected language when it is one of them, else whichever of the two scored higher
+    (Korean when neither appears: the project is Korean first)."""
+    if detected in ALLOWED_LANGUAGES:
+        return detected  # type: ignore[return-value]
+    scores = {lang: p for lang, p in (probs or []) if lang in ALLOWED_LANGUAGES}
+    return max(scores, key=scores.get) if scores else "ko"
+
+
+def outside_script_share(text: str) -> float:
+    """Share of letters that are neither Hangul nor Latin (kana, hanzi, Cyrillic, ...): a Korean/English-only
+    conversation gives ~0; a high share means the decoder drifted into another language."""
+    letters = _LETTER.findall(text)
+    if not letters:
+        return 0.0
+    ok = sum(1 for ch in letters if _HANGUL.match(ch) or _LATIN.match(ch))
+    return 1 - ok / len(letters)
 
 # Whisper is known to "hear" these outros in noise. Dropped only when they are the WHOLE utterance.
 _HALLUCINATIONS = {
@@ -45,6 +69,15 @@ class SttResult:
     language: str | None
     language_probability: float | None
     dropped_segments: int = 0  # segments removed as probable non-speech
+
+
+@dataclass
+class _Decoded:
+    text: str
+    language: str | None
+    language_probability: float | None
+    dropped_segments: int
+    all_probs: list
 
 
 class SttEngine(Protocol):
@@ -126,7 +159,21 @@ class FasterWhisperEngine:
         self.load_ms = round((time.perf_counter() - start) * 1000)
 
     def transcribe(self, audio: np.ndarray, language: str | None, final: bool) -> SttResult:
+        """language None = automatic, limited to Korean / English: when Whisper detects another language, the
+        utterance is decoded again as the more likely of the two (code-switched Korean+English stays one utterance)."""
         assert self._model is not None, "model not loaded"
+        if language is not None and language not in ALLOWED_LANGUAGES:
+            language = None
+        result = self._decode(audio, language, final)
+        if language is None and result.language not in ALLOWED_LANGUAGES:
+            result = self._decode(audio, allowed_language(result.language, result.all_probs), final)
+        if outside_script_share(result.text) > 0.3:  # still mostly another script: not Korean/English speech
+            result = SttResult(text="", language=result.language, language_probability=result.language_probability,
+                               dropped_segments=result.dropped_segments + 1)
+        return SttResult(text=result.text, language=result.language, language_probability=result.language_probability,
+                         dropped_segments=result.dropped_segments)
+
+    def _decode(self, audio: np.ndarray, language: str | None, final: bool) -> "_Decoded":
         seconds = len(audio) / SAMPLE_RATE
         segments, info = self._model.transcribe(
             audio.astype(np.float32, copy=False),
@@ -154,7 +201,8 @@ class FasterWhisperEngine:
             text = trim_tail_repetition(text)
         if is_hallucination(text):
             text, dropped = "", dropped + 1
-        return SttResult(text=text, language=info.language, language_probability=round(info.language_probability, 3), dropped_segments=dropped)
+        return _Decoded(text=text, language=info.language, language_probability=round(info.language_probability, 3),
+                        dropped_segments=dropped, all_probs=list(info.all_language_probs or []))
 
     def warmup(self) -> int:
         """One short inference so CUDA kernels/allocations happen before the first real utterance."""
