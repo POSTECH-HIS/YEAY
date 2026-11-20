@@ -11,6 +11,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, ApiError, errorMessage, type SharedSession, type Speaker, type TurnSource, type Viewer } from '../api/client'
 import { authHeaders, reportUnauthorized } from '../api/auth'
 import { newer, parseSse, reconnectDelay } from '../term/model'
+import { bi } from '../i18n.ts'
 
 export type Connection = 'idle' | 'connecting' | 'live' | 'reconnecting' | 'gone'
 const SILENCE_MS = 45_000
@@ -52,7 +53,7 @@ export function useSharedSession(sessionId: string | null, viewer: Viewer) {
           if (res.status === 401) {
             reportUnauthorized()
             setConnection('idle')
-            setError('접근이 거부되었어요. 이 기기를 다시 연결해 주세요.')
+            setError(bi('접근이 거부되었어요. 이 기기를 다시 연결해 주세요.', 'Access was denied. Please reconnect this device.'))
             return
           }
           if (res.status === 404 || res.status === 403) { // erased, or not this phone's session

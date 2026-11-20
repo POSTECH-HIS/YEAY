@@ -2,7 +2,7 @@
 // deletion.
 
 import { useCallback, useEffect, useState } from 'react'
-import { api, errorMessage, type Evidence, type InterestCreate, type InterestPatch, type JobState, type ModelVersion, type UserModelState } from '../api/client'
+import { api, errorMessage, FILE_TOO_LARGE, type Evidence, type InterestCreate, type InterestPatch, type JobState, type ModelVersion, type UserModelState } from '../api/client'
 import { revocationNotice } from '../api/revocation'
 import { jobExplaining } from '../usermodel/job'
 
@@ -86,7 +86,7 @@ export function useUserModel(active: boolean) {
   const uploadTakeout = useCallback(
     async (file: File) => {
       if (file.size > MAX_UPLOAD_BYTES) {
-        setError('파일이 너무 커요. Takeout에서 YouTube의 "기록"만 골라 다시 내보내 주세요.')
+        setError(FILE_TOO_LARGE)
         return
       }
       await act(() => api.uploadTakeout(file), true)

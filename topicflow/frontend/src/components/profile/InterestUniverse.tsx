@@ -12,6 +12,8 @@ import {
   zoomAt, type PlacedLabel, type Transform,
 } from '../../usermodel/universe'
 import { paintMinimap, paintUniverse, type Scene, type View } from '../../usermodel/universePaint'
+import { bi, plain } from '../../i18n.ts'
+import { B, Tx } from '../Tx'
 import { CATEGORY_LABEL, CATEGORY_ORDER, EVIDENCE_KIND_LABEL, STATE_LABEL, interestState } from '../../usermodel/view'
 
 type Props = {
@@ -265,7 +267,7 @@ export function InterestUniverse({ interests, revision, min, selected, onSelect,
       // a record's dot cloud: kind and number of days only (titles stay in the detail panel)
       const rec = recordAt((u?.records ?? []).filter((r) => (alpha.current[nodeById.get(r.interest_id)?.category ?? ''] ?? 1) > 0.5), t.current.k, wx, wy)
       if (rec) {
-        setHover({ kind: 'record', evidence: rec.evidence_id, interest: rec.interest_id, label: EVIDENCE_KIND_LABEL[rec.kind as keyof typeof EVIDENCE_KIND_LABEL] ?? '기록', days: rec.days, plays: rec.plays ?? rec.days, sx: p.x, sy: p.y, maxX: size.current.w - 230 })
+        setHover({ kind: 'record', evidence: rec.evidence_id, interest: rec.interest_id, label: EVIDENCE_KIND_LABEL[rec.kind as keyof typeof EVIDENCE_KIND_LABEL] ?? bi('기록', 'Record'), days: rec.days, plays: rec.plays ?? rec.days, sx: p.x, sy: p.y, maxX: size.current.w - 230 })
         cv.style.cursor = 'pointer'
         return
       }
@@ -372,66 +374,75 @@ export function InterestUniverse({ interests, revision, min, selected, onSelect,
   const dots = u?.records.reduce((s, r) => s + r.dots.length, 0) ?? 0
   const plays = u?.records.reduce((s, r) => s + (r.plays ?? r.days), 0) ?? 0
 
-  if (error) return <div className="pf-alert" role="alert"><span>관심사 지도를 불러오지 못했어요: {error}</span></div>
+  if (error) return <div className="pf-alert" role="alert"><span><Tx>{bi('관심사 지도를 불러오지 못했어요', "Couldn't load the interest map")}</Tx> <Tx>{error}</Tx></span></div>
   return (
-    <figure className="uv" aria-label="관심사 우주: 다섯 분류 지역 안에 관심사와 그 근거 기록">
+    <figure className="uv" aria-label={plain(bi('관심사 우주: 다섯 분류 지역 안에 관심사와 그 근거 기록', 'Interest Universe: interests and their evidence inside the five category regions'))}>
       <div className="uv__stage" ref={wrap}>
         <canvas ref={canvas} className="uv__canvas" tabIndex={0} onKeyDown={onKey} role="img"
-          aria-label={`관심사 ${nodes.length}개, 근거 기록 ${u?.records.length ?? 0}개. 확대: +, 축소: -, 전체 보기: 0, 이동: 화살표`} />
+          aria-label={plain(bi(`관심사 ${nodes.length}개, 근거 기록 ${u?.records.length ?? 0}개. 확대: +, 축소: -, 전체 보기: 0, 이동: 화살표`,
+            `${nodes.length} interests, ${u?.records.length ?? 0} evidence records. Zoom in: +, out: -, fit: 0, move: arrow keys`))} />
+        <div className="uv__hud" aria-hidden="true">
+          <B ko="관심사 우주" en="Interest Universe" className="uv__hud-title" />
+          <span className="uv__hud-stats">{String(nodes.length).padStart(2, '0')} STARS · {(u?.records.length ?? 0).toLocaleString()} RECORDS · REV {u?.revision ?? revision}</span>
+        </div>
         {!u && <div className="skeleton uv__loading" aria-busy="true" />}
         <div className="uv__search">
-          <input type="search" value={query} placeholder="관심사 찾기" aria-label="관심사 찾기" onChange={(e) => setQuery(e.target.value)}
+          <input type="search" value={query} placeholder={plain(bi('관심사 찾기', 'Find an interest'))} aria-label={plain(bi('관심사 찾기', 'Find an interest'))} onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && matches[0]) pick(matches[0].interest_id); if (e.key === 'Escape') setQuery('') }} />
           {matches.length > 0 && (
             <ul className="uv__results" role="listbox">
               {matches.map((i) => (
                 <li key={i.interest_id}><button type="button" onClick={() => pick(i.interest_id)}>
-                  <i className={`uv__dot uv__dot--${i.categories[0]}`} />{i.canonical_name}<span>{CATEGORY_LABEL[i.categories[0]]}</span>
+                  <i className={`uv__dot uv__dot--${i.categories[0]}`} />{i.canonical_name}<span><Tx inline>{CATEGORY_LABEL[i.categories[0]]}</Tx></span>
                 </button></li>
               ))}
             </ul>
           )}
         </div>
-        <div className="uv__zoom" role="group" aria-label="확대·축소">
-          <button type="button" onClick={() => animateTo(zoomAt(t.current, 1.5, size.current.w / 2, size.current.h / 2), 260)} aria-label="확대">+</button>
-          <button type="button" onClick={() => animateTo(zoomAt(t.current, 1 / 1.5, size.current.w / 2, size.current.h / 2), 260)} aria-label="축소">−</button>
-          <button type="button" onClick={() => fitView()} aria-label="전체 보기" title="전체 보기 (0)">
+        <div className="uv__zoom" role="group" aria-label={plain(bi('확대·축소', 'Zoom'))}>
+          <button type="button" onClick={() => animateTo(zoomAt(t.current, 1.5, size.current.w / 2, size.current.h / 2), 260)} aria-label={plain(bi('확대', 'Zoom in'))}>+</button>
+          <button type="button" onClick={() => animateTo(zoomAt(t.current, 1 / 1.5, size.current.w / 2, size.current.h / 2), 260)} aria-label={plain(bi('축소', 'Zoom out'))}>−</button>
+          <button type="button" onClick={() => fitView()} aria-label={plain(bi('전체 보기', 'Fit to view'))} title={plain(bi('전체 보기 (0)', 'Fit to view (0)'))}>
             <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4" fill="none" stroke="currentColor" strokeWidth="1.6" /></svg>
           </button>
         </div>
-        <div className="uv__filters" role="group" aria-label="분류 보기">
+        <div className="uv__filters" role="group" aria-label={plain(bi('분류 보기', 'Show categories'))}>
           {CATEGORY_ORDER.filter((c) => counts[c]).map((c) => (
             <button key={c} type="button" className={`uv__chip ${hidden.has(c) ? 'is-off' : ''}`} aria-pressed={!hidden.has(c)}
-              onClick={() => toggle(c)} onDoubleClick={() => solo(c)} title="누르면 숨김/보임, 두 번 누르면 이 분류만">
-              <i className={`uv__dot uv__dot--${c}`} />{CATEGORY_LABEL[c]}<b>{counts[c]}</b>
+              onClick={() => toggle(c)} onDoubleClick={() => solo(c)} title={plain(bi('누르면 숨김/보임, 두 번 누르면 이 분류만', 'Click to hide/show, double-click to show only this one'))}>
+              <i className={`uv__dot uv__dot--${c}`} /><Tx>{CATEGORY_LABEL[c]}</Tx><b>{counts[c]}</b>
             </button>
           ))}
-          {hidden.size > 0 && <button type="button" className="uv__chip uv__chip--all" onClick={() => setHidden(new Set())}>모두 보기</button>}
+          {hidden.size > 0 && <button type="button" className="uv__chip uv__chip--all" onClick={() => setHidden(new Set())}><B ko="모두 보기" en="Show all" /></button>}
         </div>
         <canvas ref={mini} className="uv__mini" width={MINI_W} height={MINI_H} style={{ width: MINI_W, height: MINI_H }}
-          aria-label="전체 지도: 누르거나 끌어서 이동" />
+          aria-label={plain(bi('전체 지도: 누르거나 끌어서 이동', 'Overview map: click or drag to move'))} />
         {hover && hoverInterest && (
           <div className="uv__tip" style={{ left: Math.min(hover.sx + 14, hover.maxX), top: Math.max(8, hover.sy - 12) }} role="tooltip">
             {hover.kind === 'node' ? (
               <>
                 <strong>{hoverInterest.canonical_name}</strong>
-                <span>{CATEGORY_LABEL[hoverInterest.categories[0]]}{hoverInterest.sub_category ? ` · ${hoverInterest.sub_category}` : ''}</span>
-                <span>{STATE_LABEL[interestState(hoverInterest)]} · 기록 {hoverInterest.evidence_count}개 · {hoverInterest.support_days ?? '–'}일</span>
+                <span><Tx inline>{CATEGORY_LABEL[hoverInterest.categories[0]]}</Tx>{hoverInterest.sub_category ? ` · ${hoverInterest.sub_category}` : ''}</span>
+                <span><Tx inline>{STATE_LABEL[interestState(hoverInterest)]}</Tx></span>
+                <span className="uv__tip-num"><Tx inline>{bi(`기록 ${hoverInterest.evidence_count}개 · ${hoverInterest.support_days ?? '–'}일`, `${hoverInterest.evidence_count} records · ${hoverInterest.support_days ?? '–'} days`)}</Tx></span>
               </>
             ) : (
               <>
-                <strong>{hover.label} · {hover.plays}회 · {hover.days}일</strong>
-                <span>‘{hoverInterest.canonical_name}’의 근거 기록 1개 (점 하나 = 한 번 본·들은 기록)</span>
+                <strong><Tx inline>{hover.label}</Tx></strong>
+                <span className="uv__tip-num"><Tx inline>{bi(`${hover.plays}회 · ${hover.days}일`, `${hover.plays} plays · ${hover.days} days`)}</Tx></span>
+                <span><Tx>{bi(`‘${hoverInterest.canonical_name}’의 근거 기록 1개 (점 하나 = 한 번 본·들은 기록)`, `One evidence record of ‘${hoverInterest.canonical_name}’ (one dot = one play)`)}</Tx></span>
               </>
             )}
           </div>
         )}
       </div>
       <figcaption className="uv__legend">
-        <span><i className="uv__lg uv__lg--node" />관심사 (크기 = 본 날 수, 진하기 = 맞아요 / 추천에 쓰임 / 근거 적음)</span>
-        <span><i className="uv__lg uv__lg--dot" />점 하나 = 근거 기록을 한 번 본·들은 기록 ({dots.toLocaleString()}개{dots < plays ? `, 기록당 최대 160개 표시 · 전체 ${plays.toLocaleString()}회` : ''})</span>
-        <span><i className="uv__lg uv__lg--ring" />묶음 관심사 → 포함된 관심사</span>
-        <span className="uv__meta">버전 v{u?.revision ?? revision}{u ? ` · ${u.from_cache ? '저장된 배치' : `새로 배치 ${Math.round(u.compute_ms)}ms`}` : ''}</span>
+        <span><i className="uv__lg uv__lg--node" /><Tx>{bi('별 = 관심사 (크기 = 본 날 수, 밝기 = 맞아요 / 추천에 쓰임 / 근거 적음, 십자 빛 = 맞아요)', 'Star = interest (size = days watched, brightness = confirmed / used / thin, cross flare = confirmed)')}</Tx></span>
+        <span><i className="uv__lg uv__lg--dot" /><Tx>{bi(`점 하나 = 근거 기록을 한 번 본·들은 기록 (${dots.toLocaleString()}개${dots < plays ? `, 기록당 최대 160개 표시 · 전체 ${plays.toLocaleString()}회` : ''})`,
+          `One dot = one play of an evidence record (${dots.toLocaleString()}${dots < plays ? `, up to 160 per record · ${plays.toLocaleString()} plays in all` : ''})`)}</Tx></span>
+        <span><i className="uv__lg uv__lg--ring" /><Tx>{bi('궤도 = 묶음 관심사 → 포함된 관심사', 'Orbit = group interest → its members')}</Tx></span>
+        <span className="uv__meta"><Tx inline>{bi(`버전 v${u?.revision ?? revision}${u ? ` · ${u.from_cache ? '저장된 배치' : `새로 배치 ${Math.round(u.compute_ms)}ms`}` : ''}`,
+          `Version v${u?.revision ?? revision}${u ? ` · ${u.from_cache ? 'stored layout' : `new layout ${Math.round(u.compute_ms)} ms`}` : ''}`)}</Tx></span>
       </figcaption>
     </figure>
   )

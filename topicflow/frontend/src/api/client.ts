@@ -2,6 +2,7 @@
 
 import { authHeaders, reportUnauthorized } from './auth'
 import type { GoogleRevocation } from './revocation'
+import { bi, serverText } from '../i18n.ts'
 
 export { accessToken, deviceToken, needsTokenGate, onUnauthorized } from './auth'
 
@@ -652,58 +653,62 @@ export const api = {
 }
 
 const ERROR_MESSAGES: Record<string, string> = {
-  network_error: '서버에 연결할 수 없어요. 백엔드가 실행 중인지 확인해 주세요.',
-  session_not_found: '세션을 찾을 수 없어요 (삭제되었을 수 있어요).',
-  session_ended: '이미 끝난 세션이라 바꿀 수 없어요. 기록으로만 볼 수 있어요.',
-  invalid_code: '연결 코드가 맞지 않거나 만료되었어요. 대시보드에서 새 코드를 받아 주세요.',
-  device_not_found: '기기를 찾을 수 없어요.',
-  empty_text: '내용을 입력해 주세요.',
-  text_too_long: '발화가 너무 길어요.',
-  turn_limit_reached: '이 대화의 최대 발화 수에 도달했어요. 새 대화를 시작해 주세요.',
-  session_limit_reached: '열린 세션이 너무 많아요. 잠시 후 다시 시도해 주세요.',
-  request_too_large: '요청이 너무 커요.',
-  invalid_request: '입력값이 올바르지 않아요.',
-  unauthorized: '접근 토큰이 필요하거나 올바르지 않아요.',
-  forbidden: '이 화면에서는 할 수 없는 작업이에요.',
-  too_many_attempts: '잘못된 QR·코드 시도가 너무 많아요. 1분 뒤 다시 시도해 주세요.',
-  profile_disabled: '서버에서 프로필 기능이 꺼져 있어요. (TOPICFLOW_ACCESS_TOKEN 설정 필요)',
-  usermodel_conflict: '사용자 모델을 만드는 중이거나 이미 같은 관심사가 있어요.',
-  no_evidence: '다시 분석할 기록이 없어요. Takeout 시청 기록을 다시 올리거나 YouTube 계정을 연결해 주세요.',
-  no_user_model: '사용자 모델이 없어요. 먼저 데이터를 가져와 주세요.',
-  interest_not_allowed: '민감한 주제는 관심사로 추가할 수 없어요.',
-  suggestion_not_found: '이미 지난 추천이에요.',
-  unsupported_file: 'Takeout zip 파일이나 시청 기록 .html 파일을 올려 주세요.',
-  empty_upload: '빈 파일이에요.',
-  no_records: '파일에 읽을 수 있는 기록이 없어요.',
-  too_many_records: '기록이 너무 많아요(최대 30,000개).',
-  live_conversation: '지금 대화를 녹음 중이라 분석을 시작하지 않았어요. 분석은 대화 추천과 서버를 나눠 쓰므로 대화가 끝난 뒤에 해 주세요.',
-  profile_not_found: '프로필을 찾을 수 없어요. 새로고침해 주세요.',
-  too_many_profiles: '프로필은 최대 10개까지 만들 수 있어요.',
-  interest_not_found: '관심사를 찾을 수 없어요. 새로고침해 주세요.',
-  unknown_profile: '프로필을 찾을 수 없어요. 새로고침해 주세요.',
-  profiles_disabled: '서버에서 프로필 기능이 꺼져 있어요. (TOPICFLOW_ACCESS_TOKEN 설정 필요)',
-  too_many_streams: '연결된 화면이 너무 많아요.',
-  oauth_not_configured: 'Google OAuth 클라이언트가 설정되어 있지 않아요 (topicflow/data/client_secret_*.json).',
-  redirect_uri_not_allowed: 'OAuth Redirect URI가 클라이언트 설정과 맞지 않아요.',
-  sync_in_progress: '이미 YouTube 데이터를 읽는 중이에요.',
-  voice_session_not_found: '음성 연결을 찾지 못했어요. 듣기를 다시 시작해 주세요.',
-  voice_not_attached: '먼저 휴대폰에서 듣기를 시작해 주세요.',
-  diarization_off: '서버에서 자동 화자 구분이 꺼져 있어 목소리를 등록할 수 없어요.',
-  join_invalid: 'QR 코드(또는 연결 코드)가 올바르지 않거나 더 이상 쓸 수 없어요. 노트북에서 새 QR을 띄워 주세요.',
-  join_expired: 'QR 코드가 만료되었어요. 노트북에서 "새 QR"을 누르고 다시 스캔해 주세요.',
-  join_used: '이미 사용한 QR 코드예요. 노트북에서 새 QR을 띄워 주세요.',
-  join_session_ended: '이 QR의 대화 세션은 이미 끝났어요.',
-  auth_not_configured: '서버에 접근 토큰(TOPICFLOW_ACCESS_TOKEN)이 없어 휴대폰 권한을 나눌 수 없어요.',
-  other_session: '이 휴대폰은 다른 세션에 연결되어 있어요.',
-  rejoin_required: '이 휴대폰은 다시 연결해야 해요. 노트북의 QR 코드를 스캔해 주세요.',
+  network_error: bi('서버에 연결할 수 없어요. 백엔드가 실행 중인지 확인해 주세요.', "Can't reach the server. Check that the backend is running."),
+  session_not_found: bi('세션을 찾을 수 없어요 (삭제되었을 수 있어요).', 'Session not found (it may have been deleted).'),
+  session_ended: bi('이미 끝난 세션이라 바꿀 수 없어요. 기록으로만 볼 수 있어요.', "This session has ended and can't be changed. It can only be viewed in History."),
+  invalid_code: bi('연결 코드가 맞지 않거나 만료되었어요. 대시보드에서 새 코드를 받아 주세요.', 'The connection code is wrong or expired. Get a new code from the dashboard.'),
+  device_not_found: bi('기기를 찾을 수 없어요.', 'Device not found.'),
+  empty_text: bi('내용을 입력해 주세요.', 'Please enter some text.'),
+  text_too_long: bi('발화가 너무 길어요.', 'The utterance is too long.'),
+  turn_limit_reached: bi('이 대화의 최대 발화 수에 도달했어요. 새 대화를 시작해 주세요.', 'This conversation reached its maximum number of utterances. Please start a new one.'),
+  session_limit_reached: bi('열린 세션이 너무 많아요. 잠시 후 다시 시도해 주세요.', 'Too many sessions are open. Please try again shortly.'),
+  request_too_large: bi('요청이 너무 커요.', 'The request is too large.'),
+  invalid_request: bi('입력값이 올바르지 않아요.', 'The input is not valid.'),
+  unauthorized: bi('접근 토큰이 필요하거나 올바르지 않아요.', 'An access token is required, or it is not valid.'),
+  forbidden: bi('이 화면에서는 할 수 없는 작업이에요.', "This can't be done from this screen."),
+  too_many_attempts: bi('잘못된 QR·코드 시도가 너무 많아요. 1분 뒤 다시 시도해 주세요.', 'Too many wrong QR / code attempts. Try again in a minute.'),
+  profile_disabled: bi('서버에서 프로필 기능이 꺼져 있어요. (TOPICFLOW_ACCESS_TOKEN 설정 필요)', 'Profiles are turned off on the server (TOPICFLOW_ACCESS_TOKEN needed).'),
+  usermodel_conflict: bi('사용자 모델을 만드는 중이거나 이미 같은 관심사가 있어요.', 'The user model is being built, or the same interest already exists.'),
+  no_evidence: bi('다시 분석할 기록이 없어요. Takeout 시청 기록을 다시 올리거나 YouTube 계정을 연결해 주세요.', 'No records to analyse again. Upload the Takeout watch history again or connect a YouTube account.'),
+  no_user_model: bi('사용자 모델이 없어요. 먼저 데이터를 가져와 주세요.', 'No user model yet. Import data first.'),
+  interest_not_allowed: bi('민감한 주제는 관심사로 추가할 수 없어요.', "Sensitive topics can't be added as interests."),
+  suggestion_not_found: bi('이미 지난 추천이에요.', 'That suggestion has already passed.'),
+  unsupported_file: bi('Takeout zip 파일이나 시청 기록 .html 파일을 올려 주세요.', 'Please upload a Takeout zip or a watch history .html file.'),
+  empty_upload: bi('빈 파일이에요.', 'The file is empty.'),
+  no_records: bi('파일에 읽을 수 있는 기록이 없어요.', 'The file has no readable records.'),
+  too_many_records: bi('기록이 너무 많아요(최대 30,000개).', 'Too many records (30,000 at most).'),
+  live_conversation: bi('지금 대화를 녹음 중이라 분석을 시작하지 않았어요. 분석은 대화 추천과 서버를 나눠 쓰므로 대화가 끝난 뒤에 해 주세요.', 'A conversation is being recorded, so the analysis did not start. Analysis shares the server with live suggestions; please run it after the conversation.'),
+  profile_not_found: bi('프로필을 찾을 수 없어요. 새로고침해 주세요.', 'Profile not found. Please refresh.'),
+  too_many_profiles: bi('프로필은 최대 10개까지 만들 수 있어요.', 'You can create up to 10 profiles.'),
+  interest_not_found: bi('관심사를 찾을 수 없어요. 새로고침해 주세요.', 'Interest not found. Please refresh.'),
+  unknown_profile: bi('프로필을 찾을 수 없어요. 새로고침해 주세요.', 'Profile not found. Please refresh.'),
+  profiles_disabled: bi('서버에서 프로필 기능이 꺼져 있어요. (TOPICFLOW_ACCESS_TOKEN 설정 필요)', 'Profiles are turned off on the server (TOPICFLOW_ACCESS_TOKEN needed).'),
+  too_many_streams: bi('연결된 화면이 너무 많아요.', 'Too many screens are connected.'),
+  oauth_not_configured: bi('Google OAuth 클라이언트가 설정되어 있지 않아요 (topicflow/data/client_secret_*.json).', 'The Google OAuth client is not set up (topicflow/data/client_secret_*.json).'),
+  redirect_uri_not_allowed: bi('OAuth Redirect URI가 클라이언트 설정과 맞지 않아요.', 'The OAuth redirect URI does not match the client settings.'),
+  sync_in_progress: bi('이미 YouTube 데이터를 읽는 중이에요.', 'YouTube data is already being read.'),
+  voice_session_not_found: bi('음성 연결을 찾지 못했어요. 듣기를 다시 시작해 주세요.', 'Voice connection not found. Please start listening again.'),
+  voice_not_attached: bi('먼저 휴대폰에서 듣기를 시작해 주세요.', 'Start listening on the phone first.'),
+  diarization_off: bi('서버에서 자동 화자 구분이 꺼져 있어 목소리를 등록할 수 없어요.', "Automatic speaker detection is off on the server, so voices can't be registered."),
+  join_invalid: bi('QR 코드(또는 연결 코드)가 올바르지 않거나 더 이상 쓸 수 없어요. 노트북에서 새 QR을 띄워 주세요.', 'The QR code (or connection code) is invalid or can no longer be used. Show a new QR on the laptop.'),
+  join_expired: bi('QR 코드가 만료되었어요. 노트북에서 "새 QR"을 누르고 다시 스캔해 주세요.', 'The QR code has expired. Press "New QR" on the laptop and scan again.'),
+  join_used: bi('이미 사용한 QR 코드예요. 노트북에서 새 QR을 띄워 주세요.', 'This QR code was already used. Show a new QR on the laptop.'),
+  join_session_ended: bi('이 QR의 대화 세션은 이미 끝났어요.', 'The conversation session of this QR has already ended.'),
+  auth_not_configured: bi('서버에 접근 토큰(TOPICFLOW_ACCESS_TOKEN)이 없어 휴대폰 권한을 나눌 수 없어요.', "The server has no access token (TOPICFLOW_ACCESS_TOKEN), so it can't grant phone access."),
+  other_session: bi('이 휴대폰은 다른 세션에 연결되어 있어요.', 'This phone is connected to another session.'),
+  rejoin_required: bi('이 휴대폰은 다시 연결해야 해요. 노트북의 QR 코드를 스캔해 주세요.', 'This phone needs to reconnect. Scan the QR code on the laptop.'),
 }
+
+/** Shown for an upload over the size limit (413, or caught before sending). */
+export const FILE_TOO_LARGE = bi('파일이 너무 커요. Takeout에서 YouTube의 "기록"만 골라 다시 내보내 주세요.', 'The file is too large. In Takeout, export only YouTube "history" and try again.')
 
 export function errorMessage(err: unknown): string {
   if (err instanceof ApiError) {
-    if (err.status === 413) return '파일이 너무 커요. Takeout에서 YouTube의 "기록"만 골라 다시 내보내 주세요.'
-    return err.serverMessage ?? ERROR_MESSAGES[err.detail] ?? `요청을 처리하지 못했어요. (${err.status})`
+    if (err.status === 413) return FILE_TOO_LARGE
+    if (err.serverMessage) return serverText(err.serverMessage)
+    return ERROR_MESSAGES[err.detail] ?? bi(`요청을 처리하지 못했어요. (${err.status})`, `The request could not be completed. (${err.status})`)
   }
-  return '알 수 없는 오류가 발생했어요.'
+  return bi('알 수 없는 오류가 발생했어요.', 'An unknown error occurred.')
 }
 
 

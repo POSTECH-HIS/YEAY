@@ -5,8 +5,10 @@ import { useCallback, useEffect, useState } from 'react'
 import { api, errorMessage, type SessionRecord, type SessionSummary, type Viewer } from '../../api/client'
 import { cardView, speakerLabel, SOURCE_LABEL, termHash } from '../../term/model'
 import { useConfirm } from '../../hooks/useConfirm'
+import { B, Tx } from '../Tx'
+import { bi, koOf, parts, plain, serverText } from '../../i18n'
 
-const STATUS: Record<SessionSummary['status'], string> = { active: '진행 중', ended: '종료됨', archived: '보관됨' }
+const STATUS: Record<SessionSummary['status'], string> = { active: bi('진행 중', 'Active'), ended: bi('종료됨', 'Ended'), archived: bi('보관됨', 'Archived') }
 
 function when(iso: string | null): string {
   return iso ? new Date(iso).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'
@@ -29,26 +31,29 @@ export function SessionList({ view, onOpen, onResume, refreshKey = 0 }: {
   useEffect(() => {
     void load() // eslint-disable-line react-hooks/set-state-in-effect -- fetch result
   }, [load, refreshKey])
-  if (error) return <div className="alert" role="alert"><span>{error}</span><button type="button" className="btn btn--small" onClick={() => void load()}>다시 시도</button></div>
+  if (error) return <div className="alert" role="alert"><span><Tx>{serverText(error)}</Tx></span><button type="button" className="btn btn--small" onClick={() => void load()}><B ko="다시 시도" en="Try again" /></button></div>
   if (!rows) return <div className="skeleton" aria-busy="true" />
   return (
     <section className={`hist hist--${view}`}>
-      {rows.length === 0 && <p className="ph-hint">아직 기록된 세션이 없어요.</p>}
+      {rows.length === 0 && <p className="ph-hint"><B ko="아직 기록된 세션이 없어요." en="No sessions recorded yet." /></p>}
       <ul className="hist-list">
         {rows.map((r) => (
           <li key={r.id} className={`hist-row ${r.active ? 'is-active' : ''}`}>
             <button type="button" className="hist-row__main" onClick={() => onOpen(r.id)}>
-              <span className="hist-row__title">{r.current_topic ?? '주제 없음'}</span>
+              <span className="hist-row__title">{r.current_topic ?? <Tx>{bi('주제 없음', 'No topic')}</Tx>}</span>
               <span className="hist-row__meta">
-                {when(r.created_at)} · 발화 {r.turn_count} · 추천 {r.recommendation_count} · A {SOURCE_LABEL[r.participants.A?.kind ?? 'none']} / B {SOURCE_LABEL[r.participants.B?.kind ?? 'none']}
+                {when(r.created_at)} · <Tx inline>{bi(
+                  `발화 ${r.turn_count} · 추천 ${r.recommendation_count} · A ${koOf(SOURCE_LABEL[r.participants.A?.kind ?? 'none'])} / B ${koOf(SOURCE_LABEL[r.participants.B?.kind ?? 'none'])}`,
+                  `${r.turn_count} turns · ${r.recommendation_count} suggestions · A ${parts(SOURCE_LABEL[r.participants.A?.kind ?? 'none']).en} / B ${parts(SOURCE_LABEL[r.participants.B?.kind ?? 'none']).en}`,
+                )}</Tx>
               </span>
             </button>
-            <span className={`chip chip--${r.active ? 'live' : r.status}`}>{r.active ? '현재 세션' : STATUS[r.status]}</span>
-            {onResume && r.status === 'active' && !r.active && <button type="button" className="btn btn--small" onClick={() => onResume(r.id)}>이어가기</button>}
+            <span className={`chip chip--${r.active ? 'live' : r.status}`}><Tx inline>{r.active ? bi('현재 세션', 'Current') : STATUS[r.status]}</Tx></span>
+            {onResume && r.status === 'active' && !r.active && <button type="button" className="btn btn--small" onClick={() => onResume(r.id)}><B ko="이어가기" en="Resume" /></button>}
           </li>
         ))}
       </ul>
-      <label className="hist-archived"><input type="checkbox" checked={archived} onChange={(e) => setArchived(e.target.checked)} /> 보관한 세션도 보기</label>
+      <label className="hist-archived"><input type="checkbox" checked={archived} onChange={(e) => setArchived(e.target.checked)} /> <B ko="보관한 세션도 보기" en="Show archived" inline /></label>
     </section>
   )
 }
@@ -87,54 +92,63 @@ export function SessionDetail({ id, viewer, onBack, onChanged }: {
   return (
     <section className="hist-detail">
       {dialog}
-      <button type="button" className="ph-link" onClick={onBack}>← 목록</button>
-      {error && <div className="alert" role="alert"><span>{error}</span></div>}
+      <button type="button" className="ph-link" onClick={onBack}>← <B ko="목록" en="List" inline /></button>
+      {error && <div className="alert" role="alert"><span><Tx>{serverText(error)}</Tx></span></div>}
       {!rec ? <div className="skeleton" aria-busy="true" /> : (
         <>
-          <h2 className="hist-detail__title">세션 기록 <span className={`chip chip--${rec.status}`}>{STATUS[rec.status]}</span></h2>
+          <h2 className="hist-detail__title"><B ko="세션 기록" en="Session record" /> <span className={`chip chip--${rec.status}`}><Tx inline>{STATUS[rec.status]}</Tx></span></h2>
           {viewer === 'operator' && (
             <div className="hist-actions">
               {rec.status === 'active' && <button type="button" className="btn btn--small" disabled={busy}
-                onClick={() => void ask({ title: '이 세션을 끝낼까요?', confirm: '세션 끝내기', body: '끝낸 세션은 더 바꿀 수 없어요.', keeps: ['전사와 추천'] })
-                  .then((ok) => ok && void run(() => api.sharedEnd(id)))}>세션 끝내기</button>}
+                onClick={() => void ask({
+                  title: bi('이 세션을 끝낼까요?', 'End this session?'), confirm: bi('세션 끝내기', 'End session'),
+                  body: bi('끝낸 세션은 더 바꿀 수 없어요.', 'An ended session can’t be changed.'), keeps: [bi('전사와 추천', 'Transcript and suggestions')],
+                })
+                  .then((ok) => ok && void run(() => api.sharedEnd(id)))}><B ko="세션 끝내기" en="End session" /></button>}
               {rec.status !== 'archived' && <button type="button" className="btn btn--small btn--ghost" disabled={busy}
-                onClick={() => void run(() => api.sharedArchive(id))}>보관</button>}
+                onClick={() => void run(() => api.sharedArchive(id))}><B ko="보관" en="Archive" /></button>}
               <button type="button" className="btn btn--small btn--danger" disabled={busy}
                 onClick={() => void ask({
-                  title: '이 세션의 기록을 삭제할까요?', confirm: '기록 삭제', danger: true, body: '서버에서 지우며 되돌릴 수 없어요.',
-                  removes: ['이 세션의 전사', '추천과 그 근거 기록', '이 세션에 연결된 휴대폰의 접근'], keeps: ['두 사람의 관심사 프로필', '다른 세션'],
-                }).then((ok) => ok && void run(() => api.sharedErase(id), onBack))}>기록 삭제</button>
+                  title: bi('이 세션의 기록을 삭제할까요?', 'Delete this session’s record?'), confirm: bi('기록 삭제', 'Delete record'), danger: true,
+                  body: bi('서버에서 지우며 되돌릴 수 없어요.', 'Erased from the server; this can’t be undone.'),
+                  removes: [bi('이 세션의 전사', 'This session’s transcript'), bi('추천과 그 근거 기록', 'Suggestions and their evidence'), bi('이 세션에 연결된 휴대폰의 접근', 'Access of phones joined to it')],
+                  keeps: [bi('두 사람의 관심사 프로필', 'Both interest profiles'), bi('다른 세션', 'Other sessions')],
+                }).then((ok) => ok && void run(() => api.sharedErase(id), onBack))}><B ko="기록 삭제" en="Delete record" /></button>
             </div>
           )}
           <div className="hist-cols">
             <div>
-              <h3>대화 ({rec.turns.length})</h3>
+              <h3><B ko={`대화 (${rec.turns.length})`} en={`Talk (${rec.turns.length})`} /></h3>
               <ol className="hist-turns">
                 {rec.turns.map((t, i) => {
                   const l = speakerLabel(t)
-                  return <li key={t.utterance_id ?? i}><span className={`ph-spk ph-spk--${l.tone}`} title={l.detail}>{l.text}</span> {t.text}</li>
+                  return <li key={t.utterance_id ?? i}><span className={`ph-spk ph-spk--${l.tone}`} title={plain(l.detail)}><Tx inline>{l.text}</Tx></span> {t.text}</li>
                 })}
               </ol>
-              {rec.turns.length === 0 && <p className="ph-hint">발화가 없어요.</p>}
+              {rec.turns.length === 0 && <p className="ph-hint"><B ko="발화가 없어요." en="No turns." /></p>}
             </div>
             <div>
-              <h3>추천 ({rec.recommendations.length})</h3>
+              <h3><B ko={`추천 (${rec.recommendations.length})`} en={`Suggestions (${rec.recommendations.length})`} /></h3>
               <ul className="hist-recs">
                 {rec.recommendations.map((r) => {
                   const c = cardView(r.suggestion)
                   return (
                     <li key={r.id} className={r.status === 'shown' ? 'is-shown' : ''}>
-                      <b>{c.topic}</b> <span className="chip">{c.ownerLabel}</span>
-                      <span className="hist-recs__meta">발화 {r.based_on_turn_count}개 기준 · {when(r.created_at)} · {r.status === 'shown' ? '마지막 추천' : '이전 추천'}
-                        {Object.entries(r.model_versions ?? {}).filter(([, v]) => v.revision != null).map(([sp, v]) => ` · ${sp} 프로필 v${v.revision}`).join('')}</span>
+                      <b>{c.topic}</b> <span className="chip"><Tx inline>{c.ownerLabel}</Tx></span>
+                      <span className="hist-recs__meta"><Tx inline>{bi(
+                        `발화 ${r.based_on_turn_count}개 기준 · ${when(r.created_at)} · ${r.status === 'shown' ? '마지막 추천' : '이전 추천'}`
+                          + Object.entries(r.model_versions ?? {}).filter(([, v]) => v.revision != null).map(([sp, v]) => ` · ${sp} 프로필 v${v.revision}`).join(''),
+                        `from ${r.based_on_turn_count} turns · ${r.status === 'shown' ? 'latest' : 'earlier'}`
+                          + Object.entries(r.model_versions ?? {}).filter(([, v]) => v.revision != null).map(([sp, v]) => ` · ${sp} profile v${v.revision}`).join(''),
+                      )}</Tx></span>
                     </li>
                   )
                 })}
               </ul>
-              {rec.recommendations.length === 0 && <p className="ph-hint">추천이 없어요.</p>}
+              {rec.recommendations.length === 0 && <p className="ph-hint"><B ko="추천이 없어요." en="No suggestions." /></p>}
             </div>
           </div>
-          <p className="ph-small">이 기록은 서버에만 저장돼요 (원본 음성은 저장하지 않아요). 링크: {termHash({ view: viewer === 'phone' ? 'phone' : 'operator', tab: 'history', id })}</p>
+          <p className="ph-small"><B ko="이 기록은 서버에만 저장돼요 (원본 음성은 저장하지 않아요)." en="Stored on the server only (no raw audio)." /> <B ko="링크" en="Link" inline />: {termHash({ view: viewer === 'phone' ? 'phone' : 'operator', tab: 'history', id })}</p>
         </>
       )}
     </section>

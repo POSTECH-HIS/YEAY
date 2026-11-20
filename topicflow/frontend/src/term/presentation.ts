@@ -1,12 +1,13 @@
 // How the phone shows the current suggestions (pure, unit-tested).
 
+import { bi } from '../i18n.ts'
 import type { FlowState } from '../api/client.ts'
 
 export const FLOW_LABEL: Record<FlowState, string> = {
-  warming_up: '대화 시작',
-  needs_help: '대화가 잠시 멈춤',
-  flowing: '대화가 잘 이어지는 중',
-  steady: '대화 중',
+  warming_up: bi('대화 시작', 'Warming up'),
+  needs_help: bi('대화가 잠시 멈춤', 'Lull'),
+  flowing: bi('대화가 잘 이어지는 중', 'Flowing'),
+  steady: bi('대화 중', 'Talking'),
 }
 
 /** How loudly the phone shows the current suggestions: quiet while the conversation flows, highlighted in a lull.

@@ -2,6 +2,7 @@
 // Browser APIs are injected (CaptureEnv) so start/stop/cleanup can be unit-tested without a browser.
 
 import type { WorkletMessage } from './pcmCapture.worklet.ts'
+import { bi } from '../i18n.ts'
 
 export type MicErrorCode = 'permission_denied' | 'no_device' | 'device_busy' | 'insecure_context' | 'unsupported' | 'failed'
 
@@ -47,10 +48,10 @@ export function browserEnv(workletUrl: string): CaptureEnv {
 
 function toMicError(err: unknown): MicError {
   const name = err instanceof Error ? err.name : ''
-  if (name === 'NotAllowedError' || name === 'SecurityError') return new MicError('permission_denied', '마이크 권한이 거부되었어요. 주소창의 사이트 설정에서 마이크를 허용해 주세요.')
-  if (name === 'NotFoundError' || name === 'OverconstrainedError') return new MicError('no_device', '사용할 수 있는 마이크를 찾지 못했어요.')
-  if (name === 'NotReadableError' || name === 'AbortError') return new MicError('device_busy', '마이크를 열 수 없어요. 다른 앱이 사용 중인지 확인해 주세요.')
-  return new MicError('failed', '마이크를 시작하지 못했어요.')
+  if (name === 'NotAllowedError' || name === 'SecurityError') return new MicError('permission_denied', bi('마이크 권한이 거부되었어요. 주소창의 사이트 설정에서 마이크를 허용해 주세요.', "Microphone permission was denied. Allow the microphone in the site settings of the address bar."))
+  if (name === 'NotFoundError' || name === 'OverconstrainedError') return new MicError('no_device', bi('사용할 수 있는 마이크를 찾지 못했어요.', "No usable microphone was found."))
+  if (name === 'NotReadableError' || name === 'AbortError') return new MicError('device_busy', bi('마이크를 열 수 없어요. 다른 앱이 사용 중인지 확인해 주세요.', "Can't open the microphone. Check whether another app is using it."))
+  return new MicError('failed', bi('마이크를 시작하지 못했어요.', "Couldn't start the microphone."))
 }
 
 export class MicCapture {
@@ -73,11 +74,11 @@ export class MicCapture {
   }
 
   async start(callbacks: CaptureCallbacks, options: { deviceId?: string; chunkMs: number }): Promise<CaptureInfo> {
-    if (this.active) throw new MicError('failed', '이미 녹음 중이에요.')
-    if (!this.env.isSecureContext) throw new MicError('insecure_context', '마이크는 localhost 또는 HTTPS 주소에서만 쓸 수 있어요.')
+    if (this.active) throw new MicError('failed', bi('이미 녹음 중이에요.', "Already recording."))
+    if (!this.env.isSecureContext) throw new MicError('insecure_context', bi('마이크는 localhost 또는 HTTPS 주소에서만 쓸 수 있어요.', "The microphone only works on localhost or an HTTPS address."))
     this.callbacks = callbacks
     const gen = this.generation
-    const stoppedMeanwhile = () => new MicError('failed', '마이크 시작이 취소되었어요.')
+    const stoppedMeanwhile = () => new MicError('failed', bi('마이크 시작이 취소되었어요.', "Starting the microphone was cancelled."))
     try {
       const stream = await this.env.getUserMedia({
         audio: {
@@ -123,7 +124,7 @@ export class MicCapture {
       if (gen !== this.generation) throw stoppedMeanwhile()
     } catch (err) {
       await this.stop()
-      throw err instanceof MicError ? err : new MicError('unsupported', '이 브라우저에서 오디오 처리를 시작하지 못했어요(AudioWorklet).')
+      throw err instanceof MicError ? err : new MicError('unsupported', bi('이 브라우저에서 오디오 처리를 시작하지 못했어요(AudioWorklet).', "Couldn't start audio processing in this browser (AudioWorklet)."))
     }
     const track = this.stream.getAudioTracks()[0]
     track.onended = () => {

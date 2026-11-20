@@ -7,6 +7,7 @@ import workletUrl from '../audio/pcmCapture.worklet.ts?worker&url'
 import { MicCapture, MicError, browserEnv } from '../audio/micCapture'
 import { LiveVoiceClient, liveVoiceUrl, type Language, type ServerEvent } from '../voice/liveVoiceClient'
 import { applyTranscript, type Utterance } from '../voice/transcript'
+import { bi, serverText } from '../i18n.ts'
 
 export const CHUNK_MS = 40
 
@@ -35,7 +36,7 @@ export function useLiveVoice(onFinal?: () => void) {
         setUtterances([])
         break
       case 'session.error':
-        if (e.fatal) setError(e.message)
+        if (e.fatal) setError(serverText(e.message))
         break
       case 'session.stopped':
         clientRef.current?.close()
@@ -72,7 +73,7 @@ export function useLiveVoice(onFinal?: () => void) {
     } catch {
       clientRef.current = null
       setConn('disconnected')
-      setError('음성 서버(WebSocket)에 연결하지 못했어요. 백엔드와 포트 포워딩을 확인해 주세요.')
+      setError(bi('음성 서버(WebSocket)에 연결하지 못했어요. 백엔드와 포트 포워딩을 확인해 주세요.', "Couldn't connect to the voice server (WebSocket). Check the backend and port forwarding."))
     }
   }, [handleEvent, stopMicOnly])
 
@@ -92,7 +93,7 @@ export function useLiveVoice(onFinal?: () => void) {
           onEnded: () => {
             micRef.current = null
             setMic('off')
-            setError('마이크 연결이 끊겼어요(장치 분리 또는 권한 해제).')
+            setError(bi('마이크 연결이 끊겼어요(장치 분리 또는 권한 해제).', 'The microphone was disconnected (device removed or permission revoked).'))
             clientRef.current?.stop()
           },
         },
@@ -103,7 +104,7 @@ export function useLiveVoice(onFinal?: () => void) {
       if (micRef.current !== capture) return // stopped (disconnect, unmount) while starting: nothing to report
       micRef.current = null
       setMic('off')
-      setError(err instanceof MicError ? err.message : '마이크를 시작하지 못했어요.')
+      setError(err instanceof MicError ? err.message : bi('마이크를 시작하지 못했어요.', "Couldn't start the microphone."))
     }
   }, [connect])
 

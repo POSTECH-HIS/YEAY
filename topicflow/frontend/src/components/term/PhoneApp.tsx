@@ -16,8 +16,13 @@ import { useSharedSession, type Connection } from '../../hooks/useSharedSession'
 import { cardView, deviceLabel, enrollmentDone, LIVE_STATUS_LABEL, phoneGuide, speakerLabel, stableCards, termHash, type CardView, type TermRoute } from '../../term/model'
 import { FLOW_LABEL, presentation } from '../../term/presentation'
 import { SessionDetail } from './SessionHistory'
+import { B, Tx } from '../Tx'
+import { bi, koOf, parts, plain, serverText } from '../../i18n'
 
-const CONN: Record<Connection, string> = { idle: '오프라인', connecting: '연결 중', live: '실시간', reconnecting: '다시 연결 중', gone: '세션 없음' }
+const CONN: Record<Connection, string> = {
+  idle: bi('오프라인', 'Offline'), connecting: bi('연결 중', 'Connecting'), live: bi('실시간', 'Live'),
+  reconnecting: bi('다시 연결 중', 'Reconnecting'), gone: bi('세션 없음', 'No session'),
+}
 
 // ---------------------------------------------------------------- joining (QR code, or the 6-digit fallback)
 
@@ -46,7 +51,7 @@ export function JoinScreen({ token }: { token: string }) {
   if (error) return <ScanPrompt reason={error} />
   return (
     <main className="ph ph--center" aria-busy="true">
-      <h1 className="ph-title">대화에 연결하는 중…</h1>
+      <h1 className="ph-title"><B ko="대화에 연결하는 중…" en="Joining…" /></h1>
       <div className="skeleton" />
     </main>
   )
@@ -68,20 +73,20 @@ export function ScanPrompt({ reason }: { reason?: string | null }) {
   }
   return (
     <main className="ph ph--center">
-      <h1 className="ph-title">노트북 화면의 QR 코드를 스캔하세요</h1>
-      {reason && <p className="ph-error" role="alert">{reason}</p>}
+      <h1 className="ph-title"><B ko="노트북 화면의 QR 코드를 스캔하세요" en="Scan the QR code on the laptop" /></h1>
+      {reason && <p className="ph-error" role="alert"><Tx>{serverText(reason)}</Tx></p>}
       <ol className="ph-steps">
-        <li>노트북 대시보드에서 <b>휴대폰 연결</b>을 누르면 QR 코드가 나와요.</li>
-        <li>휴대폰 카메라로 QR 코드를 비추고, 뜨는 링크를 여세요.</li>
-        <li>바로 대화 화면이 열려요. 주소를 입력할 필요가 없어요.</li>
+        <li><B ko={<>노트북 대시보드에서 <b>휴대폰 연결</b>을 누르면 QR 코드가 나와요.</>} en="On the laptop, tap Connect phone to show a QR code." /></li>
+        <li><B ko="휴대폰 카메라로 QR 코드를 비추고, 뜨는 링크를 여세요." en="Point the camera at it and open the link." /></li>
+        <li><B ko="바로 대화 화면이 열려요. 주소를 입력할 필요가 없어요." en="The talk screen opens. No address to type." /></li>
       </ol>
       <details className="ph-fallback">
-        <summary>카메라를 쓸 수 없나요? 6자리 코드로 연결</summary>
-        <p className="ph-hint">QR 코드 아래에 보이는 6자리 숫자를 입력하세요.</p>
+        <summary><B ko="카메라를 쓸 수 없나요? 6자리 코드로 연결" en="No camera? Use the 6-digit code" inline /></summary>
+        <p className="ph-hint"><B ko="QR 코드 아래에 보이는 6자리 숫자를 입력하세요." en="Enter the 6 digits under the QR code." /></p>
         <input className="ph-code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} placeholder="000000"
-          onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} aria-label="연결 코드" />
-        <button type="button" className="ph-primary" disabled={code.length !== 6 || busy} onClick={() => void byCode()}>연결</button>
-        {error && <p className="ph-error" role="alert">{error}</p>}
+          onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} aria-label={plain(bi('연결 코드', 'Join code'))} />
+        <button type="button" className="ph-primary" disabled={code.length !== 6 || busy} onClick={() => void byCode()}><B ko="연결" en="Connect" /></button>
+        {error && <p className="ph-error" role="alert"><Tx>{serverText(error)}</Tx></p>}
       </details>
     </main>
   )
@@ -96,21 +101,21 @@ function WhySheet({ c, onClose }: { c: CardView; onClose: () => void }) {
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
   return (
-    <div className="sheet" role="dialog" aria-modal="true" aria-label={`왜 '${c.topic}'?`}>
-      <button type="button" className="sheet__backdrop" aria-label="닫기" onClick={onClose} />
+    <div className="sheet" role="dialog" aria-modal="true" aria-label={plain(bi(`왜 '${c.topic}'?`, `Why '${c.topic}'?`))}>
+      <button type="button" className="sheet__backdrop" aria-label={plain(bi('닫기', 'Close'))} onClick={onClose} />
       <div className="sheet__panel">
         <div className="sheet__grip" aria-hidden />
         <h2 className="sheet__title">{c.topic}</h2>
-        <p className="sheet__lead">{c.explanation}</p>
-        {c.partner && <p className="ph-partner">{c.partner}</p>}
+        <p className="sheet__lead"><Tx>{c.explanation}</Tx></p>
+        {c.partner && <p className="ph-partner"><Tx>{c.partner}</Tx></p>}
         {c.turns.length > 0 && (
           <>
-            <h3 className="sheet__h">대화에서</h3>
+            <h3 className="sheet__h"><B ko="대화에서" en="From the talk" /></h3>
             <ul className="ph-quotes">{c.turns.map((t) => <li key={t.n}><b>{t.speaker}</b> {t.text}</li>)}</ul>
           </>
         )}
-        {c.owner && !c.redacted && <p className="ph-small">관심사의 근거(YouTube 기록)는 노트북 화면에서만 보여요.</p>}
-        <button type="button" className="ph-link sheet__close" onClick={onClose}>닫기</button>
+        {c.owner && !c.redacted && <p className="ph-small"><B ko="관심사의 근거(YouTube 기록)는 노트북 화면에서만 보여요." en="Interest evidence (YouTube) shows on the laptop only." /></p>}
+        <button type="button" className="ph-link sheet__close" onClick={onClose}><B ko="닫기" en="Close" /></button>
       </div>
     </div>
   )
@@ -178,7 +183,7 @@ function LiveConversation({ sessionId, health, label }: { sessionId: string; hea
 
   const leave = async () => {
     setMenu(false)
-    if (!window.confirm('이 휴대폰의 연결을 끊을까요? 대화 기록은 남고, 다시 쓰려면 QR 코드를 스캔해야 해요.')) return
+    if (!window.confirm(plain(bi('이 휴대폰의 연결을 끊을까요? 대화 기록은 남고, 다시 쓰려면 QR 코드를 스캔해야 해요.', 'Disconnect this phone? The history stays; scan the QR code to use it again.')))) return
     await stopMic()
     await api.mobileLeave().catch(() => undefined)
     deviceToken.set(null)
@@ -189,7 +194,9 @@ function LiveConversation({ sessionId, health, label }: { sessionId: string; hea
     return (
       <main className="ph" aria-busy="true">
         <div className="skeleton skeleton--title" /><div className="skeleton" /><div className="skeleton" />
-        <p className="ph-hint">{sh.connection === 'reconnecting' ? '서버에 다시 연결하는 중이에요…' : sh.connection === 'gone' ? '이 세션은 삭제되었어요. 노트북의 QR 코드를 다시 스캔해 주세요.' : '세션을 불러오는 중…'}</p>
+        <p className="ph-hint"><Tx>{sh.connection === 'reconnecting' ? bi('서버에 다시 연결하는 중이에요…', 'Reconnecting…')
+          : sh.connection === 'gone' ? bi('이 세션은 삭제되었어요. 노트북의 QR 코드를 다시 스캔해 주세요.', 'This session was deleted. Scan the laptop’s QR code again.')
+            : bi('세션을 불러오는 중…', 'Loading session…')}</Tx></p>
       </main>
     )
   }
@@ -198,52 +205,55 @@ function LiveConversation({ sessionId, health, label }: { sessionId: string; hea
     <main className="ph">
       <header className="ph-top">
         <span className={`ph-dot ph-dot--${sh.connection}`} aria-hidden />
-        <span className="ph-top__status" aria-live="polite">{LIVE_STATUS_LABEL[s.live_status]} · {CONN[sh.connection]}</span>
-        <span className="ph-top__parts" aria-label="개인화 상태">
-          {s.condition === 'context_only' ? <span className="chip" title="관심사를 쓰지 않고 대화만으로 추천해요">대화만으로 추천</span>
+        <span className="ph-top__status" aria-live="polite"><Tx inline>{bi(`${koOf(LIVE_STATUS_LABEL[s.live_status])} · ${koOf(CONN[sh.connection])}`, `${parts(LIVE_STATUS_LABEL[s.live_status]).en} · ${parts(CONN[sh.connection]).en}`)}</Tx></span>
+        <span className="ph-top__parts" aria-label={plain(bi('개인화 상태', 'Personalisation'))}>
+          {s.condition === 'context_only' ? <span className="chip" title={plain(bi('관심사를 쓰지 않고 대화만으로 추천해요', 'Suggests from the talk only, without interests'))}><B ko="대화만으로 추천" en="Talk only" inline /></span>
             : (['A', 'B'] as Speaker[]).map((sp) => {
               const p = s.participants?.[sp]
-              const text = !p || p.kind === 'none' ? '관심사 없음' : '관심사 사용'
-              return <span key={sp} className={`chip ${p && p.kind !== 'none' ? 'chip--live' : ''}`} title={p?.note}>{sp} {text}</span>
+              const text = !p || p.kind === 'none' ? bi('관심사 없음', 'no interests') : bi('관심사 사용', 'interests')
+              return <span key={sp} className={`chip ${p && p.kind !== 'none' ? 'chip--live' : ''}`} title={p?.note ? plain(serverText(p.note)) : undefined}>{sp} <Tx inline>{text}</Tx></span>
             })}
         </span>
-        <button type="button" className="ph-icon" aria-label="세션 메뉴" aria-expanded={menu} onClick={() => setMenu((m) => !m)}>⋯</button>
+        <button type="button" className="ph-icon" aria-label={plain(bi('세션 메뉴', 'Session menu'))} aria-expanded={menu} onClick={() => setMenu((m) => !m)}>⋯</button>
       </header>
       {menu && (
         <div className="ph-menu" role="menu">
-          <p className="ph-small">{label ?? '이 휴대폰'} · 세션 {s.session_id.slice(0, 8)} · {new Date(s.created_at).toLocaleString('ko-KR')} 시작. 새로고침해도 같은 세션이에요.</p>
-          <button type="button" role="menuitem" onClick={() => void leave()}>이 휴대폰 연결 끊기</button>
+          <p className="ph-small">{label ?? <B ko="이 휴대폰" en="This phone" inline />} · <Tx>{bi(
+            `세션 ${s.session_id.slice(0, 8)} · ${new Date(s.created_at).toLocaleString('ko-KR')} 시작. 새로고침해도 같은 세션이에요.`,
+            `Session ${s.session_id.slice(0, 8)}. Reloading keeps the same session.`,
+          )}</Tx></p>
+          <button type="button" role="menuitem" onClick={() => void leave()}><B ko="이 휴대폰 연결 끊기" en="Disconnect this phone" /></button>
         </div>
       )}
-      {over && s.status !== 'active' && <p className="ph-error" role="status">이 대화는 노트북에서 끝났어요. 새 대화에 참여하려면 노트북의 새 QR 코드를 스캔하세요.</p>}
+      {over && s.status !== 'active' && <p className="ph-error" role="status"><B ko="이 대화는 노트북에서 끝났어요. 새 대화에 참여하려면 노트북의 새 QR 코드를 스캔하세요." en="Ended on the laptop. Scan its new QR code to join a new talk." /></p>}
 
-      <p className="ph-guide" role="status">{guide}</p>
+      <p className="ph-guide" role="status"><Tx>{guide}</Tx></p>
 
-      <section className="ph-now" aria-label="현재 대화">
-        <span className="ph-small">지금 이야기</span>
-        <strong className="ph-topic">{topic ?? '아직 없음'}</strong>
+      <section className="ph-now" aria-label={plain(bi('현재 대화', 'Current talk'))}>
+        <span className="ph-small"><B ko="지금 이야기" en="Current topic" inline /></span>
+        <strong className="ph-topic">{topic ?? <Tx>{bi('아직 없음', 'None yet')}</Tx>}</strong>
         <span className="ph-context">
-          {s.flow && <span className={`chip chip--flow-${s.flow.state}`}>{FLOW_LABEL[s.flow.state]}</span>}
+          {s.flow && <span className={`chip chip--flow-${s.flow.state}`}><Tx inline>{FLOW_LABEL[s.flow.state]}</Tx></span>}
           {recentTopics.map((t) => <span key={t} className="chip">{t}</span>)}
         </span>
       </section>
 
-      {listening && <p className={`ph-partial ${partial?.text ? '' : 'is-empty'}`} aria-live="off">{partial?.text || (lastTurns.length ? '' : '말하면 여기에 글자로 보여요')}</p>}
+      {listening && <p className={`ph-partial ${partial?.text ? '' : 'is-empty'}`} aria-live="off">{partial?.text || (lastTurns.length ? '' : <Tx>{bi('말하면 여기에 글자로 보여요', 'Speech shows here as text')}</Tx>)}</p>}
 
-      <section className={`ph-cards ph-cards--${mode}`} aria-label="추천 주제">
+      <section className={`ph-cards ph-cards--${mode}`} aria-label={plain(bi('추천 주제', 'Suggested topics'))}>
         {cards.length === 0 ? (
-          <p className="ph-hint">{s.recommendation?.message ?? '대화가 이어지면 이야깃거리가 여기에 떠요.'}</p>
+          <p className="ph-hint"><Tx>{s.recommendation?.message ? serverText(s.recommendation.message) : bi('대화가 이어지면 이야깃거리가 여기에 떠요.', 'Topics appear here as you talk.')}</Tx></p>
         ) : (
           <>
-            {mode === 'highlight' && <p className="ph-nudge">이런 이야기는 어때요?</p>}
+            {mode === 'highlight' && <p className="ph-nudge"><B ko="이런 이야기는 어때요?" en="How about these?" /></p>}
             <ul>
               {cards.map((c) => (
                 <li key={c.id ?? c.topic} className={`ph-card ${c.owner ? `ph-card--${c.owner}` : 'ph-card--conv'} ${fresh.has(c.id ?? c.topic) ? 'is-new' : ''}`}>
                   <span className="ph-card__topic">{c.topic}</span>
                   <span className="ph-card__meta">
-                    <span className="chip">{c.ownerLabel}</span>
+                    <span className="chip"><Tx inline>{c.ownerLabel}</Tx></span>
                   </span>
-                  <button type="button" className="ph-card__why" onClick={() => setWhy(c)} aria-label={`'${c.topic}'를 추천한 이유`}>왜?</button>
+                  <button type="button" className="ph-card__why" onClick={() => setWhy(c)} aria-label={plain(bi(`'${c.topic}'를 추천한 이유`, `Why '${c.topic}'`))}><B ko="왜?" en="Why?" /></button>
                 </li>
               ))}
             </ul>
@@ -253,42 +263,42 @@ function LiveConversation({ sessionId, health, label }: { sessionId: string; hea
 
       {(sh.error || v.error) && (
         <div className="alert" role="alert">
-          <span>{sh.error ?? v.error}</span>
-          <button type="button" className="alert__close" onClick={() => { sh.dismissError(); v.dismissError() }} aria-label="닫기">×</button>
+          <span><Tx>{serverText(sh.error ?? v.error)}</Tx></span>
+          <button type="button" className="alert__close" onClick={() => { sh.dismissError(); v.dismissError() }} aria-label={plain(bi('닫기', 'Close'))}>×</button>
         </div>
       )}
-      {!secure && <p className="ph-error">이 주소에서는 브라우저가 마이크를 막아요 (https 또는 http://localhost 필요). 노트북의 QR 주소 설정(MOBILE_BASE_URL)을 확인해 주세요.</p>}
+      {!secure && <p className="ph-error"><B ko="이 주소에서는 브라우저가 마이크를 막아요 (https 또는 http://localhost 필요). 노트북의 QR 주소 설정(MOBILE_BASE_URL)을 확인해 주세요." en="The browser blocks the mic here (needs https or http://localhost). Check MOBILE_BASE_URL on the laptop." /></p>}
 
       {showEnroll && (
-        <section className="ph-enroll" aria-label="목소리 등록">
-          <p className="ph-small">처음 한 번만: 각자 몇 초씩 말하면 이후 발화는 자동으로 A·B로 구분돼요.</p>
+        <section className="ph-enroll" aria-label={plain(bi('목소리 등록', 'Voice enrolment'))}>
+          <p className="ph-small"><B ko="처음 한 번만: 각자 몇 초씩 말하면 이후 발화는 자동으로 A·B로 구분돼요." en="Once: each speaks a few seconds, then turns are split into A·B." /></p>
           <div className="ph-seg">
             {(['A', 'B'] as Speaker[]).map((p) => (
               <button key={p} type="button" className={enrolled.includes(p) ? 'is-on' : ''} disabled={!!enrolling || sh.busy} onClick={() => void sh.enroll(p)}>
-                {enrolled.includes(p) ? `${p} 등록됨 ✓` : enrolling === p ? `${p} 듣는 중…` : `${p} 목소리 등록`}
+                <Tx>{enrolled.includes(p) ? bi(`${p} 등록됨 ✓`, `${p} enrolled ✓`) : enrolling === p ? bi(`${p} 듣는 중…`, `${p} listening…`) : bi(`${p} 목소리 등록`, `Enrol ${p}`)}</Tx>
               </button>
             ))}
           </div>
-          {voice?.enrollment.message && <p className={voice.enrollment.status === 'failed' ? 'ph-error' : 'ph-small'}>{voice.enrollment.message}</p>}
+          {voice?.enrollment.message && <p className={voice.enrollment.status === 'failed' ? 'ph-error' : 'ph-small'}><Tx>{serverText(voice.enrollment.message)}</Tx></p>}
         </section>
       )}
 
       {lastTurns.length > 0 && (
-        <ol className="ph-transcript" aria-label="최근 발화 (자동 전사·자동 화자 구분)">
+        <ol className="ph-transcript" aria-label={plain(bi('최근 발화 (자동 전사·자동 화자 구분)', 'Recent turns (auto transcript & speakers)'))}>
           {lastTurns.map((t, i) => {
             const l = speakerLabel(t)
-            return <li key={t.utterance_id ?? i}><span className={`ph-spk ph-spk--${l.tone}`} title={l.detail}>{l.text}</span> {t.text}</li>
+            return <li key={t.utterance_id ?? i}><span className={`ph-spk ph-spk--${l.tone}`} title={plain(l.detail)}><Tx inline>{l.text}</Tx></span> {t.text}</li>
           })}
         </ol>
       )}
 
       <div className="ph-bar">
         {listening ? (
-          <button type="button" className="ph-mic is-on" onClick={() => void v.stopMic()}>❚❚ 일시정지</button>
+          <button type="button" className="ph-mic is-on" onClick={() => void v.stopMic()}>❚❚ <B ko="일시정지" en="Pause" inline /></button>
         ) : (
           <button type="button" className="ph-mic" onClick={() => void v.startMic()}
             disabled={s.status !== 'active' || v.mic === 'starting' || health?.voice !== true || !secure}>
-            {s.live_status === 'paused' ? '● 대화 이어가기' : '● 대화 시작'}
+            ● {s.live_status === 'paused' ? <B ko="대화 이어가기" en="Resume talking" inline /> : <B ko="대화 시작" en="Start talking" inline />}
           </button>
         )}
       </div>
@@ -307,27 +317,27 @@ export function PhoneApp({ route, go, health }: { route: TermRoute; go: (h: stri
   return (
     <div className="app app--phone">
       {m.state === 'loading' ? (
-        <main className="ph" aria-busy="true"><div className="skeleton skeleton--title" /><p className="ph-hint">연결을 확인하는 중…</p></main>
+        <main className="ph" aria-busy="true"><div className="skeleton skeleton--title" /><p className="ph-hint"><B ko="연결을 확인하는 중…" en="Checking connection…" /></p></main>
       ) : m.state === 'error' ? (
         <main className="ph ph--center">
-          <h1 className="ph-title">서버에 연결할 수 없어요</h1>
-          <p className="ph-hint">{m.error} 휴대폰의 연결(USB adb reverse 또는 네트워크)을 확인해 주세요.</p>
-          <button type="button" className="ph-primary" onClick={() => void m.check()}>다시 시도</button>
+          <h1 className="ph-title"><B ko="서버에 연결할 수 없어요" en="Can’t reach the server" /></h1>
+          <p className="ph-hint"><Tx>{serverText(m.error)}</Tx> <B ko="휴대폰의 연결(USB adb reverse 또는 네트워크)을 확인해 주세요." en="Check the phone’s link (USB adb reverse or network)." /></p>
+          <button type="button" className="ph-primary" onClick={() => void m.check()}><B ko="다시 시도" en="Try again" /></button>
         </main>
       ) : m.state === 'none' || !m.sessionId ? (
-        <ScanPrompt reason={m.me?.role === 'mobile' ? '이 휴대폰은 다시 연결해야 해요.' : null} />
+        <ScanPrompt reason={m.me?.role === 'mobile' ? bi('이 휴대폰은 다시 연결해야 해요.', 'This phone needs to reconnect.') : null} />
       ) : tab === 'history' ? (
         <main className="ph">
-          <h1 className="ph-title">이 대화의 기록</h1>
+          <h1 className="ph-title"><B ko="이 대화의 기록" en="This talk’s history" /></h1>
           <SessionDetail id={m.sessionId} viewer="phone" onBack={() => nav('live')} />
         </main>
       ) : (
         <LiveConversation key={m.sessionId} sessionId={m.sessionId} health={health} label={m.me?.label ?? null} />
       )}
       {m.state === 'ready' && m.sessionId && (
-        <nav className="tabbar" aria-label="화면">
-          {([['live', '대화'], ['history', '기록']] as const).map(([t, label]) => (
-            <button key={t} type="button" className={tab === t ? 'is-on' : ''} aria-current={tab === t ? 'page' : undefined} onClick={() => nav(t)}>{label}</button>
+        <nav className="tabbar" aria-label={plain(bi('화면', 'Screens'))}>
+          {([['live', '대화', 'Talk'], ['history', '기록', 'History']] as const).map(([t, ko, en]) => (
+            <button key={t} type="button" className={tab === t ? 'is-on' : ''} aria-current={tab === t ? 'page' : undefined} onClick={() => nav(t)}><B ko={ko} en={en} /></button>
           ))}
         </nav>
       )}

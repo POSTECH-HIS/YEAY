@@ -1,6 +1,7 @@
 // Pure view logic for the term-project screens (phone + operator). Everything here is derived from the shared session
 // state the server sent; nothing is invented or animated without data.
 
+import { bi, koOf, parts as biParts } from '../i18n.ts'
 import type { DataSourceKind, LiveStatus, SharedSession, Speaker, Suggestion, Turn, Validation, VoiceLinkState } from '../api/client'
 
 // ---- event stream (text/event-stream read with fetch) ----
@@ -41,22 +42,24 @@ export function newer(current: SharedSession | null, next: SharedSession): boole
 // ---- labels ----
 
 export const SOURCE_LABEL: Record<DataSourceKind, string> = {
-  live: '계정 연결',
-  imported: '프로필',
-  cached: '저장된 계정 기록',
-  none: '데이터 없음',
+  live: bi('계정 연결', 'Linked account'),
+  imported: bi('프로필', 'Profile'),
+  cached: bi('저장된 계정 기록', 'Saved account data'),
+  none: bi('데이터 없음', 'No data'),
 }
 
 export const LIVE_STATUS_LABEL: Record<LiveStatus, string> = {
-  created: '준비 전',
-  ready: '대화 준비 완료',
-  recording: '듣는 중',
-  paused: '일시정지',
-  ended: '종료됨',
-  archived: '보관됨',
+  created: bi('준비 전', 'Not ready'),
+  ready: bi('대화 준비 완료', 'Ready to talk'),
+  recording: bi('듣는 중', 'Listening'),
+  paused: bi('일시정지', 'Paused'),
+  ended: bi('종료됨', 'Ended'),
+  archived: bi('보관됨', 'Archived'),
 }
 
-export const VALIDATION_LABEL: Record<Validation, string> = { confirmed: '맞아요', rejected: '아니에요', unsure: '잘 모르겠어요' }
+export const VALIDATION_LABEL: Record<Validation, string> = {
+  confirmed: bi('맞아요', "That's me"), rejected: bi('아니에요', 'Not me'), unsure: bi('잘 모르겠어요', 'Not sure'),
+}
 
 // ---- routes ----
 // phone:    #phone (대화) · #phone/history (this phone's session only) · #join=<token> (QR link, replaced at once)
@@ -111,12 +114,15 @@ export function cardView(s: Suggestion): CardView {
   const p = s.provenance
   const it = p?.verified.interest ?? null
   const owner = (it?.participant ?? null) as Speaker | null
-  const ownerLabel = !it ? '대화에서' : it.redacted ? `${owner}의 관심사 (비공개)` : `${owner}의 관심사`
+  const ownerLabel = !it
+    ? bi('대화에서', 'From the conversation')
+    : it.redacted ? bi(`${owner}의 관심사 (비공개)`, `${owner}'s interest (private)`) : bi(`${owner}의 관심사`, `${owner}'s interest`)
   const other = owner === 'A' ? 'B' : 'A'
   const partner = it?.partner_link
     ? it.partner_link.kind === 'same'
-      ? `${other}도 '${it.partner_link.partner_interest}'에 관심이 있어요`
-      : `${other}의 '${it.partner_link.partner_interest}'와 연결돼요 (${it.partner_link.bridge ?? ''})`
+      ? bi(`${other}도 '${it.partner_link.partner_interest}'에 관심이 있어요`, `${other} is also into '${it.partner_link.partner_interest}'`)
+      : bi(`${other}의 '${it.partner_link.partner_interest}'와 연결돼요 (${it.partner_link.bridge ?? ''})`,
+        `Links to ${other}'s '${it.partner_link.partner_interest}' (${it.partner_link.bridge ?? ''})`)
     : null
   return {
     id: s.id,
@@ -124,7 +130,7 @@ export function cardView(s: Suggestion): CardView {
     owner,
     ownerLabel,
     sourceKind: it?.data_source ?? null,
-    explanation: s.explanation ?? '지금 대화에서 이어지는 주제예요.',
+    explanation: s.explanation ?? bi('지금 대화에서 이어지는 주제예요.', 'Follows from the current conversation.'),
     turns: p?.verified.conversation ?? [],
     partner,
     redacted: !!it?.redacted,
@@ -154,18 +160,28 @@ export interface ProgressStep {
 export function progressSteps(s: SharedSession | null): ProgressStep[] {
   const parts = s?.participants
   const bound = parts ? (['A', 'B'] as Speaker[]).filter((k) => parts[k].kind !== 'none') : []
-  const kinds = parts ? (['A', 'B'] as Speaker[]).map((k) => `${k}: ${SOURCE_LABEL[parts[k].kind]}`).join(' · ') : '—'
+  const kinds = parts
+    ? bi(
+      (['A', 'B'] as Speaker[]).map((k) => `${k}: ${koOf(SOURCE_LABEL[parts[k].kind])}`).join(' · '),
+      (['A', 'B'] as Speaker[]).map((k) => `${k}: ${biParts(SOURCE_LABEL[parts[k].kind]).en}`).join(' · '),
+    )
+    : '—'
   const links = (s?.pair ?? []).filter((c) => c.kind !== 'category')
   const personal = (s?.suggestions ?? []).filter((x) => x.provenance?.verified.interest)
   const topic = s?.context?.current_topic ?? s?.current_topic ?? null
   return [
-    { key: 'profiles', label: '관심사 프로필 준비', done: bound.length > 0, detail: bound.length ? `${bound.join(', ')} 연결됨` : '연결된 프로필 없음' },
-    { key: 'sources', label: '데이터 출처 표시', done: !!parts, detail: kinds },
-    { key: 'transcript', label: '대화 전사', done: (s?.turns.length ?? 0) > 0, detail: `${s?.turns.length ?? 0}개 발화` },
-    { key: 'topic', label: '현재 주제', done: !!topic, detail: topic ?? '아직 없음' },
-    { key: 'connections', label: '공통·연결 관심사', done: links.length > 0, detail: links.length ? links.slice(0, 2).map((c) => `${c.a_name ?? '?'}↔${c.b_name ?? '?'}`).join(', ') : '없음' },
-    { key: 'suggestions', label: '개인화 추천', done: personal.length > 0, detail: `${s?.suggestions.length ?? 0}개 중 관심사 기반 ${personal.length}개` },
-    { key: 'evidence', label: '추천 근거', done: (s?.suggestions ?? []).some((x) => (x.provenance?.verified.conversation.length ?? 0) > 0), detail: '휴대폰 카드의 “왜?”' },
+    { key: 'profiles', label: bi('관심사 프로필 준비', 'Interest profiles'), done: bound.length > 0,
+      detail: bound.length ? bi(`${bound.join(', ')} 연결됨`, `${bound.join(', ')} linked`) : bi('연결된 프로필 없음', 'No profile linked') },
+    { key: 'sources', label: bi('데이터 출처 표시', 'Data sources shown'), done: !!parts, detail: kinds },
+    { key: 'transcript', label: bi('대화 전사', 'Transcript'), done: (s?.turns.length ?? 0) > 0,
+      detail: bi(`${s?.turns.length ?? 0}개 발화`, `${s?.turns.length ?? 0} turns`) },
+    { key: 'topic', label: bi('현재 주제', 'Current topic'), done: !!topic, detail: topic ?? bi('아직 없음', 'None yet') },
+    { key: 'connections', label: bi('공통·연결 관심사', 'Shared & linked interests'), done: links.length > 0,
+      detail: links.length ? links.slice(0, 2).map((c) => `${c.a_name ?? '?'}↔${c.b_name ?? '?'}`).join(', ') : bi('없음', 'None') },
+    { key: 'suggestions', label: bi('개인화 추천', 'Personal suggestions'), done: personal.length > 0,
+      detail: bi(`${s?.suggestions.length ?? 0}개 중 관심사 기반 ${personal.length}개`, `${personal.length} of ${s?.suggestions.length ?? 0} from interests`) },
+    { key: 'evidence', label: bi('추천 근거', 'Evidence'), done: (s?.suggestions ?? []).some((x) => (x.provenance?.verified.conversation.length ?? 0) > 0),
+      detail: bi('휴대폰 카드의 “왜?”', '“Why?” on the phone cards') },
   ]
 }
 
@@ -189,7 +205,7 @@ export function linkMarks(s: SharedSession | null): { turn: number; owner: Speak
   for (const x of s?.suggestions ?? []) {
     const it = x.provenance?.verified.interest
     if (!it?.participant) continue
-    for (const t of it.connection.matched_turns) out.push({ turn: t, owner: it.participant, name: it.name ?? '비공개' })
+    for (const t of it.connection.matched_turns) out.push({ turn: t, owner: it.participant, name: it.name ?? bi('비공개', 'Private') })
   }
   return out
 }
@@ -197,24 +213,31 @@ export function linkMarks(s: SharedSession | null): { turn: number; owner: Speak
 // ---- automatic speaker attribution ----
 
 
-const U_REASON: Record<string, string> = {
-  not_enrolled: '목소리 미등록',
-  multiple_speakers: '동시 발화',
-  unconfirmed_speaker: '화자 확인 중',
-  extra_speaker: '세 번째 목소리',
-  no_diarization: '화자 구분 꺼짐',
-  unknown: '확인 불가',
+const U_REASON: Record<string, [string, string]> = {
+  not_enrolled: ['목소리 미등록', 'Voice not enrolled'],
+  multiple_speakers: ['동시 발화', 'Overlapping speech'],
+  unconfirmed_speaker: ['화자 확인 중', 'Checking speaker'],
+  extra_speaker: ['세 번째 목소리', 'Third voice'],
+  no_diarization: ['화자 구분 꺼짐', 'Diarization off'],
+  unknown: ['확인 불가', 'Unknown speaker'],
 }
 
 /** How a turn's speaker is shown: a participant, or an honest "unknown" with the voice number and reason. */
 export function speakerLabel(t: Turn): { text: string; tone: 'A' | 'B' | 'U'; detail: string } {
   const conf = t.speaker_confidence != null ? ` · ${Math.round(t.speaker_confidence * 100)}%` : ''
-  const status = t.speaker_status === 'provisional' ? ' · 잠정' : ''
+  const provisional = t.speaker_status === 'provisional'
   if (t.speaker === 'A' || t.speaker === 'B') {
-    return { text: t.speaker, tone: t.speaker, detail: t.source === 'asr' ? `자동${status}${conf}${t.revisions ? ' · 수정됨' : ''}` : '입력' }
+    return {
+      text: t.speaker, tone: t.speaker,
+      detail: t.source === 'asr'
+        ? bi(`자동${provisional ? ' · 잠정' : ''}${conf}${t.revisions ? ' · 수정됨' : ''}`,
+          `Auto${provisional ? ' · provisional' : ''}${conf}${t.revisions ? ' · revised' : ''}`)
+        : bi('입력', 'Typed'),
+    }
   }
-  const voice = t.voice ? `화자 ${t.voice}` : '?'
-  return { text: voice, tone: 'U', detail: `${U_REASON[t.speaker_reason ?? 'unknown'] ?? t.speaker_reason}${conf}` }
+  const voice = t.voice ? bi(`화자 ${t.voice}`, `Voice ${t.voice}`) : '?'
+  const reason = U_REASON[t.speaker_reason ?? 'unknown']
+  return { text: voice, tone: 'U', detail: reason ? bi(`${reason[0]}${conf}`, `${reason[1]}${conf}`) : `${t.speaker_reason}${conf}` }
 }
 
 export function enrollmentDone(v: VoiceLinkState | null | undefined): Speaker[] {
@@ -227,18 +250,18 @@ export function phoneGuide(o: {
   live: LiveStatus | null; mic: 'off' | 'starting' | 'on'; connection: string; voiceAvailable: boolean; enrolled: number
   diarization: boolean | null; generating: boolean; bound: number
 }): string {
-  if (o.connection === 'reconnecting' || o.connection === 'connecting') return '서버에 다시 연결하는 중이에요. 대화 기록은 그대로 있어요.'
-  if (o.live === 'ended' || o.live === 'archived') return '끝난 세션이에요. 기록으로만 볼 수 있어요.'
-  if (!o.voiceAvailable) return '서버에서 음성 인식을 쓸 수 없어요. 대시보드를 확인해 주세요.'
-  if (o.mic === 'starting') return '마이크를 켜는 중이에요…'
+  if (o.connection === 'reconnecting' || o.connection === 'connecting') return bi('서버에 다시 연결하는 중이에요. 대화 기록은 그대로 있어요.', 'Reconnecting. The conversation is kept.')
+  if (o.live === 'ended' || o.live === 'archived') return bi('끝난 세션이에요. 기록으로만 볼 수 있어요.', 'This session has ended. View it in History.')
+  if (!o.voiceAvailable) return bi('서버에서 음성 인식을 쓸 수 없어요. 대시보드를 확인해 주세요.', 'Speech recognition is unavailable. Check the dashboard.')
+  if (o.mic === 'starting') return bi('마이크를 켜는 중이에요…', 'Turning on the mic…')
   if (o.mic === 'off') {
-    if (o.live === 'paused') return '대화가 일시정지되었어요. "대화 이어가기"를 누르면 다시 들어요.'
-    return o.bound === 0 ? '참가자 관심사가 아직 연결되지 않았어요. 대화만으로도 추천해요.' : '준비됐어요. "대화 시작"을 누르세요.'
+    if (o.live === 'paused') return bi('대화가 일시정지되었어요. "대화 이어가기"를 누르면 다시 들어요.', 'Paused. Tap "Resume talking" to listen again.')
+    return o.bound === 0 ? bi('참가자 관심사가 아직 연결되지 않았어요. 대화만으로도 추천해요.', 'No interests linked yet. Suggestions use the talk alone.') : bi('준비됐어요. "대화 시작"을 누르세요.', 'Ready. Tap "Start talking".')
   }
-  if (o.diarization === false) return '자동 화자 구분을 쓸 수 없어 발화가 "확인 불가"로 표시돼요.'
-  if (o.enrolled < 2) return '처음 한 번, A와 B가 각자 목소리를 등록해 주세요.'
-  if (o.generating) return '대화를 바탕으로 주제를 고르는 중이에요…'
-  return '듣는 중이에요. 편하게 대화하세요.'
+  if (o.diarization === false) return bi('자동 화자 구분을 쓸 수 없어 발화가 "확인 불가"로 표시돼요.', 'Speaker detection is off, so turns show as "Unknown speaker".')
+  if (o.enrolled < 2) return bi('처음 한 번, A와 B가 각자 목소리를 등록해 주세요.', 'First, A and B each enrol their voice once.')
+  if (o.generating) return bi('대화를 바탕으로 주제를 고르는 중이에요…', 'Picking topics from your talk…')
+  return bi('듣는 중이에요. 편하게 대화하세요.', 'Listening. Just talk naturally.')
 }
 
 // ---- OAuth redirect result (#…?oauth=connected) ----
@@ -246,9 +269,9 @@ export function phoneGuide(o: {
 export function oauthResultMessage(hash: string): string | null {
   const m = /[?&]oauth=([a-z_]+)/.exec(hash)
   if (!m) return null
-  return { connected: 'YouTube 계정을 연결했어요. 데이터를 읽고 관심사를 분석하는 중이에요(몇 분).', denied: '연결을 취소했어요.',
-    invalid_state: '연결 요청이 만료되었어요. 다시 시도해 주세요.', scope_not_granted: 'YouTube 읽기 권한에 동의해야 연결돼요.',
-    token_exchange_failed: 'Google에서 인증 코드를 확인하지 못했어요. 다시 시도해 주세요.' }[m[1]] ?? `연결 실패 (${m[1]})`
+  return { connected: bi('YouTube 계정을 연결했어요. 데이터를 읽고 관심사를 분석하는 중이에요(몇 분).', 'YouTube connected. Reading data and analysing interests (a few minutes).'), denied: bi('연결을 취소했어요.', 'Connection cancelled.'),
+    invalid_state: bi('연결 요청이 만료되었어요. 다시 시도해 주세요.', 'The request expired. Please try again.'), scope_not_granted: bi('YouTube 읽기 권한에 동의해야 연결돼요.', 'Allow YouTube read access to connect.'),
+    token_exchange_failed: bi('Google에서 인증 코드를 확인하지 못했어요. 다시 시도해 주세요.', 'Google could not verify the code. Please try again.') }[m[1]] ?? bi(`연결 실패 (${m[1]})`, `Connection failed (${m[1]})`)
 }
 
 // ---- QR join and roles ----

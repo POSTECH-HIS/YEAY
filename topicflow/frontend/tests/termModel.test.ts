@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { SharedSession, Suggestion } from '../src/api/client.ts'
+import { bi, parts } from '../src/i18n.ts'
+import { LIVE_STATUS_LABEL, oauthResultMessage, SOURCE_LABEL, VALIDATION_LABEL } from '../src/term/model.ts'
+import { FLOW_LABEL } from '../src/term/presentation.ts'
 import { cardView, progressSteps, newer, parseSse, parseTermHash, phoneGuide, reconnectDelay, stableCards, termHash, topicBands } from '../src/term/model.ts'
 
 function session(extra: Partial<SharedSession> = {}): SharedSession {
@@ -82,17 +85,17 @@ test('the phone guide line follows real state, honestly', () => {
 
 test('card view says whose interest, keeps redaction and unverified claims', () => {
   const own = cardView(card('여행지 러닝', interest('A', '러닝')))
-  assert.equal(own.ownerLabel, 'A의 관심사') // one shared phone: whose interest, never "mine"
+  assert.equal(own.ownerLabel, bi('A의 관심사', "A's interest")) // one shared phone: whose interest, never "mine"
   assert.equal(own.sourceKind, 'imported')
   assert.deepEqual(own.unverified, ['turn 9'])
   const partner = cardView(card('사진 명소', interest('B', null, { redacted: true })))
-  assert.equal(partner.ownerLabel, 'B의 관심사 (비공개)')
+  assert.equal(partner.ownerLabel, bi('B의 관심사 (비공개)', "B's interest (private)"))
   assert.ok(partner.redacted)
   const conv = cardView(card('방학 계획', null))
-  assert.equal(conv.ownerLabel, '대화에서')
+  assert.equal(conv.ownerLabel, bi('대화에서', 'From the conversation'))
   assert.equal(conv.owner, null)
   const both = cardView(card('여행', interest('A', '여행', { partner_link: { kind: 'same', bridge: null, partner_interest: '여행' } })))
-  assert.equal(both.partner, "B도 '여행'에 관심이 있어요")
+  assert.equal(both.partner, bi("B도 '여행'에 관심이 있어요", "B is also into '여행'"))
 })
 
 test('progress steps reflect real state only', () => {
@@ -115,11 +118,23 @@ test('progress steps reflect real state only', () => {
 test('speaker labels never invent a participant; oauth redirect results are read from the hash', async () => {
   const { speakerLabel, oauthResultMessage, parseTermHash: parse } = await import('../src/term/model.ts')
   const base = { text: 't', timestamp: '', source: 'asr' as const }
-  assert.deepEqual(speakerLabel({ ...base, speaker: 'A', speaker_status: 'confirmed', speaker_confidence: 0.92 }), { text: 'A', tone: 'A', detail: '자동 · 92%' })
-  assert.equal(speakerLabel({ ...base, speaker: 'U', voice: '1', speaker_reason: 'not_enrolled' }).text, '화자 1')
-  assert.equal(speakerLabel({ ...base, speaker: 'U', voice: null, speaker_reason: 'multiple_speakers' }).detail, '동시 발화')
-  assert.equal(speakerLabel({ ...base, speaker: 'B', source: 'text' }).detail, '입력')
+  assert.deepEqual(speakerLabel({ ...base, speaker: 'A', speaker_status: 'confirmed', speaker_confidence: 0.92 }), { text: 'A', tone: 'A', detail: bi('자동 · 92%', 'Auto · 92%') })
+  assert.equal(speakerLabel({ ...base, speaker: 'U', voice: '1', speaker_reason: 'not_enrolled' }).text, bi('화자 1', 'Voice 1'))
+  assert.equal(speakerLabel({ ...base, speaker: 'U', voice: null, speaker_reason: 'multiple_speakers' }).detail, bi('동시 발화', 'Overlapping speech'))
+  assert.equal(speakerLabel({ ...base, speaker: 'B', source: 'text' }).detail, bi('입력', 'Typed'))
   assert.match(oauthResultMessage('#operator/abcdefgh12?oauth=connected') ?? '', /연결했어요/)
   assert.equal(oauthResultMessage('#operator'), null)
   assert.deepEqual(parse('#operator?oauth=denied'), { view: 'operator', tab: 'live', id: null })
+})
+
+test('UI labels and guide lines carry both Korean and English', () => {
+  const both = (x: string) => { const { ko, en } = parts(x); assert.ok(/[가-힣]/.test(ko) && /[A-Za-z]/.test(en), x) }
+  for (const table of [LIVE_STATUS_LABEL, SOURCE_LABEL, VALIDATION_LABEL, FLOW_LABEL]) Object.values(table).forEach(both)
+  const base = { live: 'ready' as const, mic: 'off' as const, connection: 'live', voiceAvailable: true, enrolled: 0, diarization: null, generating: false, bound: 2 }
+  both(phoneGuide(base))
+  both(phoneGuide({ ...base, mic: 'on', live: 'recording', diarization: true, enrolled: 2 }))
+  both(oauthResultMessage('#operator?oauth=denied')!)
+  both(oauthResultMessage('#operator?oauth=weird')!)
+  progressSteps(session()).forEach((st) => both(st.label))
+  assert.equal(parts(LIVE_STATUS_LABEL.paused).en, 'Paused')
 })

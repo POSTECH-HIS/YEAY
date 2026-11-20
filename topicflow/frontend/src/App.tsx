@@ -4,6 +4,7 @@ import { TokenGate } from './components/TokenGate'
 import { Dashboard } from './components/term/Dashboard'
 import { JoinScreen, PhoneApp, ScanPrompt } from './components/term/PhoneApp'
 import { appRole, parseJoinHash, parseTermHash } from './term/model'
+import { bi } from './i18n'
 
 function useHash(): [string, (h: string) => void] {
   const [hash, setHash] = useState(() => window.location.hash)
@@ -42,7 +43,7 @@ export default function App() {
       if (rejected && role === 'mobile') deviceToken.set(null) // revoked or expired: this token is useless now
       return (
         <div className="app app--phone">
-          <ScanPrompt reason={rejected && role === 'mobile' ? '이 휴대폰의 연결이 해제되었거나 만료되었어요. QR 코드를 다시 스캔해 주세요.' : null} />
+          <ScanPrompt reason={rejected && role === 'mobile' ? bi('이 휴대폰의 연결이 해제되었거나 만료되었어요. QR 코드를 다시 스캔해 주세요.', 'This phone was disconnected or expired. Scan the QR code again.') : null} />
         </div>
       )
     }
