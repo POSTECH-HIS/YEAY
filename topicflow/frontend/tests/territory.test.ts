@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import type { Category, Universe, UserInterest } from '../src/api/client.ts'
-import { LAND, rasterize, squarify, territoryLayout } from '../src/usermodel/territory.ts'
+import type { Category, UniverseData, UserInterest } from '../src/api/client.ts'
+import { LAND, cellAt, r2, squarify, tileLayout } from '../src/usermodel/territory.ts'
 
 function interest(id: string, cat: Category): UserInterest {
   return {
@@ -12,55 +12,54 @@ function interest(id: string, cat: Category): UserInterest {
   }
 }
 
-function universe(items: UserInterest[]): Universe {
-  const pos = (i: UserInterest, n: number): [number, number] => [(n % 7) * 40 + (i.categories[0] === 'cultural' ? 600 : 0), Math.floor(n / 7) * 40]
+function data(items: UserInterest[], plays: (n: number) => number): UniverseData {
   return {
-    revision: 1, algorithm: 'x', from_cache: true, compute_ms: 0, anchors: {}, neighbours: {}, regions: {},
-    nodes: items.map((i, n) => ({ interest_id: i.interest_id, x: pos(i, n)[0], y: pos(i, n)[1], r: 10, category: i.categories[0] })),
-    records: items.map((i, n) => {
-      const [x, y] = pos(i, n)
-      return { evidence_id: `r${n}`, interest_id: i.interest_id, kind: 'video', days: 3, x, y, spread: 10, dots: [[x + 3, y + 2], [x - 4, y]] as [number, number][] }
-    }),
+    revision: 1, algorithm: 'tiles-v1', neighbours: {},
+    nodes: items.map((i) => ({ interest_id: i.interest_id, category: i.categories[0] })),
+    records: items.map((i, n) => ({ evidence_id: `r${n}`, interest_id: i.interest_id, kind: 'video', days: 3, plays: plays(n), shown: Math.min(plays(n), 160) })),
   }
 }
 
-test('territory: the treemap fills the land exactly, areas follow the weights', () => {
+test('tiles: the treemap fills the land exactly, areas follow the weights', () => {
   const tiles = squarify([{ item: 'a', weight: 34 }, { item: 'b', weight: 4 }, { item: 'c', weight: 3 }], LAND)
-  const area = tiles.reduce((s, t) => s + t.w * t.h, 0)
-  assert.ok(Math.abs(area - LAND.w * LAND.h) < 1)
+  assert.ok(Math.abs(tiles.reduce((s, t) => s + t.w * t.h, 0) - LAND.w * LAND.h) < 1)
   const a = tiles.find((t) => t.item === 'a')!, b = tiles.find((t) => t.item === 'b')!
   assert.ok(Math.abs((a.w * a.h) / (b.w * b.h) - 34 / 4) < 0.01)
-  for (const t of tiles) assert.ok(t.x >= LAND.x - 1e-6 && t.y >= LAND.y - 1e-6 && t.x + t.w <= LAND.x + LAND.w + 1e-6 && t.y + t.h <= LAND.y + LAND.h + 1e-6)
 })
 
-test('territory: every interest lands in its own category tile, apart from the others; dots move with it', () => {
-  const items = [...Array.from({ length: 20 }, (_, n) => interest(`e${n}`, 'entertainment_media')), ...Array.from({ length: 4 }, (_, n) => interest(`c${n}`, 'cultural'))]
-  const { u, meta } = territoryLayout(universe(items), items)
-  assert.equal(u.nodes.length, items.length)
-  for (const n of u.nodes) {
-    const t = meta.territories.find((x) => x.category === n.category)!
-    assert.ok(n.x >= t.x && n.x <= t.x + t.w && n.y >= t.y && n.y <= t.y + t.h, `${n.interest_id} in its tile`)
+test('tiles: categories are tiles that grow with plays, interests are sub-tiles inside them, one dot per recorded play', () => {
+  const items = [...Array.from({ length: 12 }, (_, n) => interest(`e${n}`, 'entertainment_media')), interest('c0', 'cultural'), interest('c1', 'cultural')]
+  const plays = (n: number) => (n < 12 ? 40 : 200) // the cultural records have more plays than the cap
+  const { u, meta } = tileLayout(data(items, plays), items)
+  assert.equal(meta.cells.length, items.length)
+  // every sub-tile inside its own category's tile; sub-tiles do not overlap
+  for (const c of meta.cells) {
+    const t = meta.tiles.find((x) => x.category === c.category)!
+    assert.ok(c.x >= t.x - 1e-6 && c.y >= t.y - 1e-6 && c.x + c.w <= t.x + t.w + 1e-6 && c.y + c.h <= t.y + t.h + 1e-6)
   }
-  for (const a of u.nodes) for (const b of u.nodes) if (a !== b) assert.ok(Math.hypot(a.x - b.x, a.y - b.y) > 15, 'apart')
-  // the same number of real dots, each still next to its own interest
-  assert.equal(u.records.reduce((s, r) => s + r.dots.length, 0), items.length * 2)
+  for (const a of meta.cells) for (const b of meta.cells) {
+    if (a === b) continue
+    const ox = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x), oy = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y)
+    assert.ok(ox <= 1e-6 || oy <= 1e-6, 'sub-tiles apart')
+  }
+  // dots: exactly the shown plays (cap 160), each near its own interest's sub-tile
+  assert.equal(u.records.reduce((s, r) => s + r.dots.length, 0), 12 * 40 + 2 * 160)
   for (const r of u.records) {
-    const n = u.nodes.find((x) => x.interest_id === r.interest_id)!
-    for (const [x, y] of r.dots) assert.ok(Math.hypot(x - n.x, y - n.y) < 12)
+    const c = meta.cells.find((x) => x.id === r.interest_id)!
+    for (const [x, y] of r.dots) assert.ok(x >= c.x - 0.05 * c.w && x <= c.x + 1.05 * c.w && y >= c.y - 0.05 * c.h && y <= c.y + 1.05 * c.h)
   }
+  // tile area grows with plays, softened (plays^0.6 per interest, summed): 12 x 40^0.6 vs 2 x 160^0.6
+  const area = (cat: Category) => { const t = meta.tiles.find((x) => x.category === cat)!; return t.w * t.h }
+  assert.ok(Math.abs(area('entertainment_media') / area('cultural') - (12 * 40 ** 0.6) / (2 * 160 ** 0.6)) < 0.01)
+  // picking by sub-tile
+  const c0 = meta.cells.find((x) => x.id === 'c0')!
+  assert.equal(cellAt(meta.cells, c0.x + c0.w / 2, c0.y + c0.h / 2)?.id, 'c0')
+  assert.equal(cellAt(meta.cells, -50, -50), null)
 })
 
-test('territory: the land belongs to the nearest interest, so the categories are contiguous', () => {
-  const nodes = [
-    { interest_id: 'a', x: 0, y: 0, r: 10, category: 'learning' as Category },
-    { interest_id: 'b', x: 200, y: 0, r: 10, category: 'cultural' as Category },
-  ]
-  const r = rasterize(nodes, 4, 90)
-  const at = (wx: number, wy: number) => r.owner[Math.floor((wy - r.y0) / r.cell) * r.cols + Math.floor((wx - r.x0) / r.cell)]
-  assert.equal(at(10, 0), 0)
-  assert.equal(at(190, 0), 1)
-  assert.equal(at(100, 400), undefined) // outside the grid
-  assert.equal(at(-150, -150 + 50), -1) // sea beyond the coast
-  assert.ok(r.centre.learning && r.centre.cultural && r.centre.learning.x < r.centre.cultural.x)
-  assert.ok(r.bounds.learning!.x < -60 && r.bounds.cultural!.x + r.bounds.cultural!.w > 260)
+test('tiles: the dot fill is even (low-discrepancy), not a grid', () => {
+  const pts = Array.from({ length: 400 }, (_, n) => r2(n + 1))
+  const quad = [0, 0, 0, 0]
+  for (const [x, y] of pts) quad[(x < 0.5 ? 0 : 1) + (y < 0.5 ? 0 : 2)]++
+  for (const q of quad) assert.ok(Math.abs(q - 100) < 12, `quadrant ${q}`)
 })
