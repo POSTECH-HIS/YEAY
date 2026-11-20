@@ -64,7 +64,8 @@ export function r2(n: number): [number, number] {
 export function tileLayout(u: UniverseData, interests: UserInterest[]): { u: Universe; meta: TileMeta } {
   const known = new Set(interests.map((i) => i.interest_id))
   const nodes = u.nodes.filter((n) => known.has(n.interest_id)).map((n) => ({ ...n, x: 0, y: 0, r: 0 }))
-  const recs = u.records.filter((r) => known.has(r.interest_id))
+  // `shown` comes from the server (tiles-v1); a server still running the layout version sends plays only
+  const recs = u.records.filter((r) => known.has(r.interest_id)).map((r) => ({ ...r, shown: r.shown ?? Math.min(r.plays ?? r.days, 160) }))
   const plays = new Map<string, number>()
   for (const r of recs) plays.set(r.interest_id, (plays.get(r.interest_id) ?? 0) + r.shown)
   const weight = (id: string) => Math.pow(Math.max(MIN_WEIGHT, plays.get(id) ?? 0), AREA_EXP)
