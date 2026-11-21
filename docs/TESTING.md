@@ -617,7 +617,7 @@ forwarding; the server is never exposed):
 * Models built by the retired pipeline (before 2026-11-18) stay readable and their answers carry over by name, but they
   cannot be rebuilt: upload the Takeout file again. Old slots keep a one-time backup `user_model.v1.bak` (0600) until
   their data is deleted.
-* QR address defaults to `http://localhost:8000`: the phone needs `adb reverse` (Android USB) or an SSH app. A LAN/HTTPS
+* QR address defaults to `http://localhost:8000`: the phone needs `adb reverse` (Android, USB or Wi-Fi adb after one USB connection — not yet verified on a real phone) or an SSH app. A LAN/HTTPS
   setup (`MOBILE_BASE_URL`) needs approval and a certificate the phone trusts; not set up.
 * A phone stays bound to the session it scanned: after "새 세션" on the dashboard it must scan the new QR.
 * `term_eval` creates a session ("새 세션"), which ends the server's active session: run it against a test server with

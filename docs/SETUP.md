@@ -171,8 +171,37 @@ Chrome에서 **http://localhost:8000** → "접근 토큰 필요" 화면에 `TOP
 
 **휴대폰 (참가자 화면)** — 마이크는 `localhost` 주소에서만 켜집니다.
 
-- 안드로이드 (USB): 휴대폰 USB 디버깅 켜기 → 노트북에서 `adb reverse tcp:8000 tcp:8000`
-- 아이폰·아이패드: SSH 앱(Termius 등)의 Local Port Forwarding `8000 → 127.0.0.1:8000`
+- 안드로이드: 아래 **안드로이드 연결**대로 USB로 한 번 연결한 뒤 선을 뽑고 Wi-Fi로 씁니다.
+- 아이폰·아이패드: SSH 앱(Termius 등)의 Local Port Forwarding `8000 → 127.0.0.1:8000` (아이폰에는 adb가 없어 USB 방식이 안 됨)
+
+**안드로이드 연결 (USB로 시작 → 선 뽑기)**
+
+`adb reverse`는 휴대폰의 `localhost:8000`을 노트북의 `localhost:8000`(= SSH 터널 → 서버)으로 이어 줍니다. USB 선 위에서만
+동작하므로, 처음에 USB로 adb를 Wi-Fi 모드로 바꾼 뒤 선을 뽑고 Wi-Fi 위에서 다시 `adb reverse`를 겁니다.
+
+준비(한 번만): 휴대폰 **설정 → 휴대전화 정보 → 소프트웨어 정보 → 빌드번호**를 7번 눌러 개발자 옵션을 켜고,
+**개발자 옵션 → USB 디버깅**을 켭니다. 노트북에는 adb가 필요합니다(macOS: `brew install android-platform-tools`).
+
+1. 노트북과 휴대폰을 **같은 Wi-Fi**에 연결하고, 노트북의 SSH 터널(`ssh -N -L 8000:127.0.0.1:8000 …`)을 켜 둡니다.
+2. USB 선으로 연결 → 휴대폰의 "USB 디버깅을 허용할까요?"에서 **허용**(이 컴퓨터 항상 허용 체크).
+3. 노트북에서:
+   ```bash
+   adb devices                              # 휴대폰이 device로 보이는지
+   adb shell ip -f inet addr show wlan0     # 휴대폰 Wi-Fi IP (inet 192.168.x.x). 설정 → Wi-Fi → 연결된 네트워크에서도 보임
+   adb tcpip 5555                           # adb를 Wi-Fi 모드로
+   adb connect <휴대폰 IP>:5555
+   ```
+4. **USB 선을 뽑습니다.** `adb devices`에 `<휴대폰 IP>:5555  device` 한 줄만 남았는지 확인.
+5. `adb reverse tcp:8000 tcp:8000` (선을 뽑은 **뒤**, Wi-Fi 연결 위에서 실행)
+6. 대시보드 **📱 휴대폰 연결** QR을 휴대폰 카메라로 스캔.
+
+- 다시 USB가 필요한 때: 휴대폰 재부팅, USB 디버깅을 껐다 켬 → 2~5단계를 다시. Wi-Fi가 잠깐 끊긴 정도면
+  `adb connect <휴대폰 IP>:5555` 후 `adb reverse tcp:8000 tcp:8000`만 다시 하면 됩니다(IP가 바뀌었으면 새 IP로).
+- USB가 아예 없을 때(안드로이드 11 이상): **개발자 옵션 → 무선 디버깅 → 페어링 코드로 기기 페어링** → `adb pair <IP>:<페어링 포트>`
+  → `adb connect <IP>:<무선 디버깅 화면의 포트>` → 5단계부터 같음.
+- 보안: Wi-Fi 모드의 adb는 이미 "허용"한 컴퓨터만 받지만, 공용 Wi-Fi에서는 쓰지 말고 시연이 끝나면 USB 디버깅을 끄세요
+  (또는 `adb usb`). 서버는 여전히 `127.0.0.1`에만 열려 있고 노트북도 아무 포트를 열지 않습니다.
+- 확인: `adb reverse --list`에 `tcp:8000 tcp:8000`이 보이면 정상. 휴대폰 Chrome에서 `http://localhost:8000/#phone`이 열리면 통로가 살아 있는 것.
 
 포워딩을 켠 뒤, 노트북 대시보드 **진행** 탭의 세션 칸에서 **📱 휴대폰 연결**을 누르면 큰 QR 코드가 뜹니다. 휴대폰 카메라로
 스캔해 링크를 열면 바로 그 세션의 대화 화면이 열립니다(주소 입력 불필요). QR이 안 되면 QR 아래 6자리 코드를 휴대폰
@@ -186,7 +215,7 @@ Chrome에서 **http://localhost:8000** → "접근 토큰 필요" 화면에 `TOP
 - 대시보드에서 **새 세션**을 만들면 휴대폰은 이전 세션(끝난 기록)에 남습니다. 새 세션의 QR을 다시 스캔하세요.
 - 접근 토큰은 휴대폰에 입력하지 않습니다. 이전 6자리 "기기 연결"로 연결했던 휴대폰은 QR을 한 번 다시 스캔해야 합니다.
 
-**QR 주소와 네트워크**: QR에는 대시보드를 연 주소(`http://localhost:8000`)가 들어갑니다. 휴대폰은 위의 USB `adb reverse`
+**QR 주소와 네트워크**: QR에는 대시보드를 연 주소(`http://localhost:8000`)가 들어갑니다. 휴대폰은 위의 `adb reverse`(USB 또는 Wi-Fi adb)
 (또는 SSH 앱 포워딩)로 같은 `localhost:8000`에 닿고, 브라우저는 `localhost`를 보안 컨텍스트로 보므로 마이크가 켜집니다.
 같은 Wi-Fi의 노트북 IP(`http://192.168.x.x`)는 마이크가 막히고(HTTPS 필요) 서버를 네트워크에 노출하므로 기본값으로 쓰지 않습니다.
 HTTPS 리버스 프록시나 터널을 쓰려면 먼저 보안 검토와 승인을 받은 뒤 `MOBILE_BASE_URL=https://…`로 QR 주소를 바꿉니다.
@@ -207,6 +236,9 @@ HTTPS 리버스 프록시나 터널을 쓰려면 먼저 보안 검토와 승인�
 | 휴대폰에서 페이지가 안 열리고 서버 로그에 `Invalid HTTP request received` | 브라우저가 `https://`로 접속함. `http://localhost:8000/#phone`을 직접 입력. 안드로이드 Chrome "항상 보안 연결 사용", Safari "HTTPS 우선" 설정을 끔 |
 | 노트북에 "접근 토큰 필요"가 반복됨 | 6자리 코드가 아니라 `.env`의 `TOPICFLOW_ACCESS_TOKEN` 값을 넣어야 함 |
 | QR을 스캔했는데 페이지가 안 열림 | 휴대폰의 `adb reverse tcp:8000 tcp:8000`(또는 SSH 앱 포워딩)이 꺼져 있음. 켠 뒤 다시 스캔 |
+| 선을 뽑았더니 휴대폰 화면이 끊김 | `adb reverse`를 USB 연결 위에서 걸었음. `adb connect <휴대폰 IP>:5555` 후 선을 뺀 상태에서 `adb reverse tcp:8000 tcp:8000`을 다시 |
+| `adb connect`가 `failed to connect` / `unable to connect` | 휴대폰이 재부팅됐거나 다른 Wi-Fi. 같은 Wi-Fi인지 확인하고 USB로 다시 꽂아 `adb tcpip 5555`부터. 학교·공용 Wi-Fi는 기기끼리 통신을 막을 수 있음 → 노트북 핫스팟에 휴대폰을 연결 |
+| `adb devices`에 같은 휴대폰이 두 줄 (USB + IP) | 선이 아직 꽂혀 있음. 선을 뽑거나 `adb -s <휴대폰 IP>:5555 reverse tcp:8000 tcp:8000` |
 | 휴대폰에 "노트북 화면의 QR 코드를 스캔하세요"가 다시 나옴 | 대시보드에서 연결을 해제했거나, 12시간이 지나 만료됐거나, 브라우저 데이터가 지워짐. 새 QR을 스캔 |
 | "QR 코드가 만료" / "이미 사용한 QR" | QR은 5분, 한 번만 유효. 대시보드에서 **새 QR** |
 | "잘못된 QR·코드 시도가 너무 많아요" | 1분에 20번 넘게 틀림. 1분 뒤 다시 시도 |

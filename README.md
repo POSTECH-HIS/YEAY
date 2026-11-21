@@ -34,7 +34,9 @@ cd ../backend && .venv/bin/python -m app            # 127.0.0.1:8000
 # 노트북
 ssh -N -L 8000:127.0.0.1:8000 <user>@<gpu-server>   # → Chrome http://localhost:8000 (접근 토큰 한 번 입력)
 
-# 휴대폰 (안드로이드 USB)
+# 휴대폰 (안드로이드: USB로 한 번 연결한 뒤 선을 뽑고 Wi-Fi로. 자세히는 SETUP 7절)
+adb tcpip 5555                                       # USB 연결 상태에서
+adb connect <휴대폰 Wi-Fi IP>:5555                   # 그다음 USB 선을 뽑아도 됨
 adb reverse tcp:8000 tcp:8000                        # → 대시보드 '📱 휴대폰 연결'의 QR을 휴대폰 카메라로 스캔
 ```
 
