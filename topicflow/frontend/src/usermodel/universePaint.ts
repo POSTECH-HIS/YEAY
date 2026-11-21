@@ -179,27 +179,27 @@ export function paintUniverse(ctx: CanvasRenderingContext2D, dpr: number, s: Sce
       if (!at) continue
       const sx = at.x * tr.k + tr.x, sy = at.y * tr.k + tr.y - 10
       ctx.globalAlpha = A(cat) * Math.max(0, Math.min(1, (2.2 - rel) / 0.8)) * 0.9
-      ctx.font = `700 13px ${col.font}`
+      ctx.font = `700 14.5px ${col.font}`
       ctx.textAlign = 'center'
       ctx.textBaseline = 'bottom'
       ctx.fillStyle = col[cat]
       const { ko, en } = parts(CATEGORY_LABEL[cat])
       const title = `${ko} · ${s.counts[cat] ?? 0}`
       const tw = ctx.measureText(title).width
-      let box: Box = { x: sx - tw / 2, y: sy - 16, w: tw, h: 16 }
+      let box: Box = { x: sx - tw / 2, y: sy - 18, w: tw, h: 18 }
       for (let shift = 0; shift < 5 && titles.some((b) => b.x < box.x + box.w + 8 && box.x < b.x + b.w + 8 && b.y < box.y + box.h && box.y < b.y + b.h); shift++) {
-        box = { ...box, y: box.y - 18 } // stack a colliding title above the other one
+        box = { ...box, y: box.y - 20 } // stack a colliding title above the other one
       }
       titles.push(box)
-      ctx.fillText(title, sx, box.y + 16)
-      if (en) { ctx.font = `500 10px ${col.font}`; ctx.fillText(en, sx, box.y + 29) } // English under the Korean title
+      ctx.fillText(title, sx, box.y + 18)
+      if (en) { ctx.font = `500 11px ${col.font}`; ctx.fillText(en, sx, box.y + 33) } // English under the Korean title
     }
     ctx.globalAlpha = 1
   }
 
   // labels: white boxes with a category marker, placed without overlaps; density follows the zoom
-  const strongFont = `600 12.5px ${col.font}`
-  const weakFont = `500 11.5px ${col.font}`
+  const strongFont = `600 14px ${col.font}`
+  const weakFont = `500 12.5px ${col.font}`
   const ranked = [...nodes].filter((n) => A(n.category) > 0.5).sort((a, b) => s.priority(b) - s.priority(a))
   const top = new Set(ranked.slice(0, 6).map((n) => n.interest_id))
   const cands = ranked.map((n) => {
@@ -207,7 +207,7 @@ export function paintUniverse(ctx: CanvasRenderingContext2D, dpr: number, s: Sce
     const name = i.canonical_name.length > 18 ? `${i.canonical_name.slice(0, 17)}…` : i.canonical_name
     ctx.font = top.has(n.interest_id) ? strongFont : weakFont
     const r = nodeR(n.r, tr.k)
-    return { id: n.interest_id, name, sx: n.x * tr.k + tr.x, sy: n.y * tr.k + tr.y, r, w: ctx.measureText(name).width + 26, h: top.has(n.interest_id) ? 24 : 21,
+    return { id: n.interest_id, name, sx: n.x * tr.k + tr.x, sy: n.y * tr.k + tr.y, r, w: ctx.measureText(name).width + 26, h: top.has(n.interest_id) ? 26 : 23,
       priority: s.priority(n), forced: n.interest_id === sel || n.interest_id === hov || focusSet.has(n.interest_id) && !!sel }
   })
   const viewport: Box = { x: 4, y: 4, w: w - 8, h: h - 8 }
