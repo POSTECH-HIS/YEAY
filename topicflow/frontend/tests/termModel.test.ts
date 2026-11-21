@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { SharedSession, Suggestion } from '../src/api/client.ts'
 import { bi, parts } from '../src/i18n.ts'
-import { LIVE_STATUS_LABEL, oauthResultMessage, SOURCE_LABEL, VALIDATION_LABEL } from '../src/term/model.ts'
+import { LIVE_STATUS_LABEL, oauthResultMessage, SOURCE_LABEL, sourceLabel, VALIDATION_LABEL } from '../src/term/model.ts'
 import { FLOW_LABEL } from '../src/term/presentation.ts'
 import { cardView, progressSteps, newer, parseSse, parseTermHash, phoneGuide, reconnectDelay, stableCards, termHash, topicBands } from '../src/term/model.ts'
 
@@ -147,4 +147,12 @@ test('cards carry the detailed reason as the server rendered it (pending until t
   const ready = cardView({ ...base, rationale: { status: 'ready', conversation: 'B의 2번 발화', interests: '', why_now: '지금' } } as never)
   assert.equal(ready.why?.status, 'ready')
   assert.equal(ready.why?.conversation, 'B의 2번 발화')
+})
+
+test('stored sessions with a source kind this screen does not know (retired demo personas) still get a label', () => {
+  // the history page crashed (blank screen) on parts(undefined) for sessions bound to the retired 'demo' kind
+  assert.equal(sourceLabel('imported'), SOURCE_LABEL.imported)
+  assert.equal(sourceLabel(undefined), SOURCE_LABEL.none)
+  assert.equal(parts(sourceLabel('demo')).en, 'Retired demo')
+  assert.ok(parts(sourceLabel('something-new')).ko)
 })

@@ -48,6 +48,14 @@ export const SOURCE_LABEL: Record<DataSourceKind, string> = {
   none: bi('데이터 없음', 'No data'),
 }
 
+/** Label of a participant's data source. Stored sessions can carry kinds this screen doesn't know (the retired
+ * 'demo' personas): those show as a retired source instead of crashing the page. */
+export function sourceLabel(kind: string | null | undefined): string {
+  if (!kind) return SOURCE_LABEL.none
+  if (kind in SOURCE_LABEL) return SOURCE_LABEL[kind as DataSourceKind]
+  return kind === 'demo' ? bi('예전 데모', 'Retired demo') : bi('알 수 없음', 'Unknown')
+}
+
 export const LIVE_STATUS_LABEL: Record<LiveStatus, string> = {
   created: bi('준비 전', 'Not ready'),
   ready: bi('대화 준비 완료', 'Ready to talk'),
@@ -164,8 +172,8 @@ export function progressSteps(s: SharedSession | null): ProgressStep[] {
   const bound = parts ? (['A', 'B'] as Speaker[]).filter((k) => parts[k].kind !== 'none') : []
   const kinds = parts
     ? bi(
-      (['A', 'B'] as Speaker[]).map((k) => `${k}: ${koOf(SOURCE_LABEL[parts[k].kind])}`).join(' · '),
-      (['A', 'B'] as Speaker[]).map((k) => `${k}: ${biParts(SOURCE_LABEL[parts[k].kind]).en}`).join(' · '),
+      (['A', 'B'] as Speaker[]).map((k) => `${k}: ${koOf(sourceLabel(parts[k].kind))}`).join(' · '),
+      (['A', 'B'] as Speaker[]).map((k) => `${k}: ${biParts(sourceLabel(parts[k].kind)).en}`).join(' · '),
     )
     : '—'
   const links = (s?.pair ?? []).filter((c) => c.kind !== 'category')

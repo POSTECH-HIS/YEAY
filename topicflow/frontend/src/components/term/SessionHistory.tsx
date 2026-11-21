@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { api, errorMessage, type SessionRecord, type SessionSummary, type Viewer } from '../../api/client'
-import { cardView, speakerLabel, SOURCE_LABEL, termHash } from '../../term/model'
+import { cardView, speakerLabel, sourceLabel, termHash } from '../../term/model'
 import { useConfirm } from '../../hooks/useConfirm'
 import { B, Tx } from '../Tx'
 import { bi, koOf, parts, plain, serverText } from '../../i18n'
@@ -43,8 +43,8 @@ export function SessionList({ view, onOpen, onResume, refreshKey = 0 }: {
               <span className="hist-row__title">{r.current_topic ?? <Tx>{bi('주제 없음', 'No topic')}</Tx>}</span>
               <span className="hist-row__meta">
                 {when(r.created_at)} · <Tx inline>{bi(
-                  `발화 ${r.turn_count} · 추천 ${r.recommendation_count} · A ${koOf(SOURCE_LABEL[r.participants.A?.kind ?? 'none'])} / B ${koOf(SOURCE_LABEL[r.participants.B?.kind ?? 'none'])}`,
-                  `${r.turn_count} turns · ${r.recommendation_count} suggestions · A ${parts(SOURCE_LABEL[r.participants.A?.kind ?? 'none']).en} / B ${parts(SOURCE_LABEL[r.participants.B?.kind ?? 'none']).en}`,
+                  `발화 ${r.turn_count} · 추천 ${r.recommendation_count} · A ${koOf(sourceLabel(r.participants.A?.kind))} / B ${koOf(sourceLabel(r.participants.B?.kind))}`,
+                  `${r.turn_count} turns · ${r.recommendation_count} suggestions · A ${parts(sourceLabel(r.participants.A?.kind)).en} / B ${parts(sourceLabel(r.participants.B?.kind)).en}`,
                 )}</Tx>
               </span>
             </button>
