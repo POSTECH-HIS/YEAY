@@ -5,6 +5,8 @@ Connection types and fixed strengths (design values, unvalidated):
   shared_entity    an entity the conversation mentioned is one of the interest's topics  0.85
   semantic         one of the interest's related topics is said                        0.75
   thematic_bridge  the conversation's domain and the interest are in the bridge table   0.60
+  meaning          a recent pair of turns is close in meaning to the interest          0.65
+                   (local sentence embeddings, topics/semantic.py; only when no word link exists)
 A category alone is never a connection. Disabled interests are skipped; interests below the confidence
 threshold are reported (for debugging) but not eligible. The speaker who said the matched words is recorded:
 a partner's mention makes the topic shared, it never makes it the user's interest.
@@ -17,11 +19,12 @@ from ..chat.schemas import Turn
 from ..usermodel.confidence import MIN_CONFIDENCE_FOR_RECOMMENDATION
 from ..usermodel.schemas import Interest, UserModel
 from ..usermodel.taxonomy import BRIDGES, DOMAIN_CUES, aliases_of, canonical, norm_key, sensitive_reason
+from . import semantic
 from .context import ConversationContext
 
 RELEVANCE_TURNS = 6
 MAX_LINKS = 4
-STRENGTH = {"exact": 1.0, "shared_entity": 0.85, "semantic": 0.75, "thematic_bridge": 0.6}
+STRENGTH = {"exact": 1.0, "shared_entity": 0.85, "semantic": 0.75, "meaning": 0.65, "thematic_bridge": 0.6}
 # Words that contain an interest name but mean something else ("머신러닝" is not running).
 FALSE_FRIENDS = {"러닝": ["머신러닝", "딥러닝", "이러닝", "러닝커브"], "사진": ["사진관"], "게임": ["게임이론"]}
 
@@ -38,6 +41,7 @@ class InterestLink:
     matched_turns: list[int] = field(default_factory=list)  # 1-based
     mentioned_by: list[str] = field(default_factory=list)  # speakers who said the matched words
     bridge: str | None = None
+    similarity: float | None = None  # meaning links: cosine similarity of the best window
     excluded_reason: str | None = None
     owner: str | None = None  # shared session: whose interest ("A" / "B"); None = the single-profile mode
     data_source: str | None = None  # shared session: live | imported | cached (chat/participants.py)
@@ -112,6 +116,37 @@ def link_interest(interest: Interest, turn_keys, ctx: ConversationContext | None
     return None
 
 
+def meaning_links(candidates: list[Interest], everyone: list[Interest], turns: list[Turn]) -> dict[str, InterestLink]:
+    """Meaning links for interests no word matched. The median over all of the person's active interests is the
+    baseline a link must clearly beat (topics/semantic.py)."""
+    emb = semantic.get_embedder()
+    if emb is None or not candidates or not turns:
+        return {}
+    start = max(0, len(turns) - RELEVANCE_TURNS)
+    recent = [(n, t.text) for n, t in enumerate(turns[start:], start=start + 1)]
+    wins = semantic.windows(recent)
+    texts = [semantic.interest_text(i.canonical_name, i.related_topics, i.sub_category) for i in everyone]
+    try:
+        wv = emb.encode([w for _, w in wins])
+        iv = emb.encode(texts)
+        cv = emb.encode(list(semantic.SMALL_TALK))
+    except Exception:  # noqa: BLE001 - an embedding failure never blocks a round
+        return {}
+    matches = semantic.best_matches(wv, iv, [n for n, _ in wins], cv)
+    speaker = {n: t.speaker for n, t in enumerate(turns, start=1)}
+    out = {}
+    wanted = {i.interest_id for i in candidates}
+    for interest, m in zip(everyone, matches):
+        if m is None or interest.interest_id not in wanted:
+            continue
+        out[interest.interest_id] = InterestLink(
+            interest_id=interest.interest_id, name=interest.canonical_name, confidence=interest.confidence,
+            eligible=interest.confidence >= MIN_CONFIDENCE_FOR_RECOMMENDATION, connection_type="meaning",
+            strength=STRENGTH["meaning"], matched_terms=[], matched_turns=m.turns,
+            mentioned_by=list(dict.fromkeys(speaker[n] for n in m.turns)), similarity=m.similarity)
+    return out
+
+
 def retrieve(model: UserModel | None, turns: list[Turn], ctx: ConversationContext | None) -> tuple[list[InterestLink], list[InterestLink]]:
     """Returns (eligible links, best first, at most MAX_LINKS; all considered links incl. excluded ones)."""
     if model is None or not turns:
@@ -119,10 +154,11 @@ def retrieve(model: UserModel | None, turns: list[Turn], ctx: ConversationContex
     keys = _turn_keys(turns)
     shift_at = last_shift(turns)
     considered: list[InterestLink] = []
-    for interest in model.interests:
-        if interest.status != "active" or sensitive_reason(interest.canonical_name):
-            continue  # a sensitive interest (e.g. added before the filter existed) is never offered
-        link = link_interest(interest, keys, ctx)
+    active = [i for i in model.interests if i.status == "active" and not sensitive_reason(i.canonical_name)]
+    word = {i.interest_id: link_interest(i, keys, ctx) for i in active}  # a sensitive interest is never offered
+    meaning = meaning_links([i for i in active if word[i.interest_id] is None], active, turns)
+    for interest in active:
+        link = word[interest.interest_id] or meaning.get(interest.interest_id)
         if link is None:
             continue
         if not link.eligible:

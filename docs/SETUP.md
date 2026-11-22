@@ -25,6 +25,9 @@ python3 -m venv backend/.venv-diar
 backend/.venv-diar/bin/pip install Cython packaging
 backend/.venv-diar/bin/pip install -r backend/requirements-diar.txt --extra-index-url https://download.pytorch.org/whl/cu128
 
+# 2b) 의미 기반 관심사 연결용 임베딩 모델 (한 번만, ~470 MB, 고정 버전; 없으면 단어 일치만 씀)
+cd backend && .venv/bin/python ../scripts/fetch_embedder.py && cd ..
+
 # 3) 프론트엔드
 cd frontend && npm ci && npm run build && cd ..
 

@@ -74,7 +74,7 @@ DISCLOSURE_WORDS = ["유튜브", "youtube", "시청", "구독", "검색 기록",
 FIRST_PERSON = {"내", "나의", "제", "저의", "내가", "제가", "나", "저"}  # whole words only ("주제" is not "제")
 EXPERIENCE_VERBS = ["다녀온", "했던", "해본", "완주한", "참가했던", "가본", "타본", "먹어본"]  # matched without spaces
 TYPE_LABELS = {"deepening": "심화", "bridging": "연결", "transition": "전환"}
-CONNECTION_LABELS = {"exact": "직접 일치", "shared_entity": "같은 대상", "semantic": "관련 주제", "thematic_bridge": "주제 연결", "none": "맥락 없음"}
+CONNECTION_LABELS = {"exact": "직접 일치", "shared_entity": "같은 대상", "semantic": "관련 주제", "thematic_bridge": "주제 연결", "meaning": "의미 연결", "none": "맥락 없음"}
 
 
 @dataclass

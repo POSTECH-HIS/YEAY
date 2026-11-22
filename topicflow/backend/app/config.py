@@ -110,6 +110,7 @@ class Settings:
 
     # ---- Automatic speaker detection (Streaming Sortformer in a separate worker process / venv) ----
     diar_enabled: bool = True  # automatic speaker detection for new voice sessions
+    semantic_links: bool = True  # meaning-based talk <-> interest links (topics/semantic.py; needs scripts/fetch_embedder.py)
     diar_python: Path = BACKEND_DIR / ".venv-diar" / "bin" / "python"
     diar_model: str = "nvidia/diar_streaming_sortformer_4spk-v2.1"
     diar_device_index: int = 0
@@ -193,6 +194,7 @@ class Settings:
             voice_max_sessions=_int("VOICE_MAX_SESSIONS", d.voice_max_sessions),
             voice_max_session_s=_int("VOICE_MAX_SESSION_S", d.voice_max_session_s),
             diar_enabled=_bool("DIAR_ENABLED", d.diar_enabled),
+            semantic_links=_bool("SEMANTIC_LINKS", d.semantic_links),
             diar_python=_path("DIAR_PYTHON", d.diar_python),
             diar_model=os.environ.get("DIAR_MODEL", d.diar_model),
             diar_device_index=_int("DIAR_DEVICE_INDEX", d.diar_device_index),

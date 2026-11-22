@@ -29,6 +29,7 @@ from .profile.routes import add_profile_routes
 from .profile.service import ProfileService
 from .profile.store import ProfileLibrary
 from .topics.recommender import TopicRecommendationService
+from .topics import semantic
 from .usermodel.routes import TAKEOUT_PATH, add_usermodel_routes
 from .usermodel.service import ProfileEngine, UserModelService
 from .voice.routes import add_voice_routes
@@ -118,6 +119,7 @@ def create_app(
         openapi_url="/api/openapi.json" if settings.debug else None,
     )
     app.state.settings = settings
+    semantic.configure(settings.semantic_links)  # the embedding model loads on the first recommendation round
     app.state.service = service
     app.state.voice = voice
     app.state.profiles = profiles

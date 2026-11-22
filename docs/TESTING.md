@@ -41,7 +41,7 @@ cd ../frontend && npm test && npx tsc -b && npm run lint && npm run build && npm
 
 | Suite | Count | Covers |
 |---|---|---|
-| Backend unit (`pytest`) | 342 | interest profiler engine (55 ported from `feat/interest-profiler`: Takeout parsing KO/EN, period filter, aggregation, consolidation, identity, culture, chunked inference with a fake model; + local Ollama client, cancellation, upload: zip/NFD/English/errors), profile service (Takeout → profile, evidence provenance, minimal storage, cache, answers carried across rebuilds and renames, 숨기기, versions, schema 1→2 migration, cancel (operator cancel keeps the last version), deletion incl. a model call in flight during deletion (no cache / slot recreated), no description call for dropped clusters, unreadable files, size limit, no titles in logs), profile → recommendation end to end (aliases, rejected/hidden never in the prompt incl. roll-up members, revision recorded, no-profile fallback), sessions (active session, explicit new session, resume/end/archive/erase, history, restart restore from the database, monotonic version, read-only ended sessions), QR mobile join (expiry, reuse, invalid, rate limit, restart, schema-1 migration) + roles (every route walked for a mobile token, other session, operator view/stream refused) + revocation (API, event stream, voice socket), access token, limits, CORS, removed endpoints are gone + exact API surface, interest validation (stored, survives restart, rejected never in the prompt, model revision recorded), recommendation pipeline (prompt, retrieval per participant, ranking, provenance, trigger policy, personalization on/off), voice protocol/session/VAD/STT scheduler, diarization attribution + revisions, voice→session bridge (enrollment, U, revisions, slow rounds), profiles, OAuth (mocked Google: PKCE, minimal scope, refresh, quota, empty data, disconnect + erase, slot delete revokes, Google's revocation answer reported separately from local deletion, no tokens in app logs), duplicate handling (containment merges vs broad/narrow, taste nesting, roll-up member links, hidden nested taste), concurrent builds (same profile, exact counts, stop writes nothing), analysis reliability (a whole-list answer that does not fit is split instead of failing, persisted job with real stages and no names, restart reads as interrupted, a live conversation pauses the build between calls, cancel / failure keep the last profile with an error code, duplicate start refused, job endpoint operator-only), streamed model calls (heartbeat, one retry for short answers, cancel mid-stream) |
+| Backend unit (`pytest`) | 367 | interest profiler engine (55 ported from `feat/interest-profiler`: Takeout parsing KO/EN, period filter, aggregation, consolidation, identity, culture, chunked inference with a fake model; + local Ollama client, cancellation, upload: zip/NFD/English/errors), profile service (Takeout → profile, evidence provenance, minimal storage, cache, answers carried across rebuilds and renames, 숨기기, versions, schema 1→2 migration, cancel (operator cancel keeps the last version), deletion incl. a model call in flight during deletion (no cache / slot recreated), no description call for dropped clusters, unreadable files, size limit, no titles in logs), profile → recommendation end to end (aliases, rejected/hidden never in the prompt incl. roll-up members, revision recorded, no-profile fallback), sessions (active session, explicit new session, resume/end/archive/erase, history, restart restore from the database, monotonic version, read-only ended sessions), QR mobile join (expiry, reuse, invalid, rate limit, restart, schema-1 migration) + roles (every route walked for a mobile token, other session, operator view/stream refused) + revocation (API, event stream, voice socket), access token, limits, CORS, removed endpoints are gone + exact API surface, interest validation (stored, survives restart, rejected never in the prompt, model revision recorded), recommendation pipeline (prompt, retrieval per participant, ranking, provenance, trigger policy, personalization on/off), voice protocol/session/VAD/STT scheduler, diarization attribution + revisions, voice→session bridge (enrollment, U, revisions, slow rounds), profiles, OAuth (mocked Google: PKCE, minimal scope, refresh, quota, empty data, disconnect + erase, slot delete revokes, Google's revocation answer reported separately from local deletion, no tokens in app logs), duplicate handling (containment merges vs broad/narrow, taste nesting, roll-up member links, hidden nested taste), concurrent builds (same profile, exact counts, stop writes nothing), analysis reliability (a whole-list answer that does not fit is split instead of failing, persisted job with real stages and no names, restart reads as interrupted, a live conversation pauses the build between calls, cancel / failure keep the last profile with an error code, duplicate start refused, job endpoint operator-only), streamed model calls (heartbeat, one retry for short answers, cancel mid-stream) |
 | Backend integration (`-m integration`) | 18 | 9 real Ollama (Korean multi-turn, topic shift, short context, repetition, prompt injection, LLM down, interest profiler build on qwen3:8b, personalization on/off) + 9 GPU (STT fixtures, diarization, a voice session closed before any audio) |
 | Frontend (`npm test`) | 56 | routes (no session in the URL), cards, stable card order, phone guide line, topic radar, progress steps, Interest Universe geometry (fit / zoom / label placement / hit-tests / roll-up links), SSE parsing, reconnect, phone presentation policy, bounded transcript, auth (token gate), user-model view, analysis job wording (reading vs writing vs silent, live-conversation pause), Google revocation notice, mic capture, PCM, voice client |
 | Golden replay | 13 model exchanges, 19 sections (re-recorded 2026-11-19 with fixture personas as profiles) | recommendation path end to end with real model outputs |
@@ -127,6 +127,45 @@ pre-existing warning. Screens at 1440 px and 390 px, light and dark, overview + 
 **not yet** viewed on it.
 
 Backend and golden replay unchanged by this round (no backend file changed).
+
+## 3f. Results of the 2026-11-22 meaning-links round (topics/semantic.py)
+
+**Model choice** (CPU, onnxruntime, synthetic examples): `intfloat/multilingual-e5-small` put every pair at cosine
+0.70–0.87 and scored "I'm good, how about you?" closer to K-pop (0.77) than a real music turn; `paraphrase-multilingual-
+MiniLM-L12-v2` spread unrelated pairs at ~0.0–0.2 and related ones at 0.3–0.7 → chosen. Encoding ~10–20 short texts:
+~0.1 s on 2 threads; interest vectors are cached.
+
+**Labelled set** (`tests/fixtures/semantic_links.json`, synthetic: 24 interests shaped like profiler output, 38 two-turn
+talks, 18 Korean + 20 English, 9 of them small talk; `scripts/semantic_eval.py`):
+
+| | links | precision | recall (talks wanting a link) | links in small talk |
+|---|---|---|---|---|
+| word matching only (before) | 12 | 0.75 | 0.31 (9 / 29) | 1 |
+| + meaning, first try (sim ≥ 0.30, margin ≥ 0.15) | 51 | 0.55 | 0.83 | 5 |
+| + meaning, closest interest per window + small-talk lines (chosen) | 29 | 0.83 | 0.76 (22 / 29) | 2 |
+
+Thresholds were tuned and measured on the same 38 talks, so these numbers are optimistic. Misses that remain: "뉴진스"
+(an unknown name) linked to 포켓몬 instead of K-pop; "soccer / Premier League" to 야구 instead of 축구; one small-talk link
+(a meeting time → 사진 촬영).
+
+**Real stack** (test server `:8001`, `VOICE_ENABLED=false`, copies of the two real profiles deleted afterwards, system
+Ollama qwen3:8b, the same Topical-Chat dialogue as §3e, 14 turns as text):
+
+| | word only (§3e, after the language fix) | word + meaning |
+|---|---|---|
+| rounds with interests in the prompt | 6 of 13 (from round 8) | 11 of 13 (from round 3) |
+| latency per round | 20–38 s | 27–37 s |
+| distinct cards tied to an interest | 2 seen at the end ("Other media platforms", "Interesting facts about radio") | 6 of 17 ("Pokémon episode count", "Comparing Bart and Ash", "Other anime or games", "More about Pokémon", "Radio and music", "Streaming platforms") |
+
+The round that first used interests came through a meaning link; later rounds also matched related words as the talk
+went on. Still open: whether an interest fits the current flow is not scored, a reason can name an interest's category
+("A's interest in movies"), and none of this is measured with people yet.
+
+Automatically tested: `test_semantic.py` (9: a talk with no shared word links by meaning, word links stay word links, one
+link per window, small talk links nothing, off without the model, sensitive interests never linked, interest vectors
+cached, bounded cache (a batch larger than the cache used to raise KeyError), the reason prompt points at the close
+turns, configure on/off); `test_rationale.py` repeated hidden records joined by ", and" named once. Unit 367 passed;
+golden replay byte-identical with the model loaded (19 sections, 0 misses; 2.4 s instead of 0.3 s).
 
 ## 3e. Results of the 2026-11-22 English-conversation round (language of topics and reasons)
 
@@ -622,8 +661,9 @@ forwarding; the server is never exposed):
 * Speaker attribution on natural speech from one phone microphone (distance, noise, similar voices) is not measured;
   fast turn-taking and overlap become U by design.
 * OAuth apps in testing mode: refresh tokens expire after 7 days.
-* Combining the live talk with YouTube interests is weak (§3e): links come from word overlap / a bridge table only, an
-  interest card can be a generic topic, and a topic equal to an interest's name reveals a private interest on the phone.
+* Combining the live talk with YouTube interests (§3e, §3f): meaning links raised linked rounds from 6 to 11 of 13 in one
+  replayed dialogue, but whether an interest fits the flow is not scored, and a topic equal to an interest's name still
+  reveals a private interest on the phone. Thresholds are tuned on a small synthetic set.
 * Interest profiling is slow when qwen3:8b does not fit on a free GPU: 92 % of a build is token generation on the
   CPU-resident layers (§7; 432 s for 858 events, 1,428 s for 23,520 with 15/37 layers on GPU 2). Split over GPU 1 + 2
   (`LLM_GPU=1,2`, only while the voice stack is off) it takes 91 s / 400 s. qwen3:4b fails on the current prompts.

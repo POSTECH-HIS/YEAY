@@ -117,7 +117,11 @@ def build(ctx, suggestions: list, notes: dict | None = None) -> tuple[list[dict[
                 what = {"watch_history": "시청", "music_history": "청취"}.get(e.source_type, "기록")
                 ev_tokens.append(f"{{E{e_no}}} 채널·아티스트 {sanitize_for_prompt(label or '')[:40]}, {e.active_days or 1}일 {what}")
             partner = next((pc for pc in ctx.pair_connections if pc["kind"] in ("same", "bridge") and iid in (pc["a"], pc["b"])), None)
-            conn = f"대화 연결: {', '.join(link.matched_terms[:3])} ({link.connection_type})" if link else ""
+            if link and link.connection_type == "meaning":  # no shared word: point at the turns it is close to
+                near = ", ".join(f"{{T{n}}}" for n in link.matched_turns if f"T{n}" in refs)
+                conn = f"대화 연결: {near} 발화와 뜻이 가까움 (meaning)" if near else "대화 연결: 최근 발화와 뜻이 가까움 (meaning)"
+            else:
+                conn = f"대화 연결: {', '.join(link.matched_terms[:3])} ({link.connection_type})" if link else ""
             p = ""
             if partner:
                 other = partner["b"] if iid == partner["a"] else partner["a"]
@@ -222,6 +226,6 @@ def render(rationale: dict | None, hidden) -> dict | None:
         text = re.sub(r"\b([ABU])'s \1's ", r"\1's ", text)  # "A's {A:run}" -> not "A's A's interest"
         text = re.sub(r"\b([ABU])의 \1의 ", r"\1의 ", text)  # "A의 {A:run}" -> not "A의 A의 관심사"
         # hidden records all read the same on the phone: "A의 시청 기록, A의 시청 기록" -> once
-        return re.sub(r"([ABU](?:'s watch history|의 시청 기록))(?:(?:, | and | · |와 |과 )\1)+", r"\1", text)
+        return re.sub(r"([ABU](?:'s watch history|의 시청 기록))(?:(?:, and |, | and | · |와 |과 )\1)+", r"\1", text)
 
     return {"status": "ready", **{k: tidy(TOKEN.sub(fill, rationale.get(k) or "")) for k in ("conversation", "interests", "why_now")}}

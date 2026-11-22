@@ -127,7 +127,7 @@ def test_english_reasons_are_rendered_in_english_and_hidden_records_once():
     s = Suggestion(topic="K-pop groups", type="deepening", id="s1", context_turns=[3], related_interest_ids=["A:run"])
     _, refs = twhy.build(en, [s])
     raw = twhy.LLMReasons(reasons=[twhy.LLMReason(card=1, conversation="In {T3} A said they listen to K-pop.",
-                                                  interests="A's {A:run}: A watched {E1}, {E2} on several days.", why_now="{B} may like it")])
+                                                  interests="A's {A:run}: A watched {E1}, {E2}, and {E1} on several days.", why_now="{B} may like it")])
     stored = twhy.parse(raw, [s], refs)["s1"]
     assert stored["lang"] == "en" and stored["why_now"] == "B may like it"
     op = twhy.render(stored, lambda who, iid: False)
