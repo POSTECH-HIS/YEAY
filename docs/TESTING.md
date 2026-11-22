@@ -128,6 +128,30 @@ pre-existing warning. Screens at 1440 px and 390 px, light and dark, overview + 
 
 Backend and golden replay unchanged by this round (no backend file changed).
 
+## 3e. Results of the 2026-11-22 English-conversation round (language of topics and reasons)
+
+Setup: test server `:8001` (`VOICE_ENABLED=false`, own `SESSION_DB_PATH`, copies of the two real profile slots, deleted
+afterwards), system Ollama qwen3:8b; one public English dialogue (Topical-Chat `test_freq.json`,
+`t_b0735d9b-ef1d-4c2b-9d9c-703891f01ea8`, turns 4–17: TV shows → Pokémon → streaming → radio) posted turn by turn as
+text; the phone page (390 px) captured every 5 s in headless Chromium (no transcript text logged).
+
+| | before (rec-v4 prompt as is) | after (English note) |
+|---|---|---|
+| rounds / turns | 13 / 14 | 13 / 14 |
+| latency per round | 21–43 s | 20–38 s |
+| topics in English | no: every card Korean or mixed (e.g. "Pokémon 에피소드 수"), except the interest name "K-pop" | all |
+| reasons in English | no | yes (token phrases in English) |
+| rounds with interests in the prompt | 6 of 13 (after the talk reached music / radio) | 6 of 13 |
+| cards tied to an interest | last round: "K-pop" (topic = the interest's own name) | "Other media platforms", "Interesting facts about radio" (generic) |
+
+Automatically tested: `test_rationale.py` +2 (English note only for English talk, Korean prompt unchanged; English
+rendering, hidden records named once, a bare `{B}` written by the model becomes "B"). Unit 356 → 358 passed; golden replay
+byte-identical (19 sections, 0 misses).
+
+What this shows (not solved): interests reach the prompt only through word overlap and a hand-written bridge table, so an
+English talk rarely touches Korean interest names, and when it does the model attaches the interest to a generic topic
+or uses the interest name as the topic (which names a private interest on the shared phone).
+
 ## 3d. Results of the 2026-11-20 suggestion-quality round (rec-v4, reasons, model choice, Korean/English STT)
 
 **Model comparison** (golden conversations: Korean turn by turn, topic shift, personalization off / on, refresh, phone /
@@ -598,6 +622,8 @@ forwarding; the server is never exposed):
 * Speaker attribution on natural speech from one phone microphone (distance, noise, similar voices) is not measured;
   fast turn-taking and overlap become U by design.
 * OAuth apps in testing mode: refresh tokens expire after 7 days.
+* Combining the live talk with YouTube interests is weak (§3e): links come from word overlap / a bridge table only, an
+  interest card can be a generic topic, and a topic equal to an interest's name reveals a private interest on the phone.
 * Interest profiling is slow when qwen3:8b does not fit on a free GPU: 92 % of a build is token generation on the
   CPU-resident layers (§7; 432 s for 858 events, 1,428 s for 23,520 with 15/37 layers on GPU 2). Split over GPU 1 + 2
   (`LLM_GPU=1,2`, only while the voice stack is off) it takes 91 s / 400 s. qwen3:4b fails on the current prompts.

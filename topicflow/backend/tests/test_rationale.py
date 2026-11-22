@@ -102,3 +102,37 @@ def test_copied_turn_text_is_removed_and_a_word_people_said_is_kept():
     assert " · · " not in out["interests"]
     if "러닝" in said:
         assert "러닝" in twhy._scrub("A는 러닝을 좋아해요", refs)  # said by someone: not private, not replaced
+
+
+ENGLISH_TALK = [("A", "Have you seen the new Pokemon episodes?"), ("B", "Not yet, I mostly stream music these days."),
+                ("A", "Same, I listen to a lot of K-pop on Spotify."), ("B", "Nice, which groups do you like?")]
+
+
+def test_an_english_talk_asks_for_english_and_a_korean_talk_is_unchanged():
+    from app.topics import recommender as trec
+    en = SimpleNamespace(**{**vars(_ctx()), "turns": _turns(ENGLISH_TALK)})
+    s = Suggestion(topic="K-pop groups", type="deepening", id="s1", context_turns=[3], related_interest_ids=["A:run"])
+    assert twhy.ENGLISH_NOTE in twhy.build(en, [s])[0][1]["content"]
+    assert twhy.ENGLISH_NOTE not in twhy.build(_ctx(), [s])[0][1]["content"]
+    assert trec.ENGLISH_NOTE not in "".join(m["content"] for m in trec.build_messages(_rec_ctx(_turns(RUNNING)), 12))
+    assert trec.ENGLISH_NOTE in trec.build_messages(_rec_ctx(_turns(ENGLISH_TALK)), 12)[1]["content"]
+
+
+def _rec_ctx(turns):
+    return SimpleNamespace(turns=turns, suggested_history=[], interest_memory=[], previous_context=None, links=[])
+
+
+def test_english_reasons_are_rendered_in_english_and_hidden_records_once():
+    en = SimpleNamespace(**{**vars(_ctx()), "turns": _turns(ENGLISH_TALK)})
+    s = Suggestion(topic="K-pop groups", type="deepening", id="s1", context_turns=[3], related_interest_ids=["A:run"])
+    _, refs = twhy.build(en, [s])
+    raw = twhy.LLMReasons(reasons=[twhy.LLMReason(card=1, conversation="In {T3} A said they listen to K-pop.",
+                                                  interests="A's {A:run}: A watched {E1}, {E2} on several days.", why_now="{B} may like it")])
+    stored = twhy.parse(raw, [s], refs)["s1"]
+    assert stored["lang"] == "en" and stored["why_now"] == "B may like it"
+    op = twhy.render(stored, lambda who, iid: False)
+    phone = twhy.render(stored, lambda who, iid: True)
+    assert "A's turn 3 ‘Same, I listen to a lot of …’" in op["conversation"]
+    assert "A's interest ‘러닝 크루’" in op["interests"] and "A's A's" not in op["interests"]
+    assert "‘달리는채널’ (watched on 12 days)" in op["interests"]
+    assert phone["interests"].count("A's watch history") == 1 and "러닝 크루" not in phone["interests"]

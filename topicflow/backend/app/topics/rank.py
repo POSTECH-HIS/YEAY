@@ -51,6 +51,16 @@ def english_share(texts: list[str]) -> float:
     latin = len(_LATIN.findall(joined))
     hangul = len(HANGUL.findall(joined))
     return latin / (latin + hangul) if latin + hangul else 0.0
+
+
+ENGLISH_MAJORITY = 0.5
+LANGUAGE_TURNS = 6  # recent turns that decide the language of topics and reasons
+
+
+def mostly_english(texts: list[str]) -> bool:
+    """The recent conversation is mainly English: topics, analysis and reasons are then written in English (2026-11-22:
+    the prompts' Korean rules and Korean examples won over 'write in the conversation's language')."""
+    return english_share(texts[-LANGUAGE_TURNS:]) >= ENGLISH_MAJORITY
 MAX_PERSONAL = 2
 MAX_RESULTS = 3
 REPEAT_WINDOW = 9  # recent suggestions a new one must differ from
