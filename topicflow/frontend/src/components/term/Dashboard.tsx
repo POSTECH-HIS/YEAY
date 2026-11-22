@@ -1,8 +1,9 @@
-// MacBook dashboard (#operator…): runs the system. Not a bigger phone screen.
+// MacBook dashboard (#operator…): runs the system. Not a bigger phone screen. Tabs in working order (profiles are
+// built before a talk); #operator still opens 진행.
+//   프로필     interest profiles: YouTube connection, import, validation, editing
 //   진행       overview (session, participants + their data and validation, voice, recommendation engine) and the
 //              live conversation (automatic transcript, topic flow, current suggestions)
 //   기록       every stored session: transcript, recommendations
-//   프로필     interest profiles: YouTube connection, import, validation, editing
 //   기기       every phone that joined a session by QR code: state, session, revoke (QR itself: "휴대폰 연결" on 진행)
 // It follows the server's active session: a reload never changes the session; only "새 세션" does.
 
@@ -326,7 +327,7 @@ export function Dashboard({ route, go, health }: { route: TermRoute; go: (h: str
       <header className="topbar">
         <span className="topbar__brand">YEAY<span><B ko="대화 주제 추천" en="Topic suggestions" /></span></span>
         <nav className="topbar__tabs" aria-label={plain(bi('대시보드', 'Dashboard'))}>
-          {([['live', '진행', 'Live'], ['history', '기록', 'History'], ['profile', '프로필', 'Profile'], ['devices', '기기', 'Devices']] as const).map(([t, ko, en]) => (
+          {([['profile', '프로필', 'Profile'], ['live', '진행', 'Live'], ['history', '기록', 'History'], ['devices', '기기', 'Devices']] as const).map(([t, ko, en]) => (
             <button key={t} type="button" className={tab === t ? 'is-on' : ''} aria-current={tab === t ? 'page' : undefined} onClick={() => nav({ tab: t, id: null })}><B ko={ko} en={en} /></button>
           ))}
         </nav>

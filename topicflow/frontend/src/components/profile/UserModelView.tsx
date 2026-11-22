@@ -122,7 +122,7 @@ function Header({ state, ops, view, setView }: { state: UserModelState; ops: Ops
         </button>
       )}
       <nav className="pf-tabs" aria-label={plain(bi('프로필 보기', 'Profile views'))}>
-        {([['board', bi('관심사', 'Interests')], ['map', bi('관심사 지도', 'Interest map')], ['data', bi('데이터·분석', 'Data & analysis')], ['versions', bi('버전', 'Versions')]] as const).map(([v, label]) => (
+        {([['data', bi('데이터·분석', 'Data & analysis')], ['board', bi('관심사', 'Interests')], ['map', bi('관심사 지도', 'Interest map')], ['versions', bi('버전', 'Versions')]] as const).map(([v, label]) => (
           <button key={v} type="button" className={view === v ? 'is-on' : ''} aria-current={view === v ? 'page' : undefined} onClick={() => setView(v)}><Tx>{label}</Tx></button>
         ))}
       </nav>

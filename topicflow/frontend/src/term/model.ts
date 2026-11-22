@@ -75,7 +75,7 @@ export const VALIDATION_LABEL: Record<Validation, string> = {
 // No route carries "the current session": that is the server's active session, so a reload can never lose it.
 
 export const PHONE_TABS = ['live', 'history'] as const // no profile / operator screens on a phone (QR join)
-export const OPERATOR_TABS = ['live', 'history', 'profile', 'devices'] as const
+export const OPERATOR_TABS = ['profile', 'live', 'history', 'devices'] as const // display order; #operator opens 'live'
 export type PhoneTab = (typeof PHONE_TABS)[number]
 export type OperatorTab = (typeof OPERATOR_TABS)[number]
 
