@@ -128,6 +128,20 @@ pre-existing warning. Screens at 1440 px and 390 px, light and dark, overview + 
 
 Backend and golden replay unchanged by this round (no backend file changed).
 
+## 3h. Results of the 2026-11-30 optional-Claude round (app/llm_router.py)
+
+| Check | Result | Label |
+|---|---|---|
+| `tests/test_llm_router.py` (9, fake SDK client: no network, no spend) | schema closed and without length limits; a Claude round priced from usage and counted; budget reached → local; connection error and refusal → local (refused answer still billed); local choice and a missing key never call Claude, a Claude choice without a key is refused; spend resets each day; the recommender records the model that answered; `GET/PUT /api/llm` (unknown choice 422), phones forbidden | automated |
+| Backend unit | 386 passed (377 + 9) | automated |
+| Golden replay | 0 misses; outputs identical to §3g (the golden harness builds its own Ollama client, so it covers the unchanged local path) | automated |
+| Frontend | 67 passed; `tsc -b` clean; lint: the existing warning only; build ok | automated |
+| `pip-audit -r requirements.lock` (with `anthropic==2.9.0` and its new dependencies) | no known vulnerabilities | automated |
+| Real API, one suggestion round + reason per model (synthetic 6-turn Korean talk, no profiles, temp DB, the user's key) | **Haiku 5.5**: 4.3 s + 3.8 s, $0.00062 + $0.00047; cards "달리기 시작한 계기", "한강 산책 코스", "새로 생긴 식당". **Sonnet 5.5**: 3.6 s + 4.7 s, $0.0123 + $0.0091; "러닝 시작 방법", "가벼운 운동 추천", "러닝 후 맛집". Valid JSON first try on both, no fallback. Total $0.0225, 4 calls. For comparison, the local qwen3:8b took 67–112 s per round + reason today (§3g, mostly on the CPU) | manually verified (real API, synthetic talk) |
+
+Not verified: Claude with real profiles (interest prompts are longer), a full live session, the dashboard selector on
+screen (built and type-checked only); whether Claude's cards are better is read from one talk, not measured.
+
 ## 3g. Results of the 2026-11-30 common-ground round (no shared interests, flow fit, names, card answers)
 
 Changes: pair state (`shared` / `none` / `one_profile` / `no_profiles`); with `none`, `NO_COMMON_RULES` in the suggestion
@@ -689,6 +703,9 @@ forwarding; the server is never exposed):
 * No common ground (§3g): handled by prompt rules and an owner cap; the bridge table that creates common ground between
   different interests is still hand-written, so two people with related but unlisted interests count as "none".
 * Card answers (talked / skip) are collected, but no two-person study has been run yet.
+* Optional Claude (§3h): the running server picks up the key and the SDK only after a restart; the spend ledger uses the
+  server's local date and prices from 2026-11 (update `app/llm_router.CHOICES` if prices change); a call that exceeds
+  the remaining budget is still completed (the cap stops the next one).
 * Interest profiling is slow when qwen3:8b does not fit on a free GPU: 92 % of a build is token generation on the
   CPU-resident layers (§7; 432 s for 858 events, 1,428 s for 23,520 with 15/37 layers on GPU 2). Split over GPU 1 + 2
   (`LLM_GPU=1,2`, only while the voice stack is off) it takes 91 s / 400 s. qwen3:4b fails on the current prompts.
