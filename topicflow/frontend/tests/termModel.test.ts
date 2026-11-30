@@ -156,3 +156,15 @@ test('stored sessions with a source kind this screen does not know (retired demo
   assert.equal(parts(sourceLabel('demo')).en, 'Retired demo')
   assert.ok(parts(sourceLabel('something-new')).ko)
 })
+
+test('no common ground is said on the dashboard; a card carries the pair’s answer', () => {
+  const rec = { status: 'ok', based_on_turn_count: 4, error_type: null, message: null, request_id: null, model: null, latency_ms: null,
+    context_turn_count: null, personalization: 'used', used_interests: null, condition: 'context_youtube', trigger: null, held: false } as const
+  const none = progressSteps(session({ recommendation: { ...rec, pair_state: 'none' } })).find((x) => x.key === 'connections')!
+  assert.match(parts(none.detail).ko, /공통 관심사 없음/)
+  assert.match(parts(none.detail).en, /None in common/)
+  const shared = progressSteps(session({ recommendation: { ...rec, pair_state: 'shared' } })).find((x) => x.key === 'connections')!
+  assert.equal(shared.detail, bi('없음', 'None'))
+  assert.equal(cardView({ ...card('여행지 아침 러닝', null), feedback: 'talked' }).feedback, 'talked')
+  assert.equal(cardView(card('여행지 아침 러닝', null)).feedback, null)
+})

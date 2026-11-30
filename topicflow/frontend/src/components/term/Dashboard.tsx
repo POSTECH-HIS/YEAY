@@ -8,7 +8,7 @@
 // It follows the server's active session: a reload never changes the session; only "새 세션" does.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, errorMessage, type DeviceInfo, type Health, type SharedOptions, type SharedSession, type Speaker } from '../../api/client'
+import { api, errorMessage, type DeviceInfo, type Health, type SharedOptions, type SharedSession, type Speaker, type StudySummary } from '../../api/client'
 import { useActiveSession } from '../../hooks/useActiveSession'
 import { useSharedSession } from '../../hooks/useSharedSession'
 import { cardView, enrollmentDone, progressSteps, LIVE_STATUS_LABEL, oauthResultMessage, speakerLabel, termHash, type TermRoute } from '../../term/model'
@@ -141,6 +141,47 @@ function SystemStatus({ s, sh, health, phones }: { s: SharedSession; sh: Shared;
   )
 }
 
+const PAIR_LABEL: Record<string, string> = {
+  shared: bi('있음', 'Yes'),
+  none: bi('없음 — 대화에서 공통점을 찾아요', 'None — common ground comes from the talk'),
+  one_profile: bi('한 사람만 프로필 있음', 'Only one profile'),
+  no_profiles: bi('프로필 없음', 'No profiles'),
+}
+const CONDITION_LABEL: Record<string, string> = {
+  context_youtube: bi('관심사 사용', 'With interests'), context_only: bi('대화만', 'Talk only'), unknown: bi('기록 이전', 'Before recording'),
+}
+
+/** Two-person study: what the pair answered on the phone, per condition (backend chat/study.py; counts only). */
+function Study({ s }: { s: SharedSession }) {
+  const [study, setStudy] = useState<StudySummary | null>(null)
+  const { session_id: id, version } = s
+  useEffect(() => {
+    let live = true
+    api.sharedStudy(id).then((x) => { if (live) setStudy(x) }).catch(() => { if (live) setStudy(null) })
+    return () => { live = false }
+  }, [id, version])
+  const pair = s.recommendation?.pair_state ?? study?.pair_state ?? null
+  const rows = Object.entries(study?.by_condition ?? {})
+  return (
+    <section className="side-sect" aria-labelledby="study-title">
+      <h3 id="study-title"><B ko="비교 실험" en="Study" /></h3>
+      <dl className="kv">
+        <dt><B ko="공통 관심사" en="Common ground" /></dt><dd><Tx>{pair ? PAIR_LABEL[pair] ?? pair : bi('아직 모름', 'Not known yet')}</Tx></dd>
+        {rows.map(([cond, r]) => (
+          <span key={cond} style={{ display: 'contents' }}>
+            <dt><Tx>{CONDITION_LABEL[cond] ?? cond}</Tx></dt>
+            <dd><Tx>{bi(
+              `카드 ${r.cards}개 (관심사 ${r.interest_cards}) · 얘기함 ${r.talked} · 넘김 ${r.skip}${r.talked_rate !== null ? ` · ${Math.round(r.talked_rate * 100)}%` : ''}`,
+              `${r.cards} cards (${r.interest_cards} from interests) · talked ${r.talked} · skipped ${r.skip}${r.talked_rate !== null ? ` · ${Math.round(r.talked_rate * 100)}%` : ''}`,
+            )}</Tx></dd>
+          </span>
+        ))}
+      </dl>
+      <p className="tr__hint"><B ko="휴대폰 카드의 ‘이 얘기 했어요 / 넘길게요’ 답을 셉니다. ‘관심사로 추천하기’를 껐다 켜며 비교하세요." en="Counts the phone’s ‘We talked / Skip’ answers. Compare by switching ‘Use interests’." /></p>
+    </section>
+  )
+}
+
 function Live({ s }: { s: SharedSession }) {
   const bottom = useRef<HTMLLIElement | null>(null)
   const count = s.turns.length
@@ -161,7 +202,8 @@ function Live({ s }: { s: SharedSession }) {
               const c = cardView(x)
               return (
                 <li key={c.id ?? c.topic} className={`rec rec--${c.owner ?? 'conv'}`}>
-                  <div className="rec__top"><b>{c.topic}</b><span className="rec__owner"><Tx inline>{c.ownerLabel}</Tx></span></div>
+                  <div className="rec__top"><b>{c.topic}</b><span className="rec__owner"><Tx inline>{c.ownerLabel}</Tx></span>
+                    {c.feedback && <span className="chip"><Tx inline>{c.feedback === 'talked' ? bi('얘기함', 'Talked') : bi('넘김', 'Skipped')}</Tx></span>}</div>
                   <p><Tx>{c.explanation}</Tx></p>
                   <Why why={c.why} compact />
                 </li>
@@ -347,6 +389,7 @@ export function Dashboard({ route, go, health }: { route: TermRoute; go: (h: str
             <aside className="live__side">
               <Participants s={s} sh={sh} options={options} />
               <SystemStatus s={s} sh={sh} health={health} phones={(s.mobile ?? []).length} />
+              <Study s={s} />
               <section className="side-sect" aria-labelledby="ph-title">
                 <h3 id="ph-title"><B ko="휴대폰" en="Phones" /></h3>
                 <ConnectedPhones phones={s.mobile ?? []} onRevoke={(d) => void revoke(d)} />

@@ -2,7 +2,7 @@
 // state the server sent; nothing is invented or animated without data.
 
 import { bi, koOf, parts as biParts } from '../i18n.ts'
-import type { Rationale, DataSourceKind, LiveStatus, SharedSession, Speaker, Suggestion, Turn, Validation, VoiceLinkState } from '../api/client'
+import type { CardFeedback, Rationale, DataSourceKind, LiveStatus, SharedSession, Speaker, Suggestion, Turn, Validation, VoiceLinkState } from '../api/client'
 
 // ---- event stream (text/event-stream read with fetch) ----
 
@@ -117,6 +117,7 @@ export interface CardView {
   redacted: boolean
   unverified: string[]
   why: Rationale | null // the detailed reason (pending until the second model call returns)
+  feedback: CardFeedback | null // two-person study: "talked" / "skip", answered on the phone
 }
 
 export function cardView(s: Suggestion): CardView {
@@ -145,6 +146,7 @@ export function cardView(s: Suggestion): CardView {
     redacted: !!it?.redacted,
     unverified: p?.unverified_claims ?? [],
     why: s.rationale ?? null,
+    feedback: s.feedback ?? null,
   }
 }
 
@@ -187,7 +189,10 @@ export function progressSteps(s: SharedSession | null): ProgressStep[] {
       detail: bi(`${s?.turns.length ?? 0}개 발화`, `${s?.turns.length ?? 0} turns`) },
     { key: 'topic', label: bi('현재 주제', 'Current topic'), done: !!topic, detail: topic ?? bi('아직 없음', 'None yet') },
     { key: 'connections', label: bi('공통·연결 관심사', 'Shared & linked interests'), done: links.length > 0,
-      detail: links.length ? links.slice(0, 2).map((c) => `${c.a_name ?? '?'}↔${c.b_name ?? '?'}`).join(', ') : bi('없음', 'None') },
+      detail: links.length ? links.slice(0, 2).map((c) => `${c.a_name ?? '?'}↔${c.b_name ?? '?'}`).join(', ')
+        : s?.recommendation?.pair_state === 'none'
+          ? bi('공통 관심사 없음 · 대화에서 공통점을 찾고, 한 사람 관심사는 상대도 낄 수 있게 추천', 'None in common · common ground comes from the talk; one person’s interest is suggested so the other can join in')
+          : bi('없음', 'None') },
     { key: 'suggestions', label: bi('개인화 추천', 'Personal suggestions'), done: personal.length > 0,
       detail: bi(`${s?.suggestions.length ?? 0}개 중 관심사 기반 ${personal.length}개`, `${personal.length} of ${s?.suggestions.length ?? 0} from interests`) },
     { key: 'evidence', label: bi('추천 근거', 'Evidence'), done: (s?.suggestions ?? []).some((x) => (x.provenance?.verified.conversation.length ?? 0) > 0),

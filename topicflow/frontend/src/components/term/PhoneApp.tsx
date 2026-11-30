@@ -9,7 +9,7 @@
 // A reload, a locked screen or a lost connection keeps the same session; a revoked or expired phone scans again.
 
 import { useEffect, useState } from 'react'
-import { accessToken, api, deviceToken, errorMessage, type Health, type JoinOut, type Speaker } from '../../api/client'
+import { accessToken, api, deviceToken, errorMessage, type CardFeedback, type Health, type JoinOut, type Speaker } from '../../api/client'
 import { useMobileSession } from '../../hooks/useMobileSession'
 import { useLiveVoice } from '../../hooks/useLiveVoice'
 import { useSharedSession, type Connection } from '../../hooks/useSharedSession'
@@ -26,6 +26,12 @@ const CONN: Record<Connection, string> = {
 }
 
 // ---------------------------------------------------------------- joining (QR code, or the 6-digit fallback)
+
+// two-person study: the pair answers per card whether they talked about it (backend chat/study.py)
+const FEEDBACK: [CardFeedback, { ko: string; en: string }][] = [
+  ['talked', { ko: '이 얘기 했어요', en: 'We talked' }],
+  ['skip', { ko: '넘길게요', en: 'Skip' }],
+]
 
 const joins = new Map<string, Promise<JoinOut>>() // one request per token, even if a screen mounts twice
 
@@ -256,6 +262,14 @@ function LiveConversation({ sessionId, health, label }: { sessionId: string; hea
                     <span className="chip"><Tx inline>{c.ownerLabel}</Tx></span>
                   </span>
                   <button type="button" className="ph-card__why" onClick={() => setWhy(c)} aria-label={plain(bi(`'${c.topic}'를 추천한 이유`, `Why '${c.topic}'`))}><B ko="왜?" en="Why?" /></button>
+                  {c.id && s.status === 'active' && (
+                    <span className="ph-card__answer" role="group" aria-label={plain(bi(`'${c.topic}'에 대한 답`, `Answer for '${c.topic}'`))}>
+                      {FEEDBACK.map(([value, label]) => (
+                        <button key={value} type="button" className={c.feedback === value ? 'is-on' : ''} aria-pressed={c.feedback === value}
+                          disabled={sh.busy} onClick={() => void sh.feedback(c.id!, c.feedback === value ? null : value)}><B ko={label.ko} en={label.en} inline /></button>
+                      ))}
+                    </span>
+                  )}
                 </li>
               ))}
             </ul>

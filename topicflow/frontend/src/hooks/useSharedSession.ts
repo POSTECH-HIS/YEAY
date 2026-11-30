@@ -8,7 +8,7 @@
 // (a phone disconnected on the dashboard) sends the phone back to the QR screen.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, ApiError, errorMessage, type SharedSession, type Speaker, type TurnSource, type Viewer } from '../api/client'
+import { api, ApiError, errorMessage, type CardFeedback, type SharedSession, type Speaker, type TurnSource, type Viewer } from '../api/client'
 import { authHeaders, reportUnauthorized } from '../api/auth'
 import { newer, parseSse, reconnectDelay } from '../term/model'
 import { bi } from '../i18n.ts'
@@ -154,5 +154,6 @@ export function useSharedSession(sessionId: string | null, viewer: Viewer) {
     resetEnroll: () => act(() => api.sharedResetEnroll(id, viewer)),
     setPersonalization: (on: boolean) => act(() => api.sharedPersonalization(id, on, viewer)),
     refresh: () => act(() => api.sharedRefresh(id, viewer)),
+    feedback: (suggestionId: string, value: CardFeedback | null) => act(() => api.sharedFeedback(id, suggestionId, value, viewer)),
   }
 }

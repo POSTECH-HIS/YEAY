@@ -319,6 +319,10 @@ circle.viz-turn--B, line.viz-turn--B { fill: var(--b); stroke: var(--b); }
 .ph-card__topic { grid-column: 1; }
 .ph-card__meta { grid-column: 1; }
 button.ph-card__why { grid-column: 2; grid-row: 1 / span 2; min-width: 56px; min-height: 48px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface-2); color: var(--primary); font-weight: 700; }
+/* two-person study: "we talked about it" / "skip" under each card (backend chat/study.py) */
+.ph-card__answer { grid-column: 1 / span 2; display: flex; gap: 8px; margin-top: 6px; }
+.ph-card__answer button { flex: 1; min-height: 40px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-2); color: var(--muted); font-size: var(--t-xs); }
+.ph-card__answer button.is-on { border-color: var(--primary); color: var(--primary); font-weight: 700; background: color-mix(in srgb, var(--primary) 10%, var(--surface)); }
 .chip { display: inline-block; padding: 1px 7px; border-radius: 4px; background: var(--surface-2); color: var(--muted); font-size: var(--t-xs); font-weight: 500; white-space: nowrap; }
 .chip--live, .chip--recording { background: var(--b-bg); color: var(--b); }
 .chip--paused, .chip--ready { background: var(--a-bg); color: var(--a); }

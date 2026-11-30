@@ -50,6 +50,21 @@ export interface Suggestion {
   provenance?: Provenance | null // shared sessions: model claims vs verified facts (backend topics/provenance.py)
   // why it was suggested (backend topics/rationale.py): written after the card is shown, rendered for this screen
   rationale?: Rationale | null
+  condition?: Condition | null // two-person study: the condition the card was made under
+  feedback?: CardFeedback | null // the people's answer on the phone
+}
+export type CardFeedback = 'talked' | 'skip'
+export type PairState = 'shared' | 'none' | 'one_profile' | 'no_profiles'
+/** Operator: counts for the with / without interests comparison (backend chat/study.py). */
+export interface StudySummary {
+  session_id: string
+  status: string
+  turns: number
+  condition_now: Condition
+  pair_state: PairState | null
+  by_condition: Record<string, { cards: number; interest_cards: number; talked: number; skip: number; unanswered: number;
+    talked_interest: number; talked_conversation: number; talked_rate: number | null }>
+  feedback_events: number
 }
 export interface Rationale {
   status: 'pending' | 'ready' | 'failed'
@@ -158,6 +173,7 @@ export interface RecommendationInfo {
   latency_ms: number | null
   context_turn_count: number | null
   personalization: Personalization | null
+  pair_state?: PairState | null // what A's and B's profiles have in common
   used_interests: string[] | null
   generated_at?: string | null // when the round finished (shared sessions)
   condition: Condition
@@ -625,6 +641,9 @@ export const api = {
   sharedTurn: (id: string, speaker: Speaker, text: string, source: TurnSource, viewer: Viewer) =>
     request<SharedSession>('POST', `/shared/${encodeURIComponent(id)}/turns?viewer=${viewer}`, { speaker, text, source }),
   sharedRefresh: (id: string, viewer: Viewer) => request<SharedSession>('POST', `/shared/${encodeURIComponent(id)}/refresh?viewer=${viewer}`),
+  sharedFeedback: (id: string, suggestionId: string, value: CardFeedback | null, viewer: Viewer) =>
+    request<SharedSession>('POST', `/shared/${encodeURIComponent(id)}/suggestions/${encodeURIComponent(suggestionId)}/feedback?viewer=${viewer}`, { value }),
+  sharedStudy: (id: string) => request<StudySummary>('GET', `/shared/${encodeURIComponent(id)}/study`),
 
   // YouTube account connection (OAuth, youtube.readonly); secrets and tokens stay on the server
   youtubeConfig: () => request<YouTubeConfig>('GET', '/oauth/youtube/config'),
@@ -663,6 +682,7 @@ export const api = {
 const ERROR_MESSAGES: Record<string, string> = {
   network_error: bi('서버에 연결할 수 없어요. 백엔드가 실행 중인지 확인해 주세요.', "Can't reach the server. Check that the backend is running."),
   session_not_found: bi('세션을 찾을 수 없어요 (삭제되었을 수 있어요).', 'Session not found (it may have been deleted).'),
+  suggestion_not_shown: bi('이미 바뀐 카드예요. 지금 보이는 카드에 답해 주세요.', 'That card was replaced. Answer one that is shown now.'),
   session_ended: bi('이미 끝난 세션이라 바꿀 수 없어요. 기록으로만 볼 수 있어요.', "This session has ended and can't be changed. It can only be viewed in History."),
   invalid_code: bi('연결 코드가 맞지 않거나 만료되었어요. 대시보드에서 새 코드를 받아 주세요.', 'The connection code is wrong or expired. Get a new code from the dashboard.'),
   device_not_found: bi('기기를 찾을 수 없어요.', 'Device not found.'),
