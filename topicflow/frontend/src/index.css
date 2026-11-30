@@ -1004,3 +1004,10 @@ code, .tbl td, .pf-stat__v, .tr__meta, .rec__owner, .sbar__meta, .uv__chip b, .p
   animation: lamp 1.2s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .why--pending::before { animation: none; } }
 @media (max-width: 589px) { .why__row, .why--compact .why__row { grid-template-columns: 1fr; gap: 2px; } }
+
+/* suggestion-model choice on the dashboard (backend app/llm_router.py) */
+.llm-choice { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+.seg { display: flex; flex-wrap: wrap; gap: 6px; }
+.seg button { flex: 1 1 auto; min-height: 34px; padding: 4px 10px; border: 1px solid var(--border); background: var(--surface-2); color: var(--muted); font-size: var(--t-xs); border-radius: 6px; }
+.seg button.is-on { border-color: var(--primary); color: var(--primary); font-weight: 700; background: color-mix(in srgb, var(--primary) 10%, var(--surface)); }
+.seg button:disabled { opacity: .5; }

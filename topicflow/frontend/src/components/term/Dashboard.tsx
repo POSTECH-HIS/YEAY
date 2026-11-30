@@ -8,7 +8,7 @@
 // It follows the server's active session: a reload never changes the session; only "새 세션" does.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, errorMessage, type DeviceInfo, type Health, type SharedOptions, type SharedSession, type Speaker, type StudySummary } from '../../api/client'
+import { api, errorMessage, type DeviceInfo, type Health, type SharedOptions, type LlmStatus, type SharedSession, type Speaker, type StudySummary } from '../../api/client'
 import { useActiveSession } from '../../hooks/useActiveSession'
 import { useSharedSession } from '../../hooks/useSharedSession'
 import { cardView, enrollmentDone, progressSteps, LIVE_STATUS_LABEL, oauthResultMessage, speakerLabel, termHash, type TermRoute } from '../../term/model'
@@ -132,12 +132,68 @@ function SystemStatus({ s, sh, health, phones }: { s: SharedSession; sh: Shared;
             )}</Tx>
             : <Tx>{bi('아직 없음', 'None yet')}</Tx>}</dd>
       </dl>
+      <ModelChoice version={s.version} />
       <label className="switch">
         <input type="checkbox" checked={personal} disabled={sh.busy} onChange={(e) => void sh.setPersonalization(e.target.checked)} />
         <span><B ko="관심사로 추천하기" en="Use interests" inline /></span>
       </label>
       <button type="button" className="btn btn--small" disabled={sh.busy || !s.turns.length || health?.llm !== 'ok'} onClick={() => void sh.refresh()}><B ko="지금 추천 받기" en="Suggest now" /></button>
     </section>
+  )
+}
+
+const FALLBACK_LABEL: Record<string, string> = {
+  budget: bi('오늘 예산을 다 써서 로컬 모델로 답했어요', 'Today’s budget is used up: answered by the local model'),
+  not_configured: bi('API 키가 없어 로컬 모델로 답했어요', 'No API key: answered by the local model'),
+  llm_unavailable: bi('Claude 연결 실패 — 로컬 모델로 답했어요', 'Claude unreachable — answered by the local model'),
+  llm_timeout: bi('Claude 시간 초과 — 로컬 모델로 답했어요', 'Claude timed out — answered by the local model'),
+  llm_busy: bi('Claude 요청 한도 — 로컬 모델로 답했어요', 'Claude rate-limited — answered by the local model'),
+  llm_invalid_output: bi('Claude 답을 쓸 수 없어 로컬 모델로 답했어요', 'Claude’s answer unusable — answered by the local model'),
+}
+
+const usd = (x: number | undefined, digits: number) => `$${(x ?? 0).toFixed(digits)}`
+
+/** Which model writes suggestions and reasons (backend app/llm_router.py): local by default, Claude only when chosen. */
+function ModelChoice({ version }: { version: number }) {
+  const [st, setSt] = useState<LlmStatus | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    let live = true
+    api.llmStatus().then((x) => { if (live) setSt(x) }).catch(() => undefined)
+    return () => { live = false }
+  }, [version])
+  if (!st?.routed) return null
+  const pick = async (choice: string) => {
+    setBusy(true)
+    setErr(null)
+    try { setSt(await api.setLlm(choice)) } catch (e) { setErr(errorMessage(e)) } finally { setBusy(false) }
+  }
+  const current = st.choices.find((c) => c.id === st.choice)
+  const spent = usd(st.spent_today_usd, 3)
+  const budget = usd(st.budget_usd, 2)
+  const calls = st.calls_today ?? 0
+  return (
+    <div className="llm-choice">
+      <p className="tr__hint"><B ko="추천·근거를 쓰는 모델" en="Model for suggestions and reasons" inline /></p>
+      <div className="seg" role="radiogroup" aria-label={plain(bi('추천 모델 선택', 'Suggestion model'))}>
+        {st.choices.map((c) => (
+          <button key={c.id} type="button" role="radio" aria-checked={c.id === st.choice} className={c.id === st.choice ? 'is-on' : ''}
+            disabled={busy || !c.available}
+            title={c.external ? plain(bi(`100만 토큰당 입력 ${usd(c.price_in, 2)} · 출력 ${usd(c.price_out, 2)}`, `${usd(c.price_in, 2)} in · ${usd(c.price_out, 2)} out per 1M tokens`)) : undefined}
+            onClick={() => void pick(c.id)}>{c.label}</button>
+        ))}
+      </div>
+      {current?.external && <p className="tr__hint"><B ko="이 모델을 고르면 최근 대화 발화와 쓰인 관심사·채널 이름이 Anthropic으로 전송돼요. 관심사 프로필 분석은 계속 로컬에서만 해요." en="With this model, recent turns and the interest / channel names used are sent to Anthropic. Profile analysis stays local." /></p>}
+      {st.claude_configured
+        ? <p className="tr__hint"><Tx>{bi(
+          `오늘 Claude 사용 ${spent} / 한도 ${budget} · ${calls}회${st.over_budget ? ' · 한도 도달: 로컬로 답해요' : ''}`,
+          `Claude today ${spent} of ${budget} · ${calls} calls${st.over_budget ? ' · limit reached: local answers' : ''}`,
+        )}</Tx></p>
+        : <p className="tr__hint"><B ko="Claude를 쓰려면 서버 backend/.env에 CLAUDE_API_KEY를 넣고 재시작하세요." en="To use Claude, set CLAUDE_API_KEY in backend/.env and restart." /></p>}
+      {st.last?.fallback && <p className="tr__hint"><Tx>{FALLBACK_LABEL[st.last.fallback] ?? bi('로컬 모델로 답했어요', 'Answered by the local model')}</Tx></p>}
+      {err && <p className="tr__hint" role="alert"><Tx>{serverText(err)}</Tx></p>}
+    </div>
   )
 }
 
