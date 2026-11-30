@@ -64,6 +64,10 @@ class Suggestion(BaseModel):
     # Why this was suggested (topics/rationale.py): written by a second model call after the card is shown. Stored with
     # tokens + the data they stand for; responses carry it rendered for the viewer (status pending | ready | failed).
     rationale: dict | None = None
+    # Two-person study: the condition the card was made under, and what the people said about it on the phone
+    # ("talked": we talked about it, "skip": not for us). Never sent to the model.
+    condition: Condition | None = None
+    feedback: Literal["talked", "skip"] | None = None
 
 
 class RecommendationInfo(BaseModel):
@@ -77,6 +81,8 @@ class RecommendationInfo(BaseModel):
     latency_ms: int | None = None
     context_turn_count: int | None = None
     personalization: str | None = None  # used | no_profile | no_relevant_interest | insufficient_data | not_applicable
+    # what A's and B's profiles have in common: shared | none | one_profile | no_profiles (chat/participants.pair_state)
+    pair_state: str | None = None
     # per participant: data source kind, profile slot / persona, User Model revision used by this round
     model_versions: dict[str, dict] | None = None
     used_interests: list[str] | None = None  # interests passed to the model (debug only)

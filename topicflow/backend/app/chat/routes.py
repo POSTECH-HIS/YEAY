@@ -30,7 +30,8 @@ from ..usermodel.service import UserModelService
 from .devices import OPERATOR_PRINCIPAL, DeviceRegistry, JoinError, Principal
 from .participants import AVAILABILITY_NOTES, Participant, PairSource, SlotSource, slot_kind, split_id
 from .schemas import ErrorOut, RecommendationInfo, SessionOut, Suggestion, TurnCreate
-from .service import ConversationService, InvalidTurn, TurnLimitReached
+from . import study
+from .service import ConversationService, InvalidTurn, SuggestionNotShown, TurnLimitReached
 from .session_store import Session, SessionEnded, SessionNotFound
 
 SESSION_ID = Path(pattern=r"^[A-Za-z0-9_-]{8,64}$")
@@ -106,6 +107,12 @@ class PersonalizationIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     on: bool
+
+
+class FeedbackIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    value: Literal["talked", "skip"] | None  # None clears the answer
 
 
 class JoinIn(BaseModel):
@@ -212,6 +219,7 @@ def add_error_handlers(app: FastAPI) -> None:
         SessionEnded: ("session_ended", 409),
         TurnLimitReached: ("turn_limit_reached", 409),
         InvalidTurn: (lambda exc: exc.reason, 422),
+        SuggestionNotShown: ("suggestion_not_shown", 404),
     })
 
 
@@ -427,6 +435,22 @@ def add_shared_routes(app: FastAPI, service: ConversationService, usermodel: Use
         phone (voice bridge)."""
         session = await service.add_turn(session_id, body.speaker, body.text, body.source)
         return sout(session, viewer)
+
+    @app.post("/api/shared/{session_id}/suggestions/{suggestion_id}/feedback", response_model=SessionOut, responses=errors)
+    async def card_feedback(body: FeedbackIn, session_id: str = SESSION_ID,
+                            suggestion_id: str = Path(pattern=r"^[a-f0-9]{10}$"), viewer: Viewer = Query("operator")) -> SessionOut:
+        """Two-person study: the people answer on the phone whether they talked about a shown card ("talked") or not
+        ("skip"). Only a card that is still shown; stored with the card and as a session event (no text)."""
+        session = service.set_feedback(session_id, suggestion_id, body.value)
+        store.db.event(session_id, "card_feedback", f"{suggestion_id}:{body.value or 'cleared'}")
+        return sout(session, viewer)
+
+    @app.get("/api/shared/{session_id}/study", responses=errors)
+    async def study_summary(session_id: str = SESSION_ID) -> dict:
+        """Operator: what the session gives a with / without interests comparison (chat/study.py). Counts only."""
+        session = store.get(session_id)
+        cards = [Suggestion.model_validate_json(r["doc"]) for r in store.recommendations(session_id)]
+        return study.summary(session, cards, store.events(session_id))
 
     @app.post("/api/shared/{session_id}/refresh", response_model=SessionOut, responses=errors)
     async def refresh(session_id: str = SESSION_ID, viewer: Viewer = Query("operator")) -> SessionOut:

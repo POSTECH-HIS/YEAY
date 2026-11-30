@@ -29,6 +29,7 @@ MOBILE_ROUTES: tuple[tuple[str, re.Pattern[str]], ...] = tuple((m, re.compile(p)
     ("POST", rf"/api/shared/{_SID}/voice"),
     ("POST", rf"/api/shared/{_SID}/enroll"),
     ("DELETE", rf"/api/shared/{_SID}/enroll"),
+    ("POST", rf"/api/shared/{_SID}/suggestions/[a-f0-9]{{10}}/feedback"),
 ))
 
 

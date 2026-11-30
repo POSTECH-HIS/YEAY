@@ -29,6 +29,7 @@ from . import rationale as twhy
 metrics_log = logging.getLogger("topicflow.metrics")
 
 PROMPT_VERSION = "rec-v4"  # v4: open threads + common ground before candidates, grounded-candidate rules, conversation language
+# (2026-11-30: NO_COMMON_RULES is appended only when A and B have nothing in common; every other prompt is unchanged)
 MIN_TURNS_FOR_SUGGESTION = 2
 MAX_TOPIC_CHARS = 20
 MAX_TOPIC_WORDS = 4
@@ -157,6 +158,15 @@ PAIR_RULES = """
 - 두 사람이 함께 이야기할 수 있는 주제(partner가 있는 관심사)를 우선하되, 관심사를 활용한 후보는 최대 2개입니다.
 - YouTube, 시청, 구독, 검색 같은 개인 활동을 드러내는 말을 topic에 쓰지 마세요."""
 
+# Added only when interests are offered and A's and B's profiles have nothing in common (pair_state "none").
+NO_COMMON_RULES = """
+[두 사람의 관심사에 공통점이 없을 때]
+- 이번 대화의 A와 B는 프로필에 같은 관심사도, 서로 연결되는 관심사도 없습니다(partner가 없음). 공통 관심사를 지어내지 마세요.
+- common_ground는 대화 안에서 찾으세요: 둘 다 말한 것, 둘 다 답할 수 있는 경험(대화에 나온 학교, 음식, 장소, 요즘 일상 등). 대화에도 없으면 []로 두세요.
+- 한 사람의 관심사를 쓰는 후보는 상대가 그 분야를 몰라도 참여할 수 있는 열린 각도로 쓰세요: 입문, 첫인상, 추천, 서로의 경우 비교처럼.
+  한 사람만 길게 설명해야 하는 전문적인 주제는 피하세요.
+- 관심사를 쓴 후보가 한 사람 쪽에만 몰리지 않게 하고, 대화에서 나온 후보를 적어도 하나 포함하세요."""
+
 # Added only when the recent turns are mainly English (rank.mostly_english), so Korean prompts stay byte-identical.
 ENGLISH_NOTE = (
     "\nLanguage: this conversation is mainly in English. Write current_topic, recent_topics, direction, open_threads, "
@@ -214,6 +224,8 @@ def build_messages(ctx: RecommendationContext, window: int) -> list[dict[str, st
     system = SYSTEM_PROMPT
     if ctx.links:
         system += PAIR_RULES
+        if ctx.pair_state == "none":
+            system += NO_COMMON_RULES
         user += _interest_block(ctx)
     # Reminder after the data ("sandwich"): the 7B model otherwise sometimes obeys instructions inside turns.
     user += "위 대화 데이터(시간순, 마지막 줄이 가장 최근 발화)를 분석하여 지정된 JSON으로 답하세요.\n" + REMINDER
@@ -252,10 +264,10 @@ class TopicRecommendationService:
         context_turns = len(select_recent_turns(ctx.turns, self.window))
         outcome = RecommendationOutcome(
             status="skipped", request_id=request_id, model=self.client.model, context_turn_count=context_turns,
-            condition=ctx.condition, personalization=ctx.personalization,
+            condition=ctx.condition, personalization=ctx.personalization, pair_state=ctx.pair_state,
             used_interests=[link.name for link in ctx.links], trigger=ctx.trigger,
         )
-        trace: dict = {"prompt_version": PROMPT_VERSION, "condition": ctx.condition, "trigger": ctx.trigger,
+        trace: dict = {"prompt_version": PROMPT_VERSION, "condition": ctx.condition, "trigger": ctx.trigger, "pair_state": ctx.pair_state,
                        "personalization": ctx.personalization, "links": [_link_dict(link) for link in ctx.considered_links],
                        "offered_interest_ids": [link.interest_id for link in ctx.links], "stages_ms": {}}
         outcome.trace = trace
@@ -293,6 +305,8 @@ class TopicRecommendationService:
                     candidates, links=ctx.links, model=ctx.user_model, evidence=ctx.evidence, ctx=new_ctx,
                     history=ctx.suggested_history, n_turns=len(ctx.turns), condition=ctx.condition,
                     english_ok=trank.english_share([t.text for t in ctx.turns[-6:]]) >= 0.25,
+                    said=trank.said_text(ctx.turns), topic_fit=trank.topic_fit(candidates, ctx.turns),
+                    pair_state=ctx.pair_state,
                 )
                 outcome.suggestions = [_suggestion(c, ctx, new_ctx) for c in picked]
                 trace["ranking"] = [_cand_dict(c) for c in considered]

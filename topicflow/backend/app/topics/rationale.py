@@ -65,6 +65,10 @@ SYSTEM = """\
 지정된 JSON 형식으로만 답하세요."""
 
 
+# Only when A's and B's profiles have nothing in common (chat/participants.pair_state "none"); other prompts unchanged.
+NO_COMMON_NOTE = ("<pair>\nA와 B의 프로필에는 같은 관심사도 연결되는 관심사도 없습니다. 상대에게도 관심이 있다고 쓰지 마세요. "
+                  "한 사람의 관심사를 쓴 card는, 상대가 그 분야를 몰라도 어떻게 대화에 함께할 수 있는지를 why_now에 쓰세요.\n</pair>\n")
+
 ENGLISH_NOTE = ("\nLanguage: the conversation is mainly in English. Write conversation, interests and why_now in English, "
                 "with the same tokens.")
 
@@ -136,6 +140,7 @@ def build(ctx, suggestions: list, notes: dict | None = None) -> tuple[list[dict[
     user = ("<conversation_data>\n" + "\n".join(_turn_line(n, turns[n - 1]) for n in shown) + "\n</conversation_data>\n"
             + ("<user_interests>\n" + "\n".join(interest_lines) + "\n</user_interests>\n" if interest_lines else "")
             + (_notes(notes) if notes else "")
+            + (NO_COMMON_NOTE if getattr(ctx, "pair_state", None) == "none" else "")
             + "<cards>\n" + "\n".join(cards) + "\n</cards>\n"
             + "각 card마다 conversation / interests / why_now 를 위 규칙대로 쓰세요. 이름 대신 토큰만 쓰세요."
             + (ENGLISH_NOTE if _english(refs) else ""))

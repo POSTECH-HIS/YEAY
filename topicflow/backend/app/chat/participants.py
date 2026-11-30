@@ -130,6 +130,10 @@ class PairSource:
     def connections(self) -> list[dict]:
         return pair_connections(self.models.get("A"), self.models.get("B"))
 
+    def state(self, connections: list[dict] | None = None) -> str:
+        """What the two profiles have in common (pair_state)."""
+        return pair_state(self.models, self.connections() if connections is None else connections)
+
     def versions(self) -> dict[str, dict]:
         """Which data each participant contributed to a round (stored with every recommendation)."""
         out = {}
@@ -202,6 +206,24 @@ def pair_connections(a: UserModel | None, b: UserModel | None) -> list[dict]:
                             "strength": round(min(ia.confidence, ib.confidence) * {"same": 1.0, "bridge": 0.6, "category": 0.3}[kind], 3)})
     out.sort(key=lambda c: -c["strength"])
     return out
+
+
+PairState = str  # shared | none | one_profile | no_profiles
+
+
+def pair_state(models: dict[str, UserModel], connections: list[dict]) -> PairState:
+    """shared       A and B have the same interest or a bridged pair (a usable common ground in the profiles)
+    none         both have a profile but nothing usable in common (a same top category alone does not count)
+    one_profile  only one person has interest data
+    no_profiles  nobody has
+    With "none" the recommender looks for common ground in the conversation instead and keeps one person's interests
+    from filling a round (topics/recommender.NO_COMMON_RULES, topics/rank.py owner_limit)."""
+    have = [s for s in ("A", "B") if models.get(s) is not None]
+    if not have:
+        return "no_profiles"
+    if len(have) == 1:
+        return "one_profile"
+    return "shared" if any(c["kind"] in ("same", "bridge") for c in connections) else "none"
 
 
 # ---------- stored bindings (chat/db.py keeps kind / ref / label only; data sources are reattached on load) ----------

@@ -55,7 +55,12 @@ class RecommendationContext:
     previous_context: ConversationContext | None = None
     trigger: str | None = None
     pair_connections: list[dict] = field(default_factory=list)  # A<->B interest connections (prompt, provenance)
+    pair_state: str | None = None  # shared | none | one_profile | no_profiles (participants.pair_state)
     model_versions: dict = field(default_factory=dict)  # which data (slot / persona + revision) each participant gave
+
+
+class SuggestionNotShown(Exception):
+    """Feedback for a card that is not (or no longer) on screen."""
 
 
 @dataclass
@@ -72,6 +77,7 @@ class RecommendationOutcome:
     context_turn_count: int | None = None
     condition: Condition = "context_only"
     personalization: str | None = None
+    pair_state: str | None = None
     used_interests: list[str] = field(default_factory=list)
     model_versions: dict | None = None
     trigger: str | None = None
@@ -194,6 +200,16 @@ class ConversationService:
             await self._refresh_recommendations(session, forced=True)
         return session
 
+    def set_feedback(self, session_id: str, suggestion_id: str, value: str | None) -> Session:
+        """Two-person study: whether the pair talked about a shown card. Only cards still on screen (404 otherwise)."""
+        session = self.open(session_id)
+        card = next((s for s in session.suggestions if s.id == suggestion_id), None)
+        if card is None:
+            raise SuggestionNotShown()
+        card.feedback = value  # type: ignore[assignment]
+        session.touch()
+        return session
+
     async def refresh(self, session_id: str) -> Session:
         """Manual refresh: runs a round now regardless of the trigger policy."""
         session = self.open(session_id)
@@ -248,7 +264,8 @@ class ConversationService:
             personalization=personalization,
             previous_context=session.context,  # type: ignore[arg-type]
             trigger=trigger_reason,
-            pair_connections=source.connections(),
+            pair_connections=(pairs := source.connections()),
+            pair_state=source.state(pairs),
             model_versions=source.versions(),
         )
 
@@ -362,6 +379,8 @@ class ConversationService:
             trace["kept_shown"] = True
             session.recommendation = session.recommendation.model_copy(update={"message": None})
             return
+        for s in outcome.suggestions:
+            s.condition = outcome.condition
         session.suggestions = outcome.suggestions
         session.suggested_history.extend(s.topic for s in outcome.suggestions)
         del session.suggested_history[:-30]
@@ -378,6 +397,7 @@ def outcome_info(outcome: RecommendationOutcome, turn_count: int) -> Recommendat
         latency_ms=outcome.latency_ms,
         context_turn_count=outcome.context_turn_count,
         personalization=outcome.personalization,
+        pair_state=outcome.pair_state,
         model_versions=outcome.model_versions,
         used_interests=outcome.used_interests,
         condition=outcome.condition,

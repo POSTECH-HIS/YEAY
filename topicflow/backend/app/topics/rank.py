@@ -8,6 +8,13 @@ Hard filters (a candidate failing one is removed, the reason is recorded):
   bare_interest     the topic is just the interest's name
   repeat            same as / very similar to a recent suggestion or the current topic
   duplicate         same as / very similar to a better candidate of this round
+  names_interest    the topic is just the name of a private (not shareable) offered interest that nobody said (in any
+                    spelling), alone or with filler words ("K-pop", "More about K-pop"): the shared phone would show the
+                    private interest as the topic (2026-11-30; the screens only hid it in the reason). A topic that
+                    builds on the interest with words of its own ("여행지 아침 러닝") stays
+  off_flow          the evidence is old (the interest link / cited turns are more than 3 turns back) and the topic is not
+                    close in meaning to the last turns: the card would pull the talk back to where it was
+  owner_limit       A and B have nothing in common (pair_state "none") and this person's interest already has a card
 Ranking (weights are unvalidated design values; personal support is a bonus that only applies to a linked
 interest with enough evidence, so personalization does not always win):
   base  = 0.40*relevance + 0.25*naturalness + 0.20*novelty + 0.15*potential
@@ -21,9 +28,10 @@ from dataclasses import dataclass, field
 
 from ..text import HANGUL
 from ..usermodel.schemas import Evidence, UserModel
-from ..usermodel.taxonomy import ENGAGEMENT_LABELS, sensitive_reason
+from ..usermodel.taxonomy import ENGAGEMENT_LABELS, aliases_of, norm_key, sensitive_reason
+from . import semantic
 from .context import ConversationContext, key, similar, tokens
-from .retrieval import InterestLink
+from .retrieval import InterestLink, _contains
 
 
 MAX_TOPIC_CHARS = 20
@@ -147,6 +155,85 @@ def hard_filter(c: Candidate, links: dict[str, InterestLink], model: UserModel |
     return None
 
 
+def said_text(turns: list) -> str:
+    """Every turn, in the form retrieval._contains matches against (what people said is not private)."""
+    joined = " ".join(t.text for t in turns)
+    return norm_key(joined) + " " + joined.lower()
+
+
+def names_private_interest(c: Candidate, links: list[InterestLink], model: UserModel | None, said: str) -> bool:
+    """The topic contains the name (or a spelling) of an offered interest that is not shareable and that nobody said.
+    Any candidate, linked or not: the model may use an offered name without citing its id."""
+    if model is None or not links:
+        return False
+    topic = norm_key(c.topic) + " " + c.topic.lower()
+    offered = {link.interest_id for link in links}
+    for interest in model.interests:
+        if interest.interest_id not in offered or interest.visibility == "shareable":
+            continue
+        names = [n for n in dict.fromkeys([interest.canonical_name, *interest.aliases, *aliases_of(interest.canonical_name)])
+                 if len(norm_key(n)) >= 2]
+        if any(_contains(n, said) for n in names):
+            continue  # someone said it (in any spelling): naming it reveals nothing
+        for n in names:
+            if _contains(n, topic) and not _rest_words(c.topic, n):
+                return True
+    return False
+
+
+# Words that add nothing to an interest name ("More about K-pop", "좋아하는 K-pop 이야기"): with only these left, the
+# topic *is* the interest name.
+FILLER_WORDS = {"이야기", "얘기", "관련", "관련된", "좋아하는", "요즘", "최근", "추천", "대해", "대한", "더", "그", "이", "취향",
+                "about", "more", "the", "a", "an", "of", "on", "talk", "chat", "favorite", "favourite", "your", "my",
+                "recent", "recommendations", "things", "stuff", "topics", "news", "and"}
+
+
+def _rest_words(topic: str, name: str) -> list[str]:
+    """Content words of the topic once the interest name is taken out ('여행지 아침 러닝' minus '러닝': 여행지, 아침)."""
+    rest = re.sub(re.escape(name), " ", topic, flags=re.IGNORECASE)
+    words = [w.strip("'\"‘’“”()?,.!·-") for w in rest.split()]
+    return [w for w in words if len(w) >= 2 and w.lower() not in FILLER_WORDS
+            and not any(w.endswith(j) and w[:-len(j)].lower() in FILLER_WORDS for j in ("에", "의", "를", "을"))]
+
+
+FIT_FRESH_GAP = 3          # evidence at most this many turns back is current
+FIT_CLOSE = 0.45           # topic vs the last two turns, cosine similarity (topics/semantic.py model)
+FIT_MIN_SIMILARITY = 0.30  # same bar as a meaning link
+FIT_MIN = 0.5
+FIT_TURNS = 2
+
+
+def topic_fit(candidates: list[Candidate], turns: list) -> dict[str, float] | None:
+    """Similarity in meaning of each candidate topic to the last turns (the closer of: the last two turns, the last turn),
+    or None when the embedding model is off (then only the age of the evidence counts)."""
+    emb = semantic.get_embedder()
+    if emb is None or not turns or not candidates:
+        return None
+    windows = list(dict.fromkeys([" ".join(t.text for t in turns[-FIT_TURNS:]), turns[-1].text]))
+    topics = list(dict.fromkeys(clean_topic(c.topic) for c in candidates if clean_topic(c.topic)))
+    if not topics:
+        return {}
+    try:
+        sims = emb.encode(topics) @ emb.encode(windows).T
+    except Exception:  # noqa: BLE001 - an embedding failure never blocks a round
+        return None
+    return {t: round(float(sims[i].max()), 3) for i, t in enumerate(topics)}
+
+
+def flow_fit(c: Candidate, n_turns: int, sim: float | None) -> float:
+    """How well a candidate fits where the talk is now. Interest cards: the turns their interest link matched; other
+    cards: the turns the model cited. A conversation 'transition' is a new topic by design and is not checked."""
+    if c.link is None and c.type == "transition":
+        return 1.0
+    evidence = c.link.matched_turns if c.link is not None else c.context_turns
+    latest = max(evidence, default=0)
+    if latest and n_turns - latest <= FIT_FRESH_GAP:
+        return 1.0
+    if sim is None:
+        return 0.6  # cannot tell without the embedding model: kept
+    return 1.0 if sim >= FIT_CLOSE else 0.7 if sim >= FIT_MIN_SIMILARITY else 0.3
+
+
 def factors(c: Candidate, ctx: ConversationContext | None, history: list[str], n_turns: int, condition: str) -> dict[str, float]:
     if c.context_turns:
         relevance = 1.0 if max(c.context_turns) >= n_turns - 1 else 0.7
@@ -174,9 +261,11 @@ def score(f: dict[str, float]) -> float:
 
 def rank(candidates: list[Candidate], *, links: list[InterestLink], model: UserModel | None, evidence: list[Evidence],
          ctx: ConversationContext | None, history: list[str], n_turns: int, condition: str,
-         english_ok: bool = False) -> tuple[list[Candidate], list[Candidate]]:
+         english_ok: bool = False, said: str | None = None, topic_fit: dict[str, float] | None = None,
+         pair_state: str | None = None) -> tuple[list[Candidate], list[Candidate]]:
     """Returns (selected <= 3, all candidates with factors / rejection reasons). english_ok: the recent conversation is
-    partly English, so English topics are allowed."""
+    partly English, so English topics are allowed. said: said_text() of the conversation (names_interest); topic_fit:
+    topic_fit() (off_flow); pair_state: chat/participants.pair_state (owner_limit)."""
     by_id = {link.interest_id: link for link in links}
     private = _private_strings(evidence)
     recent = history[-REPEAT_WINDOW:]
@@ -188,12 +277,20 @@ def rank(candidates: list[Candidate], *, links: list[InterestLink], model: UserM
         c.rejected = hard_filter(c, by_id, model, private, n_turns, condition, english_ok)
         if c.rejected:
             continue
+        if said is not None and names_private_interest(c, links, model, said):
+            c.rejected = "names_interest"
+            continue
         if any(similar(c.topic, h) for h in recent) or (current and similar(c.topic, current, 0.8)):
             c.rejected = "repeat"
             continue
         c.factors = factors(c, ctx, history, n_turns, condition)
         c.score = score(c.factors)
+        if said is not None:  # the live pipeline (recommender.py); direct callers keep the earlier behaviour
+            c.factors["fit"] = flow_fit(c, n_turns, (topic_fit or {}).get(c.topic) if topic_fit is not None else None)
+            if c.factors["fit"] < FIT_MIN:
+                c.rejected = "off_flow"
     alive = sorted([c for c in candidates if not c.rejected], key=lambda c: c.score, reverse=True)
+    owner_of = lambda c: c.link.owner if c.link is not None else None  # noqa: E731
     picked: list[Candidate] = []
     while alive and len(picked) < MAX_RESULTS:
         for c in alive:
@@ -209,6 +306,9 @@ def rank(candidates: list[Candidate], *, links: list[InterestLink], model: UserM
             continue
         if best.link is not None and any(p.link is not None and p.link.interest_id == best.link.interest_id for p in picked):
             best.rejected = "same_interest"  # one interest never fills a round (evaluation run 3, S6)
+            continue
+        if pair_state == "none" and owner_of(best) and any(owner_of(p) == owner_of(best) for p in picked):
+            best.rejected = "owner_limit"  # nothing in common: one person's interests never take both interest cards
             continue
         if condition == "context_youtube" and best.link is not None and sum(1 for p in picked if p.link is not None) >= MAX_PERSONAL:
             best.rejected = "personal_limit"
