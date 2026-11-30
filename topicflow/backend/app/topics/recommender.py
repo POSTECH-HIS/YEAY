@@ -281,6 +281,10 @@ class TopicRecommendationService:
             raw, attempts = await self._generate(build_messages(ctx, self.window), LLMOutput)
             trace["stages_ms"]["generation"] = round((time.perf_counter() - started) * 1000)
             trace["attempts"] = attempts
+            routed = getattr(self.client, "last", None)  # app/llm_router.RoutingClient: the model that actually answered
+            if routed is not None:
+                outcome.model = routed.model
+                trace["llm"] = {"choice": routed.choice, "model": routed.model, "usd": routed.usd, "fallback": routed.fallback}
             t1 = time.perf_counter()
             analysis = _analysis(raw)
             outcome.analysis = analysis
@@ -343,7 +347,10 @@ class TopicRecommendationService:
         except ValidationError as exc:
             raise LLMInvalidOutput() from exc
         out = twhy.parse(raw, suggestions, refs)
-        metrics_log.info(json.dumps({"event": "rationale", "trace_id": ctx.trace_id, "model_name": self.client.model,
+        routed = getattr(self.client, "last", None)
+        if routed is not None:
+            stats = {**stats, "model": routed.model, "usd": routed.usd, "fallback": routed.fallback}
+        metrics_log.info(json.dumps({"event": "rationale", "trace_id": ctx.trace_id, "model_name": stats.get("model") or self.client.model,
                                      "prompt_version": twhy.PROMPT_VERSION, "cards": len(suggestions), "written": len(out),
                                      "latency_ms": round((time.perf_counter() - started) * 1000),
                                      "output_tokens": stats.get("output_tokens")}))

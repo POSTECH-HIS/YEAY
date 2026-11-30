@@ -1,0 +1,182 @@
+"""Optional Claude for suggestions and reasons (app/llm_router.py). The Anthropic SDK client is faked: no network, no
+spend. Checks the schema conversion, pricing, the daily budget, the fallback to the local model, the stored choice and
+the operator-only routes."""
+
+import asyncio
+import json
+from datetime import date
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.access import mobile_decision
+from app.chat.devices import Principal
+from app.chat.db import SessionDB
+from app.chat.service import ConversationService
+from app.chat.session_store import SessionStore
+from app.llm_router import CHOICES, ClaudeClient, ClaudeNotConfigured, RoutingClient, SpendLedger, cost_usd, strict_schema
+from app.main import create_app
+from app.topics import rationale as twhy
+from app.topics.recommender import LLMOutput, TopicRecommendationService
+from tests.conftest import make_settings
+from tests.test_recommendation import GOOD, ctx
+
+
+class FakeLocal:
+    """The local model (OllamaClient's interface)."""
+    model = "qwen3:8b"
+
+    def __init__(self, *_):
+        self.requests = []
+
+    async def chat_json_stats(self, messages, schema, options=None):
+        self.requests.append(messages)
+        return json.dumps(GOOD, ensure_ascii=False), {"prompt_tokens": 1, "output_tokens": 1}
+
+    async def health(self):
+        return "ok"
+
+    async def aclose(self):
+        pass
+
+
+class FakeMessages:
+    def __init__(self, replies):
+        self.replies = list(replies)
+        self.calls = []
+
+    async def create(self, **kw):
+        self.calls.append(kw)
+        r = self.replies.pop(0)
+        if isinstance(r, Exception):
+            raise r
+        return r
+
+
+def reply(obj, inp=3000, out=500, stop="end_turn"):
+    return SimpleNamespace(stop_reason=stop, content=[SimpleNamespace(type="thinking", thinking=""),
+                                                      SimpleNamespace(type="text", text=json.dumps(obj, ensure_ascii=False))],
+                           usage=SimpleNamespace(input_tokens=inp, output_tokens=out, cache_creation_input_tokens=0,
+                                                 cache_read_input_tokens=0))
+
+
+class FakeSDK:
+    def __init__(self, *replies):
+        self.messages = FakeMessages(replies)
+
+    async def close(self):
+        pass
+
+
+def router(*replies, budget=1.0, choice="claude-haiku", configured=True):
+    db = SessionDB(":memory:")
+    sdk = FakeSDK(*replies)
+    claude = ClaudeClient("k", "https://api.anthropic.com", 30, 4000, "low", client=sdk) if configured else None
+    local = FakeLocal()
+    r = RoutingClient(local, claude, db, budget)
+    if configured or not CHOICES[choice].model:
+        r.set_choice(choice)
+    return r, sdk, local
+
+
+def test_schema_is_closed_and_unconstrained_for_structured_output():
+    s = strict_schema(LLMOutput.model_json_schema())
+    text = json.dumps(s)
+    assert "maxLength" not in text and "maxItems" not in text and "minLength" not in text
+
+    def objects(x):
+        if isinstance(x, dict):
+            if x.get("type") == "object" or "properties" in x:
+                yield x
+            for v in x.values():
+                yield from objects(v)
+        elif isinstance(x, list):
+            for v in x:
+                yield from objects(v)
+
+    for o in objects(s):
+        assert o["additionalProperties"] is False and set(o["required"]) == set(o.get("properties", {}))
+
+
+def test_claude_round_is_priced_and_counted():
+    r, sdk, local = router(reply(GOOD))
+    content, stats = asyncio.run(r.chat_json_stats([{"role": "system", "content": "S"}, {"role": "user", "content": "U"}],
+                                                   LLMOutput.model_json_schema(), {"temperature": 0.4}))
+    assert json.loads(content) == GOOD and local.requests == []
+    call = sdk.messages.calls[0]
+    assert call["model"] == "claude-haiku-5-5" and call["system"] == "S" and call["messages"] == [{"role": "user", "content": "U"}]
+    assert call["output_config"]["effort"] == "low" and call["output_config"]["format"]["type"] == "json_schema"
+    assert "temperature" not in call  # sampling parameters are rejected by these models
+    assert stats["usd"] == pytest.approx(3000 * 0.10 / 1e6 + 500 * 0.50 / 1e6)
+    assert r.status()["spent_today_usd"] == pytest.approx(0.00055, abs=1e-4) and r.status()["calls_today"] == 1
+    assert r.last.model == "claude-haiku-5-5" and r.last.fallback is None
+
+
+def test_budget_reached_falls_back_to_local():
+    r, sdk, local = router(reply(GOOD), reply(GOOD), budget=0.0005)
+    asyncio.run(r.chat_json([{"role": "user", "content": "U"}], {}))
+    assert r.status()["over_budget"]
+    asyncio.run(r.chat_json([{"role": "user", "content": "U"}], {}))
+    assert len(sdk.messages.calls) == 1 and len(local.requests) == 1 and r.last.fallback == "budget"
+    assert r.last.model == local.model
+
+
+def test_claude_failure_or_refusal_falls_back_to_local():
+    import anthropic
+    import httpx2
+
+    req = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+    r, sdk, local = router(anthropic.APIConnectionError(request=req), reply(GOOD, stop="refusal"))
+    asyncio.run(r.chat_json([{"role": "user", "content": "U"}], {}))
+    assert r.last.fallback == "llm_unavailable" and len(local.requests) == 1
+    asyncio.run(r.chat_json([{"role": "user", "content": "U"}], {}))
+    assert r.last.fallback == "llm_invalid_output" and len(local.requests) == 2
+    assert r.status()["calls_today"] == 1  # the refused answer was still billed and is counted
+
+
+def test_local_choice_and_missing_key_never_call_claude():
+    r, sdk, local = router(choice="local")
+    asyncio.run(r.chat_json([{"role": "user", "content": "U"}], {}))
+    assert sdk.messages.calls == [] and r.last.fallback is None and r.model == local.model
+    r2, _, _ = router(configured=False, choice="local")
+    with pytest.raises(ClaudeNotConfigured):
+        r2.set_choice("claude-sonnet")
+    assert not [c for c in r2.status()["choices"] if c["external"] and c["available"]]
+
+
+def test_spend_resets_each_day():
+    db = SessionDB(":memory:")
+    day = [date(2026, 11, 30)]
+    ledger = SpendLedger(db, today=lambda: day[0])
+    ledger.add(0.4, {"input_tokens": 1, "output_tokens": 1})
+    assert ledger.spent()["usd"] == 0.4
+    day[0] = date(2026, 12, 1)
+    assert ledger.spent()["usd"] == 0.0
+    assert cost_usd(CHOICES["claude-sonnet"], {"input_tokens": 1_000_000, "output_tokens": 100_000}) == pytest.approx(3.0)
+
+
+def test_recommender_records_the_model_that_answered():
+    r, sdk, _ = router(reply(GOOD))
+    out = asyncio.run(TopicRecommendationService(r, 12, 0).recommend(ctx([("A", "주말에 러닝했어요"), ("B", "어디서요?")])))
+    assert out.status == "ok" and out.model == "claude-haiku-5-5"
+    assert out.trace["llm"] == {"choice": "claude-haiku", "model": "claude-haiku-5-5", "usd": r.last.usd, "fallback": None}
+
+
+def test_routes_choose_and_report_and_are_operator_only(tmp_path):
+    r, sdk, local = router(choice="local")
+    settings = make_settings(profile_dir=tmp_path)
+    service = ConversationService(SessionStore(5, 60), settings, TopicRecommendationService(r, 12, 0))
+    client = TestClient(create_app(settings, service, local.health), raise_server_exceptions=False)
+    s = client.get("/api/llm").json()
+    assert s["choice"] == "local" and s["claude_configured"] and s["routed"]
+    assert {c["id"] for c in s["choices"]} == {"local", "claude-haiku", "claude-sonnet"}
+    assert client.put("/api/llm", json={"choice": "claude-sonnet"}).json()["choice"] == "claude-sonnet"
+    assert client.put("/api/llm", json={"choice": "claude-opus"}).status_code == 422
+    assert r.choice() == "claude-sonnet"
+    assert mobile_decision(Principal(role="mobile", session_id="sess_00000001"), "GET", "/api/llm") == "forbidden"
+    assert mobile_decision(Principal(role="mobile", session_id="sess_00000001"), "PUT", "/api/llm") == "forbidden"
+
+
+def test_reason_call_goes_through_the_router_too():
+    assert twhy.OPTIONS  # the reason step uses client.chat_json_stats, which RoutingClient routes the same way

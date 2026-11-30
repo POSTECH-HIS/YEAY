@@ -12,6 +12,8 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict
+from typing import Literal
 from fastapi.staticfiles import StaticFiles
 
 from .chat.db import SessionDB
@@ -24,6 +26,7 @@ from .chat.session_store import SessionStore
 from .chat.voice_bridge import VoiceBridge
 from .config import Settings
 from .middleware import AccessTokenMiddleware, BodySizeLimitMiddleware
+from .llm_router import CHOICES, ClaudeClient, ClaudeNotConfigured, RoutingClient
 from .ollama_client import OllamaClient
 from .profile.routes import add_profile_routes
 from .profile.service import ProfileService
@@ -54,6 +57,12 @@ def _oauth_client(settings: Settings) -> ClientConfig | None:
         return None
 
 
+class LlmChoiceIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    choice: Literal[tuple(CHOICES)]  # type: ignore[valid-type]
+
+
 def create_app(
     settings: Settings | None = None,
     service: ConversationService | None = None,
@@ -80,10 +89,15 @@ def create_app(
         # its own local model (PROFILE_MODEL, PROFILE_OLLAMA_BASE_URL), separate from the recommender's.
         engine = ProfileEngine.from_settings(settings) if settings.access_token else None
         usermodel = UserModelService(profiles.library, engine)
+    router: RoutingClient | None = None
     if service is None:
-        recommender = TopicRecommendationService(ollama, settings.context_window_turns, settings.ollama_max_retries)
         db = SessionDB(settings.session_db_path) if settings.session_db_path else None
         store = SessionStore(settings.max_sessions, settings.session_ttl_s, db=db)
+        # local model by default; Claude only when a key is set and the operator picks it (app/llm_router.py)
+        claude = ClaudeClient(settings.claude_api_key, settings.claude_base_url, settings.claude_timeout_s,
+                              settings.claude_max_tokens, settings.claude_effort) if settings.claude_api_key else None
+        router = RoutingClient(ollama, claude, store.db, settings.claude_daily_budget_usd)
+        recommender = TopicRecommendationService(router, settings.context_window_turns, settings.ollama_max_retries)
         service = ConversationService(store, settings, recommender)
         llm_health = llm_health or ollama.health
 
@@ -108,7 +122,9 @@ def create_app(
         await voice.start()
         yield
         await voice.stop()
-        if ollama is not None:
+        if router is not None:
+            await router.aclose()
+        elif ollama is not None:
             await ollama.aclose()
 
     app = FastAPI(
@@ -177,6 +193,28 @@ def create_app(
                 max_turns_per_session=settings.max_turns_per_session,
             ),
         )
+
+    # ---- which model answers suggestions and reasons (operator only; app/llm_router.py) ----
+    routed = router or getattr(getattr(service, "recommender", None), "client", None)
+    routed = routed if isinstance(routed, RoutingClient) else None
+    app.state.llm = routed
+
+    @app.get("/api/llm")
+    async def llm_status() -> dict:
+        if routed is None:
+            return {"choice": "local", "choices": [], "claude_configured": False, "routed": False}
+        return {**routed.status(), "routed": True}
+
+    @app.put("/api/llm")
+    async def llm_choose(body: LlmChoiceIn) -> dict:
+        if routed is None:
+            return JSONResponse({"detail": "llm_not_routed"}, status_code=409)
+        try:
+            routed.set_choice(body.choice)
+        except ClaudeNotConfigured:
+            return JSONResponse({"detail": "claude_not_configured"}, status_code=409)
+        logger.info("llm choice: %s", body.choice)
+        return {**routed.status(), "routed": True}
 
     add_shared_routes(app, service, usermodel, settings, bridge, voice, devices)
     add_profile_routes(app, profiles)

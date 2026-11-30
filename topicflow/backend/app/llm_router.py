@@ -1,0 +1,262 @@
+"""Which model answers the recommender's calls: the local Ollama model or, when the operator picks it, Claude (2026-11-30).
+
+  local          qwen3:8b on Ollama (default; nothing leaves the server)
+  claude-haiku   Claude Haiku 5.5  ($0.10 / $0.50 per 1M input / output tokens, prompts up to 100K)
+  claude-sonnet  Claude Sonnet 5.5 ($2 / $10)
+
+Scope (user decision): only the topic suggestions and their reasons (topics/recommender.py, topics/rationale.py) go
+through here. The interest-profile build keeps its own local client (profiler/llm.py) and never reaches Claude.
+
+Privacy: with a Claude choice, the recent conversation turns, the offered interest names and (for reasons) channel /
+artist names of their evidence are sent to Anthropic. The dashboard says so next to the choice.
+
+Cost guard: every Claude response's token usage is priced and added to today's spend (stored in the session database,
+app_state "claude_spend"; the server's local date). At or over the daily budget, or when a Claude call fails, the round
+uses the local model instead and the reason is recorded (`last`). Thinking runs at a low effort; max_tokens caps a call.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from dataclasses import dataclass, field
+from datetime import date
+from typing import Any, Callable
+
+from .ollama_client import LLMBusy, LLMError, LLMInvalidOutput, LLMTimeout, LLMUnavailable
+
+log = logging.getLogger("topicflow.metrics")
+
+
+@dataclass(frozen=True)
+class Choice:
+    id: str
+    model: str | None  # None = the local model
+    label: str
+    price_in: float = 0.0  # USD per 1M input tokens
+    price_out: float = 0.0  # USD per 1M output tokens (thinking included)
+
+
+CHOICES: dict[str, Choice] = {c.id: c for c in (
+    Choice("local", None, "로컬 qwen3:8b · Local"),
+    Choice("claude-haiku", "claude-haiku-5-5", "Claude Haiku 5.5", 0.10, 0.50),
+    Choice("claude-sonnet", "claude-sonnet-5-5", "Claude Sonnet 5.5", 2.00, 10.00),
+)}
+DEFAULT_CHOICE = "local"
+STATE_CHOICE = "llm_choice"
+STATE_SPEND = "claude_spend"
+
+# JSON-schema keywords the structured-output format does not take; pydantic still checks them on our side.
+_UNSUPPORTED = {"minLength", "maxLength", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf",
+                "minItems", "maxItems", "uniqueItems", "default", "pattern"}
+
+
+def strict_schema(schema: Any) -> Any:
+    """A pydantic JSON schema in the form Claude's structured output accepts: every object closed
+    (additionalProperties false) with all its properties required; length / range constraints removed."""
+    if isinstance(schema, list):
+        return [strict_schema(x) for x in schema]
+    if not isinstance(schema, dict):
+        return schema
+    out = {k: strict_schema(v) for k, v in schema.items() if k not in _UNSUPPORTED}
+    if out.get("type") == "object" or "properties" in out:
+        out["additionalProperties"] = False
+        out["required"] = list(out.get("properties", {}))
+    return out
+
+
+def cost_usd(choice: Choice, usage: dict[str, int]) -> float:
+    """Price of one call. Cache writes / reads are priced like input here (no prompt caching is requested)."""
+    inp = usage.get("input_tokens", 0) + usage.get("cache_creation_input_tokens", 0) + usage.get("cache_read_input_tokens", 0)
+    return round(inp * choice.price_in / 1e6 + usage.get("output_tokens", 0) * choice.price_out / 1e6, 6)
+
+
+class SpendLedger:
+    """Today's Claude spend, kept in app_state so a restart does not reset it. `db` needs get_state / set_state."""
+
+    def __init__(self, db, today: Callable[[], date] = date.today):
+        self.db = db
+        self.today = today
+
+    def _load(self) -> dict:
+        try:
+            row = json.loads(self.db.get_state(STATE_SPEND) or "{}")
+        except ValueError:
+            row = {}
+        if row.get("date") != self.today().isoformat():
+            row = {"date": self.today().isoformat(), "usd": 0.0, "calls": 0, "input_tokens": 0, "output_tokens": 0}
+        return row
+
+    def spent(self) -> dict:
+        return self._load()
+
+    def add(self, usd: float, usage: dict[str, int]) -> None:
+        row = self._load()
+        row["usd"] = round(row["usd"] + usd, 6)
+        row["calls"] += 1
+        row["input_tokens"] += usage.get("input_tokens", 0)
+        row["output_tokens"] += usage.get("output_tokens", 0)
+        self.db.set_state(STATE_SPEND, json.dumps(row))
+
+
+class ClaudeClient:
+    """Structured-JSON calls to the Messages API through the official SDK. Errors become the recommender's LLMError
+    types, so a failed call is handled like an Ollama failure."""
+
+    def __init__(self, api_key: str, base_url: str, timeout_s: float, max_tokens: int, effort: str,
+                 max_concurrency: int = 2, client=None):
+        if client is None:
+            import anthropic
+
+            client = anthropic.AsyncAnthropic(api_key=api_key, base_url=base_url, timeout=timeout_s, max_retries=1)
+        self._client = client
+        self.max_tokens = max_tokens
+        self.effort = effort
+        self.timeout_s = timeout_s
+        self._semaphore = asyncio.Semaphore(max_concurrency)
+
+    async def chat_json_stats(self, model: str, messages: list[dict[str, str]], schema: dict) -> tuple[str, dict]:
+        import anthropic
+
+        system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
+        turns = [{"role": m["role"], "content": m["content"]} for m in messages if m["role"] != "system"]
+        try:
+            await asyncio.wait_for(self._semaphore.acquire(), timeout=self.timeout_s)
+        except TimeoutError:
+            raise LLMBusy() from None
+        try:
+            response = await self._client.messages.create(
+                model=model, max_tokens=self.max_tokens, system=system, messages=turns,
+                output_config={"effort": self.effort, "format": {"type": "json_schema", "schema": strict_schema(schema)}},
+            )
+        except anthropic.APITimeoutError:
+            raise LLMTimeout() from None
+        except anthropic.RateLimitError:
+            raise LLMBusy() from None
+        except (anthropic.APIStatusError, anthropic.APIConnectionError) as exc:
+            raise LLMUnavailable(f"claude {type(exc).__name__}") from None
+        finally:
+            self._semaphore.release()
+        u = response.usage
+        usage = {"input_tokens": u.input_tokens or 0, "output_tokens": u.output_tokens or 0,
+                 "cache_creation_input_tokens": getattr(u, "cache_creation_input_tokens", None) or 0,
+                 "cache_read_input_tokens": getattr(u, "cache_read_input_tokens", None) or 0}
+        if response.stop_reason in ("refusal", "max_tokens"):
+            raise LLMInvalidOutput(f"claude stop_reason {response.stop_reason}", usage)
+        text = next((b.text for b in response.content if getattr(b, "type", None) == "text"), None)
+        if not isinstance(text, str):
+            raise LLMInvalidOutput("claude: no text block", usage)
+        return text, usage
+
+    async def aclose(self) -> None:
+        await self._client.close()
+
+
+@dataclass
+class RouteInfo:
+    choice: str
+    model: str
+    usd: float = 0.0
+    fallback: str | None = None  # why the local model answered instead of the chosen Claude model
+    calls: int = 0
+    extra: dict = field(default_factory=dict)
+
+
+class RoutingClient:
+    """The recommender's client: the same chat_json / chat_json_stats as OllamaClient, routed per call."""
+
+    def __init__(self, local, claude: ClaudeClient | None, db, budget_usd: float, ledger: SpendLedger | None = None):
+        self.local = local
+        self.claude = claude
+        self.db = db
+        self.budget_usd = budget_usd
+        self.ledger = ledger or SpendLedger(db)
+        self.last: RouteInfo | None = None
+
+    # ---- the operator's choice (stored, survives restarts) ----
+
+    def choice(self) -> str:
+        c = self.db.get_state(STATE_CHOICE) or DEFAULT_CHOICE
+        return c if c in CHOICES else DEFAULT_CHOICE
+
+    def set_choice(self, choice: str) -> None:
+        if choice not in CHOICES:
+            raise ValueError(choice)
+        if CHOICES[choice].model and self.claude is None:
+            raise ClaudeNotConfigured()
+        self.db.set_state(STATE_CHOICE, choice)
+
+    @property
+    def model(self) -> str:
+        """The model the next call is meant for (logs; the real one of the last call is last_model)."""
+        c = CHOICES[self.choice()]
+        return c.model if c.model and self.claude is not None else self.local.model
+
+    @property
+    def last_model(self) -> str | None:
+        return self.last.model if self.last else None
+
+    def status(self) -> dict:
+        spent = self.ledger.spent()
+        return {
+            "choice": self.choice(),
+            "choices": [{"id": c.id, "label": c.label, "model": c.model or self.local.model, "external": c.model is not None,
+                         "price_in": c.price_in, "price_out": c.price_out,
+                         "available": c.model is None or self.claude is not None} for c in CHOICES.values()],
+            "claude_configured": self.claude is not None,
+            "budget_usd": self.budget_usd,
+            "spent_today_usd": round(spent["usd"], 4),
+            "calls_today": spent["calls"],
+            "over_budget": spent["usd"] >= self.budget_usd,
+            "last": None if self.last is None else {"model": self.last.model, "usd": self.last.usd, "fallback": self.last.fallback},
+        }
+
+    # ---- calls ----
+
+    async def chat_json(self, messages, schema, options=None) -> str:
+        content, _ = await self.chat_json_stats(messages, schema, options)
+        return content
+
+    async def chat_json_stats(self, messages, schema, options=None) -> tuple[str, dict]:
+        choice = CHOICES[self.choice()]
+        fallback = None
+        if choice.model:
+            if self.claude is None:
+                fallback = "not_configured"
+            elif self.ledger.spent()["usd"] >= self.budget_usd:
+                fallback = "budget"
+            else:
+                try:
+                    content, usage = await self.claude.chat_json_stats(choice.model, messages, schema)
+                except LLMError as exc:
+                    if isinstance(exc, LLMInvalidOutput) and len(exc.args) > 1:
+                        self._charge(choice, exc.args[1])  # a refused / cut-off answer is billed too
+                    fallback = exc.error_type
+                else:
+                    usd = self._charge(choice, usage)
+                    self.last = RouteInfo(choice.id, choice.model, usd, None, 1)
+                    return content, {"prompt_tokens": usage["input_tokens"], "output_tokens": usage["output_tokens"],
+                                     "usd": usd, "model": choice.model}
+            log.info(json.dumps({"event": "llm_fallback", "choice": choice.id, "reason": fallback}))
+        content, stats = await self.local.chat_json_stats(messages, schema, options)
+        self.last = RouteInfo(choice.id, self.local.model, 0.0, fallback, 1)
+        return content, stats
+
+    def _charge(self, choice: Choice, usage: dict) -> float:
+        usd = cost_usd(choice, usage)
+        self.ledger.add(usd, usage)
+        log.info(json.dumps({"event": "claude_call", "model": choice.model, "usd": usd,
+                             "input_tokens": usage.get("input_tokens"), "output_tokens": usage.get("output_tokens")}))
+        return usd
+
+    async def health(self) -> str:
+        return await self.local.health()
+
+    async def aclose(self) -> None:
+        await self.local.aclose()
+        if self.claude is not None:
+            await self.claude.aclose()
+
+
+class ClaudeNotConfigured(Exception):
+    """A Claude choice without CLAUDE_API_KEY."""

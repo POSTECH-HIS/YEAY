@@ -189,7 +189,7 @@ def test_api_surface_is_the_term_app():
     docs = {"/api/docs", "/api/docs/oauth2-redirect", "/api/openapi.json"}  # FastAPI's own (debug mode only)
     paths = sorted({r.path for r in make_client().app.routes if r.path.startswith("/api") and r.path not in docs})
     assert paths == sorted([
-        "/api/health",
+        "/api/health", "/api/llm",
         "/api/oauth/youtube/callback", "/api/oauth/youtube/config", "/api/oauth/youtube/start", "/api/oauth/youtube/status",
         "/api/oauth/youtube/{slot_id}", "/api/oauth/youtube/{slot_id}/sync",
         "/api/profile", "/api/profiles", "/api/profiles/{profile_id}", "/api/profiles/{profile_id}/activate",

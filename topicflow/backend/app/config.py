@@ -76,6 +76,17 @@ class Settings:
     ollama_max_retries: int = 1
     ollama_max_concurrency: int = 2
 
+    # Optional Claude (Anthropic API) for topic suggestions and their reasons (2026-11-30, user decision; app/llm_router.py).
+    # Off unless a key is set AND the operator picks a Claude model on the dashboard; the profile build always stays local.
+    # Key: CLAUDE_API_KEY (or `claude_api` in backend/.env). The base URL is explicit so an ANTHROPIC_BASE_URL in the
+    # shell (e.g. a developer tool's proxy) is never used.
+    claude_api_key: str | None = None
+    claude_base_url: str = "https://api.anthropic.com"
+    claude_daily_budget_usd: float = 1.0  # spent today (server's local date) >= this: Claude is skipped, local is used
+    claude_effort: str = "low"  # thinking depth / output spend for the Claude models
+    claude_max_tokens: int = 4000  # per call, thinking included
+    claude_timeout_s: int = 60
+
     max_sessions: int = 100  # sessions kept in memory (all of them stay in the database)
     max_turns_per_session: int = 200
     max_turn_chars: int = 500
@@ -169,6 +180,12 @@ class Settings:
             ollama_timeout_s=_int("OLLAMA_TIMEOUT_S", d.ollama_timeout_s),
             ollama_max_retries=_int("OLLAMA_MAX_RETRIES", d.ollama_max_retries),
             ollama_max_concurrency=_int("OLLAMA_MAX_CONCURRENCY", d.ollama_max_concurrency),
+            claude_api_key=(os.environ.get("CLAUDE_API_KEY") or os.environ.get("claude_api") or "").strip() or None,
+            claude_base_url=os.environ.get("CLAUDE_BASE_URL", d.claude_base_url),
+            claude_daily_budget_usd=_float("CLAUDE_DAILY_BUDGET_USD", d.claude_daily_budget_usd),
+            claude_effort=os.environ.get("CLAUDE_EFFORT", d.claude_effort),
+            claude_max_tokens=_int("CLAUDE_MAX_TOKENS", d.claude_max_tokens),
+            claude_timeout_s=_int("CLAUDE_TIMEOUT_S", d.claude_timeout_s),
             max_sessions=_int("MAX_SESSIONS", d.max_sessions),
             max_turns_per_session=_int("MAX_TURNS_PER_SESSION", d.max_turns_per_session),
             max_turn_chars=_int("MAX_TURN_CHARS", d.max_turn_chars),
