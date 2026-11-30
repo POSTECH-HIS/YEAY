@@ -180,3 +180,14 @@ def test_routes_choose_and_report_and_are_operator_only(tmp_path):
 
 def test_reason_call_goes_through_the_router_too():
     assert twhy.OPTIONS  # the reason step uses client.chat_json_stats, which RoutingClient routes the same way
+
+
+def test_settings_ignore_variables_a_developer_tool_sets(monkeypatch):
+    """Claude Code sets CLAUDE_EFFORT / ANTHROPIC_BASE_URL in shells it starts; a server started there must not use them."""
+    from app.config import Settings
+
+    monkeypatch.setenv("CLAUDE_EFFORT", "max")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:1")
+    monkeypatch.setenv("claude_api", "k-test")
+    s = Settings.from_env()
+    assert s.claude_effort == "low" and s.claude_base_url == "https://api.anthropic.com" and s.claude_api_key == "k-test"

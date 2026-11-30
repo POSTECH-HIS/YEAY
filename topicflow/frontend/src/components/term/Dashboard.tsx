@@ -121,7 +121,7 @@ function SystemStatus({ s, sh, health, phones }: { s: SharedSession; sh: Shared;
       <dl className="kv">
         <dt><B ko="음성" en="Voice" /></dt><dd><span className={`sdot sdot--${voice[0]}`} aria-hidden /><Tx>{voice[1]}</Tx></dd>
         {v?.attached && <><dt><B ko="목소리 등록" en="Voice enrolment" /></dt><dd>{done.length ? done.join(', ') : <Tx>{bi('없음 (화자 1·2로 표시)', 'None (shown as Voice 1·2)')}</Tx>}{v.enrollment.message ? <> · <Tx>{serverText(v.enrollment.message)}</Tx></> : ''}</dd></>}
-        <dt><B ko="추천 모델" en="Suggestion model" /></dt><dd><span className={`sdot sdot--${model[0]}`} aria-hidden /><Tx>{model[1]}</Tx></dd>
+        <dt><B ko="로컬 모델" en="Local model" /></dt><dd><span className={`sdot sdot--${model[0]}`} aria-hidden /><Tx>{model[1]}</Tx></dd>
         <dt><B ko="마지막 추천" en="Last suggestion" /></dt>
         <dd>{s.generating ? <Tx>{bi('고르는 중…', 'Picking…')}</Tx> : rec?.status === 'error'
           ? <Tx>{(() => { const m = parts(rec.message ? serverText(rec.message) : bi('모델 응답 없음', 'No model response')); return bi(`실패 — ${m.ko}`, m.en ? `Failed — ${m.en}` : 'Failed') })()}</Tx>
@@ -190,7 +190,7 @@ function ModelChoice({ version }: { version: number }) {
           `오늘 Claude 사용 ${spent} / 한도 ${budget} · ${calls}회${st.over_budget ? ' · 한도 도달: 로컬로 답해요' : ''}`,
           `Claude today ${spent} of ${budget} · ${calls} calls${st.over_budget ? ' · limit reached: local answers' : ''}`,
         )}</Tx></p>
-        : <p className="tr__hint"><B ko="Claude를 쓰려면 서버 backend/.env에 CLAUDE_API_KEY를 넣고 재시작하세요." en="To use Claude, set CLAUDE_API_KEY in backend/.env and restart." /></p>}
+        : <p className="tr__hint"><B ko="Claude를 쓰려면 서버 backend/.env에 TOPICFLOW_CLAUDE_API_KEY를 넣고 재시작하세요." en="To use Claude, set TOPICFLOW_CLAUDE_API_KEY in backend/.env and restart." /></p>}
       {st.last?.fallback && <p className="tr__hint"><Tx>{FALLBACK_LABEL[st.last.fallback] ?? bi('로컬 모델로 답했어요', 'Answered by the local model')}</Tx></p>}
       {err && <p className="tr__hint" role="alert"><Tx>{serverText(err)}</Tx></p>}
     </div>

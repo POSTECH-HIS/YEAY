@@ -259,4 +259,4 @@ class RoutingClient:
 
 
 class ClaudeNotConfigured(Exception):
-    """A Claude choice without CLAUDE_API_KEY."""
+    """A Claude choice without TOPICFLOW_CLAUDE_API_KEY."""

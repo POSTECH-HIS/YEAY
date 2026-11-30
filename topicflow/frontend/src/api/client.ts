@@ -697,7 +697,7 @@ export const api = {
 const ERROR_MESSAGES: Record<string, string> = {
   network_error: bi('서버에 연결할 수 없어요. 백엔드가 실행 중인지 확인해 주세요.', "Can't reach the server. Check that the backend is running."),
   session_not_found: bi('세션을 찾을 수 없어요 (삭제되었을 수 있어요).', 'Session not found (it may have been deleted).'),
-  claude_not_configured: bi('Claude API 키가 서버에 없어요 (backend/.env의 CLAUDE_API_KEY).', 'No Claude API key on the server (CLAUDE_API_KEY in backend/.env).'),
+  claude_not_configured: bi('Claude API 키가 서버에 없어요 (backend/.env의 TOPICFLOW_CLAUDE_API_KEY).', 'No Claude API key on the server (TOPICFLOW_CLAUDE_API_KEY in backend/.env).'),
   suggestion_not_shown: bi('이미 바뀐 카드예요. 지금 보이는 카드에 답해 주세요.', 'That card was replaced. Answer one that is shown now.'),
   session_ended: bi('이미 끝난 세션이라 바꿀 수 없어요. 기록으로만 볼 수 있어요.', "This session has ended and can't be changed. It can only be viewed in History."),
   invalid_code: bi('연결 코드가 맞지 않거나 만료되었어요. 대시보드에서 새 코드를 받아 주세요.', 'The connection code is wrong or expired. Get a new code from the dashboard.'),
