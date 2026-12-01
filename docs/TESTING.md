@@ -128,6 +128,20 @@ pre-existing warning. Screens at 1440 px and 390 px, light and dark, overview + 
 
 Backend and golden replay unchanged by this round (no backend file changed).
 
+## 3i. Results of the 2026-12-01 operator login (ID + password instead of the access token)
+
+* Implemented: `app/login.py` (scrypt hash, `python -m app.login`), `POST /api/auth/login|logout`, operator sessions in
+  `chat/devices.py`, `health.login_enabled`, login form + logout button (`TokenGate.tsx`, `Dashboard.tsx`).
+* Automatically tested: `tests/test_login.py` (8: hash, health flag, login → operator, wrong login + 429 lockout,
+  logout revokes, disabled without account, voice socket opens with a login and refuses it after logout, `.env`
+  writer); `test_mobile_join` / `test_sessions` updated for the new public route; frontend `tests/auth.test.ts`
+  (`loginFailure`). Backend unit suite 395 passed; frontend `npm test` 68 passed, `tsc -b`, lint (one existing
+  warning in `useUserModel.ts`), build OK.
+* Manually verified (test server on :8001, `VOICE_ENABLED=false`, own `SESSION_DB_PATH`, curl): health
+  `login_enabled=true`; no auth 401; wrong password 401; login 200 → `/api/shared` 200; logout 204 → 401; the server
+  log has no password or token.
+* Not yet verified: the browser login form through the user's Caddy proxy (needs the account set and a restart).
+
 ## 3h. Results of the 2026-11-30 optional-Claude round (app/llm_router.py)
 
 | Check | Result | Label |

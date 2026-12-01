@@ -43,6 +43,7 @@ cp .env.example backend/.env
 
 | 키 | 값 | 설명 |
 |---|---|---|
+| `TOPICFLOW_LOGIN_USERNAME`, `TOPICFLOW_LOGIN_PASSWORD_HASH` | `cd backend && .venv/bin/python -m app.login` (아이디·비밀번호를 묻고 해시만 `.env`에 저장) | 설정하면 노트북 화면이 토큰 대신 **아이디·비밀번호 로그인**을 띄웁니다. 로그인은 12시간 유지(`TOPICFLOW_LOGIN_TTL_H`), 상단 "로그아웃"으로 즉시 끝납니다. `TOPICFLOW_ACCESS_TOKEN`도 함께 있어야 합니다 |
 | `TOPICFLOW_ACCESS_TOKEN` | `python3 -c "import secrets; print(secrets.token_urlsafe(32))"` | 실제 YouTube 데이터·프로필 기능은 이 값이 있을 때만 켜집니다. 노트북 브라우저에 한 번 붙여 넣습니다 (휴대폰은 QR 코드로 참여). 없으면 휴대폰 QR 연결도 꺼집니다 |
 | `STT_DEVICE_INDEX` | 빈 GPU 번호 | 이 서버: `1` |
 | `DIAR_DEVICE_INDEX` | 빈 GPU 번호 | 이 서버: `2` |
@@ -185,7 +186,7 @@ cd ~/projects/termproj/topicflow/backend && .venv/bin/python -m app
 ssh -N -L 8000:127.0.0.1:8000 <user>@<gpu-server>
 ```
 
-Chrome에서 **http://localhost:8000** → "접근 토큰 필요" 화면에 `TOPICFLOW_ACCESS_TOKEN` 값을 한 번 붙여 넣습니다
+Chrome에서 **http://localhost:8000** → 로그인 계정을 설정했다면 아이디·비밀번호로 로그인합니다. 설정하지 않았다면 "접근 토큰 필요" 화면에 `TOPICFLOW_ACCESS_TOKEN` 값을 한 번 붙여 넣습니다
 (VS Code 터미널에서 `grep TOPICFLOW_ACCESS_TOKEN ~/projects/termproj/topicflow/backend/.env`로 확인. 채팅·문서에 붙여 넣지 마세요).
 
 **휴대폰 (참가자 화면)** — 마이크는 `localhost` 주소에서만 켜집니다.

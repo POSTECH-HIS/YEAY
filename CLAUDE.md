@@ -58,7 +58,7 @@ unless the user asks.
   No `0.0.0.0`, no public tunnels, no exposing Vite/FastAPI/Ollama/WebSocket without explicit approval.
   Origin checks are not authentication. Keep WebSocket/audio resource limits.
 - Phones are paired once with a short-lived 6-digit code (`chat/devices.py`): only a hash of the device token is
-  stored, tokens are revocable, wrong codes are rate-limited; the laptop uses the access token.
+  stored, tokens are revocable, wrong codes are rate-limited; the laptop logs in with an ID + password (`app/login.py`, operator session tokens) or uses the access token.
 - Conversation data is sensitive: STT, diarization and the profile build stay local (no external AI APIs for audio);
   the only exception (user decision 2026-11-30) is the operator's opt-in Claude choice for suggestions and reasons
   (`app/llm_router.py`, local by default, daily budget); never widen it without the user; no raw audio stored; committed transcripts and recommendations live only in the private session
