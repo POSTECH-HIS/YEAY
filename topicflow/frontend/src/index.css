@@ -644,6 +644,8 @@ button.ph-card__why { grid-column: 2; grid-row: 1 / span 2; min-width: 56px; min
 .topbar__tabs button:hover { color: var(--text); }
 .topbar__tabs button.is-on { color: var(--text); font-weight: 600; border-bottom-color: var(--text); }
 .topbar__status { margin-left: auto; display: flex; align-items: center; gap: 6px; font-size: var(--t-sm); color: var(--danger); }
+.topbar__logout { margin-left: auto; }
+.topbar__status + .topbar__logout { margin-left: 0; }
 .sdot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--off); margin-right: 6px; vertical-align: 1px; flex: none; }
 .sdot--ok, .sdot--recording { background: var(--ok); }
 .sdot--recording { box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 25%, transparent); }

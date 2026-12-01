@@ -4,7 +4,7 @@ import { authHeaders, reportUnauthorized } from './auth'
 import type { GoogleRevocation } from './revocation'
 import { bi, serverText } from '../i18n.ts'
 
-export { accessToken, deviceToken, needsTokenGate, onUnauthorized } from './auth'
+export { accessToken, deviceToken, login, logout, needsTokenGate, onUnauthorized } from './auth'
 
 export type Speaker = 'A' | 'B'
 export type TurnSource = 'text' | 'asr' // 'asr': voice turns from the phone (chat/voice_bridge.py)
@@ -574,6 +574,7 @@ export interface Health {
   debug: boolean
   voice: boolean // Live Voice (local STT) available
   auth_required: boolean
+  login_enabled?: boolean // the operator logs in with an ID + password instead of typing the access token
   profile_enabled: boolean
   limits: { max_turn_chars: number; max_turns_per_session: number }
 }

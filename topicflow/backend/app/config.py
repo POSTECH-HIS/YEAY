@@ -135,6 +135,10 @@ class Settings:
 
     # Personal profile: enabled only when an access token is configured
     access_token: str | None = None
+    # Operator login with an ID and password (app/login.py). Works only when access_token is set (auth on).
+    login_username: str | None = None
+    login_password_hash: str | None = None
+    login_ttl_s: int = 12 * 3600  # one login lasts this long (then log in again); logging out ends it at once
     profile_dir: Path = BACKEND_DIR / "data"
 
     # ---- Interest profiler (app/profiler: Takeout watch history [+ account records] -> interests, local LLM only) ----
@@ -223,6 +227,9 @@ class Settings:
             diar_confirm_min_ms=_int("DIAR_CONFIRM_MIN_MS", d.diar_confirm_min_ms),
             diar_dominance=_float("DIAR_DOMINANCE", d.diar_dominance),
             access_token=os.environ.get("TOPICFLOW_ACCESS_TOKEN", "").strip() or None,
+            login_username=os.environ.get("TOPICFLOW_LOGIN_USERNAME", "").strip() or None,
+            login_password_hash=os.environ.get("TOPICFLOW_LOGIN_PASSWORD_HASH", "").strip() or None,
+            login_ttl_s=int(_float("TOPICFLOW_LOGIN_TTL_H", d.login_ttl_s / 3600) * 3600),
             profile_dir=_path("PROFILE_DIR", d.profile_dir),
             session_db_path=_path("SESSION_DB_PATH", BACKEND_DIR / "data" / "topicflow.db"),
             takeout_max_upload_bytes=_int("TAKEOUT_MAX_UPLOAD_BYTES", d.takeout_max_upload_bytes),

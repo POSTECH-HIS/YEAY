@@ -128,9 +128,15 @@ class HealthOut(BaseModel):
     debug: bool
     voice: bool = False  # Live Voice (local STT) available
     auth_required: bool = False
+    login_enabled: bool = False  # the operator logs in with an ID + password (app/login.py) instead of the token
     profile_enabled: bool = False
     limits: Limits
 
 
 class ErrorOut(BaseModel):
     detail: str
+
+
+class LoginIn(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=256)

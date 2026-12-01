@@ -1,7 +1,8 @@
 """Who is calling, and phones joining a session with a QR code.
 
 Roles (app/access.py enforces what each may do, on every API request and on the voice socket):
-  operator  the MacBook dashboard: TOPICFLOW_ACCESS_TOKEN
+  operator  the MacBook dashboard: TOPICFLOW_ACCESS_TOKEN, or an operator login session (ID + password, app/login.py):
+            a `devices` row with role operator and no session, valid for TOPICFLOW_LOGIN_TTL_H, ended by logging out
   mobile    a phone that joined ONE session by scanning its QR code (MOBILE_PARTICIPANT): a device token bound to
             that session, valid for MOBILE_ACCESS_TTL_S, revocable from the dashboard
 
@@ -25,6 +26,7 @@ MOBILE = "mobile"
 
 FAILED_LIMIT = 20  # wrong tokens/codes per window, all clients together (a few valid codes among 10^6 at a time)
 FAILED_WINDOW_S = 60.0
+LOGIN_FAILED_LIMIT = 10  # wrong ID/password attempts per window, all clients together
 CACHE_S = 30.0  # token -> device lookups are cached briefly (every API request checks the token); revoke clears it
 
 
@@ -56,6 +58,7 @@ class DeviceRegistry:
         self.access_ttl_s = access_ttl_s
         self._clock = clock  # wall clock: expiries are stored in the database and survive a restart
         self._failures: list[float] = []
+        self._login_failures: list[float] = []
         self._cache: dict[str, tuple[float, Principal | None]] = {}
         self._online: dict[str, int] = {}  # device id -> open event streams (presence on the dashboard)
         self.on_change: list[Callable[[str | None, str], None]] = []  # (session_id, device_id) after join/revoke/presence
@@ -101,6 +104,24 @@ class DeviceRegistry:
         self._changed(row["session_id"], device_id)
         return Principal(MOBILE, device_id, label, row["session_id"], expires_at), device_token
 
+    # ---- operator login (ID + password; app/login.py checks the password) ----
+
+    def login_allowed(self) -> bool:
+        cutoff = self._clock() - FAILED_WINDOW_S
+        self._login_failures = [t for t in self._login_failures if t >= cutoff]
+        return len(self._login_failures) < LOGIN_FAILED_LIMIT
+
+    def login_failed(self) -> None:
+        self._login_failures.append(self._clock())
+
+    def operator_login(self, ttl_s: float, label: str = "관리자 로그인") -> tuple[Principal, str]:
+        """A new operator session token (returned once; only its hash is stored)."""
+        device_id = secrets.token_hex(6)
+        token = secrets.token_urlsafe(32)
+        expires_at = self._clock() + ttl_s
+        self.db.add_device(device_id, token, label, role=OPERATOR, session_id=None, expires_at=expires_at)
+        return Principal(OPERATOR, device_id, label, None, expires_at), token
+
     def cancel_joins(self, session_id: str) -> None:
         self.db.revoke_join_tokens(session_id)
 
@@ -129,7 +150,7 @@ class DeviceRegistry:
 
     def still_valid(self, p: Principal) -> bool:
         """For long-lived connections (event stream): is this device still allowed (not revoked, not expired)?"""
-        if p.role == OPERATOR or p.device_id is None:
+        if p.device_id is None:  # the access token itself
             return True
         row = self.db.device(p.device_id)
         return bool(row and row["revoked_at"] is None and (row["expires_at"] is None or row["expires_at"] > self._clock()))
@@ -145,7 +166,7 @@ class DeviceRegistry:
                 "expires_at": row["expires_at"], "state": state, "online": self._online.get(row["id"], 0) > 0}
 
     def listing(self, session_id: str | None = None) -> list[dict]:
-        return [self.view(r) for r in self.db.devices(session_id)]
+        return [self.view(r) for r in self.db.devices(session_id) if r["role"] != OPERATOR]  # phones only
 
     def for_session(self, session_id: str) -> list[dict]:
         """The phones that can use this session now (dashboard: connection state)."""

@@ -48,10 +48,11 @@ class AccessTokenMiddleware:
     """When a token is configured, every /api route requires `Authorization: Bearer <token>`: the access token
     (operator) or a phone's device token (mobile, bound to one session; chat/devices.py). The caller's principal is put
     in `scope["state"]["principal"]`; a mobile principal is limited to app/access.py's routes for its own session and
-    always gets the phone view. Public: health, the OAuth callback (protected by its single-use state) and joining with
+    always gets the phone view. An operator login session (ID + password, app/login.py) is a device token with the
+operator role. Public: health, logging in (rate-limited), the OAuth callback (protected by its single-use state) and joining with
     a QR join token / code (rate-limited)."""
 
-    PUBLIC = frozenset({"/api/health", "/api/oauth/youtube/callback", "/api/mobile/join"})
+    PUBLIC = frozenset({"/api/health", "/api/oauth/youtube/callback", "/api/mobile/join", "/api/auth/login"})
 
     def __init__(self, app: ASGIApp, token: str | None, devices: DeviceRegistry | None = None):
         self.app = app

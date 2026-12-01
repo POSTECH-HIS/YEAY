@@ -19,7 +19,7 @@ from fastapi import FastAPI, Request, WebSocket
 from pydantic import ValidationError
 from starlette.websockets import WebSocketDisconnect, WebSocketState
 
-from ..chat.devices import DeviceRegistry
+from ..chat.devices import OPERATOR, DeviceRegistry
 from ..config import Settings
 from .protocol import MAX_TEXT_MESSAGE_CHARS, PROTOCOL_VERSION, SessionConfig, SessionStart, SessionStop, utc_now_iso
 from .service import LiveVoiceService, TooManySessions
@@ -92,7 +92,7 @@ def add_voice_routes(app: FastAPI, voice: LiveVoiceService, settings: Settings, 
         if settings.access_token and not hmac.compare_digest((start.token or "").encode(), settings.access_token.encode()):
             # not the operator: a phone's device token, bound to a session (it can attach the stream only to that one)
             p = devices.verify(start.token or "") if devices is not None else None
-            if p is None or p.session_id is None:
+            if p is None or (p.role != OPERATOR and p.session_id is None):
                 log.warning("voice websocket rejected: missing or wrong token")
                 await _reject(ws, "unauthorized", "접근 권한이 없어요. QR 코드를 다시 스캔해 주세요.", 1008)
                 return

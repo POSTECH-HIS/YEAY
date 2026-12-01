@@ -32,3 +32,11 @@ test('unauthorized notifier: every listener hears a 401 until it unsubscribes', 
   assert.equal(a, 1)
   assert.equal(b, 2)
 })
+
+test('login failure: 401 is a wrong ID/password, 429 a lockout, anything else a server problem', async () => {
+  const { loginFailure } = await import('../src/api/auth.ts')
+  assert.equal(loginFailure(401), 'invalid')
+  assert.equal(loginFailure(429), 'locked')
+  assert.equal(loginFailure(500), 'error')
+  assert.equal(loginFailure(404), 'error')
+})

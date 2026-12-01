@@ -248,7 +248,7 @@ def test_mobile_is_refused_on_every_route_outside_its_allowlist(tmp_path):
     _, phone = join(client, sid)
     h = bearer(phone["device_token"])
     p = Principal(MOBILE, phone["device_id"], "x", sid)
-    public = {"/api/health", "/api/oauth/youtube/callback", "/api/mobile/join"}
+    public = {"/api/health", "/api/oauth/youtube/callback", "/api/mobile/join", "/api/auth/login"}
     checked = 0
     for route in client.app.routes:
         if not isinstance(route, APIRoute) or not route.path.startswith("/api/") or route.path in public:

@@ -8,7 +8,7 @@
 // It follows the server's active session: a reload never changes the session; only "새 세션" does.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, errorMessage, type DeviceInfo, type Health, type SharedOptions, type LlmStatus, type SharedSession, type Speaker, type StudySummary } from '../../api/client'
+import { accessToken, api, errorMessage, logout, type DeviceInfo, type Health, type SharedOptions, type LlmStatus, type SharedSession, type Speaker, type StudySummary } from '../../api/client'
 import { useActiveSession } from '../../hooks/useActiveSession'
 import { useSharedSession } from '../../hooks/useSharedSession'
 import { cardView, enrollmentDone, progressSteps, LIVE_STATUS_LABEL, oauthResultMessage, speakerLabel, termHash, type TermRoute } from '../../term/model'
@@ -430,6 +430,9 @@ export function Dashboard({ route, go, health }: { route: TermRoute; go: (h: str
           ))}
         </nav>
         {!health && <span className="topbar__status"><span className="sdot sdot--bad" aria-hidden /><B ko="서버 연결 안 됨" en="Server offline" inline /></span>}
+        {health?.login_enabled && accessToken.get() && (
+          <button type="button" className="btn btn--ghost topbar__logout" onClick={() => void logout().then(() => window.location.reload())}><B ko="로그아웃" en="Log out" inline /></button>
+        )}
       </header>
       {note && <div className="alert" role="alert"><span><Tx>{serverText(note)}</Tx></span><button type="button" className="alert__close" aria-label={plain(bi('닫기', 'Close'))} onClick={() => setNote(null)}>×</button></div>}
       {oauthNote && <div className="alert" role="status"><span><Tx>{bi(`${koOf(oauthNote)} 끝나면 참가자 칸에서 그 프로필을 고르세요.`, `${parts(oauthNote).en} When done, pick that profile under Participants.`)}</Tx></span><button type="button" className="alert__close" aria-label={plain(bi('닫기', 'Close'))} onClick={() => setOauthNote(null)}>×</button></div>}

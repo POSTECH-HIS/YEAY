@@ -64,3 +64,43 @@ export function needsTokenGate(authRequired: boolean | undefined, stored: string
   if (rejected) return true
   return authRequired === true && !stored
 }
+
+// Operator login (ID + password): the server returns an operator session token, kept exactly like the access token
+// (same storage, same Bearer header, same voice socket field). Logging out ends it on the server too.
+
+/** What a failed login means for the person: wrong ID/password, too many attempts, or anything else. */
+export function loginFailure(status: number): 'invalid' | 'locked' | 'error' {
+  if (status === 401) return 'invalid'
+  if (status === 429) return 'locked'
+  return 'error'
+}
+
+/** Logs in; on success the token is stored and null is returned, otherwise the failure kind. */
+export async function login(username: string, password: string): Promise<null | 'invalid' | 'locked' | 'error'> {
+  let res: Response
+  try {
+    res = await fetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password }),
+      credentials: 'omit',
+    })
+  } catch {
+    return 'error'
+  }
+  if (!res.ok) return loginFailure(res.status)
+  const data = (await res.json().catch(() => null)) as { token?: string } | null
+  if (!data?.token) return 'error'
+  accessToken.set(data.token)
+  return null
+}
+
+/** Ends this browser's login (server side first, then the stored token). */
+export async function logout(): Promise<void> {
+  try {
+    await fetch('/api/auth/logout', { method: 'POST', headers: authHeaders(), credentials: 'omit' })
+  } catch {
+    /* offline: the token still expires on its own */
+  }
+  accessToken.set(null)
+}

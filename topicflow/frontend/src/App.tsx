@@ -55,7 +55,7 @@ export default function App() {
     return (
       <div className="app app--term">
         {/* full reload: every hook (shared session stream, Live Voice) starts again with the new token */}
-        <TokenGate rejected={rejected && accessToken.get() !== null} onSaved={() => window.location.reload()} />
+        <TokenGate loginEnabled={health?.login_enabled === true} rejected={rejected && accessToken.get() !== null} onSaved={() => window.location.reload()} />
       </div>
     )
   }

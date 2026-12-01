@@ -4,6 +4,7 @@ Each feature registers its own routes (chat/ shared session, profile/ + usermode
 voice/ Live Voice); this module only assembles them: "build services -> lifespan -> middleware -> routes".
 """
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -11,21 +12,22 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict
 from typing import Literal
 from fastapi.staticfiles import StaticFiles
 
 from .chat.db import SessionDB
-from .chat.devices import DeviceRegistry
+from .chat.devices import OPERATOR, DeviceRegistry
 from .chat.participants import restore_bindings
 from .chat.routes import add_shared_routes
-from .chat.schemas import HealthOut, Limits
+from .chat.schemas import HealthOut, Limits, LoginIn
 from .chat.service import ConversationService
 from .chat.session_store import SessionStore
 from .chat.voice_bridge import VoiceBridge
 from .config import Settings
 from .middleware import AccessTokenMiddleware, BodySizeLimitMiddleware
+from .login import OperatorLogin
 from .llm_router import CHOICES, ClaudeClient, ClaudeNotConfigured, RoutingClient
 from .ollama_client import OllamaClient
 from .profile.routes import add_profile_routes
@@ -104,6 +106,7 @@ def create_app(
     # stored sessions get their participants' data sources back (profile slots)
     service.store.restore_participants = lambda spec: restore_bindings(spec, usermodel)
     devices = DeviceRegistry(service.store.db, settings.mobile_join_ttl_s, settings.mobile_access_ttl_s)
+    login = OperatorLogin(settings.login_username, settings.login_password_hash)
 
     if voice is None:
         diar, diar_reason = build_diarizer(settings)
@@ -187,12 +190,37 @@ def create_app(
             debug=settings.debug,
             voice=voice.available,
             auth_required=settings.access_token is not None,
+            login_enabled=settings.access_token is not None and login.enabled,
             profile_enabled=profiles.enabled,
             limits=Limits(
                 max_turn_chars=settings.max_turn_chars,
                 max_turns_per_session=settings.max_turns_per_session,
             ),
         )
+
+    # ---- operator login: ID + password -> an operator session token (app/login.py, chat/devices.py) ----
+    @app.post("/api/auth/login")
+    async def auth_login(body: LoginIn) -> JSONResponse:
+        """Public, rate-limited. The token is returned once; the browser sends it as its Bearer token."""
+        if settings.access_token is None or not login.enabled:
+            return JSONResponse({"detail": "login_disabled"}, status_code=404)
+        if not devices.login_allowed():
+            return JSONResponse({"detail": "too_many_attempts"}, status_code=429)
+        if not await asyncio.to_thread(login.check, body.username, body.password):
+            devices.login_failed()
+            logger.warning("operator login failed")
+            return JSONResponse({"detail": "invalid_login"}, status_code=401)
+        p, token = devices.operator_login(settings.login_ttl_s)
+        logger.info("operator logged in (session %s)", p.device_id)
+        return JSONResponse({"token": token, "expires_at": p.expires_at})
+
+    @app.post("/api/auth/logout", status_code=204)
+    async def auth_logout(request: Request) -> Response:
+        """Ends this browser's operator login at once (the access token itself cannot be logged out)."""
+        p = getattr(request.state, "principal", None)
+        if p is not None and p.role == OPERATOR and p.device_id is not None:
+            devices.revoke(p.device_id)
+        return Response(status_code=204)
 
     # ---- which model answers suggestions and reasons (operator only; app/llm_router.py) ----
     routed = router or getattr(getattr(service, "recommender", None), "client", None)
