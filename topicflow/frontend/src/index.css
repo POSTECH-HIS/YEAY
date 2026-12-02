@@ -370,6 +370,9 @@ button.ph-card__why { grid-column: 2; grid-row: 1 / span 2; min-width: 56px; min
 .hist-row__title { font-weight: 600; }
 .hist-row__meta { color: var(--muted); font-size: 0.8rem; }
 .hist-archived { color: var(--muted); font-size: 0.85rem; }
+.hist-bulk { display: flex; align-items: center; justify-content: space-between; gap: var(--s2, 8px); margin-bottom: 8px; }
+.hist-pick { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 0.85rem; }
+.hist-row__pick { flex: none; width: 18px; height: 18px; }
 .hist-detail { display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 73.33rem; margin: 0 auto; }
 .hist-detail__title { margin: 0; font-size: 1.2rem; display: flex; gap: 8px; align-items: center; }
 .hist-actions { display: flex; flex-wrap: wrap; gap: 8px; }
