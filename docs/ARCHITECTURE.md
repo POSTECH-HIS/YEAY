@@ -80,7 +80,7 @@ process for all sessions; the backend venv never imports NeMo.
 |---|---|
 | Health | `GET /api/health` (public) |
 | Operator login | `POST /api/auth/login` (public, rate-limited: ID + password → operator session token) · `POST /api/auth/logout` |
-| Suggestion model | `GET /api/llm` (choice, choices with prices, today's Claude spend / budget, last fallback) · `PUT /api/llm` (`local` / `claude-haiku` / `claude-sonnet`) — operator only |
+| Suggestion model | `GET /api/llm` (choice, choices with prices, today's Claude spend / budget, last fallback) · `PUT /api/llm` (`choice` for suggestions and/or `profile_choice` for the profile build: `local` / `claude-haiku` / `claude-sonnet`) — operator only |
 | Sessions | `GET /api/shared` (history) · `GET /api/shared/active` · `POST /api/shared` (the explicit "새 세션") · `GET /api/shared/{id}` · `POST …/resume` · `POST …/end` · `POST …/archive` · `DELETE /api/shared/{id}?confirm=erase` · `GET …/history` (transcript, recommendations, events) · `GET /api/shared/options` · `PUT …/participants/{A|B}` · `POST …/voice` · `POST/DELETE …/enroll` · `POST …/personalization` · `POST …/turns` (typed turn: tests / tools only) · `POST …/refresh` · `POST …/suggestions/{card}/feedback` (phone: "talked" / "skip" / clear, a shown card only) · `GET …/study` (operator: counts per condition, `chat/study.py`) · `GET …/events?since=` · `POST/DELETE …/join-token` (QR) |
 | Mobile join, devices | `POST /api/mobile/join` (public, rate-limited: QR token or fallback code) · `GET /api/mobile/me` · `POST /api/mobile/leave` · `GET /api/devices` · `DELETE /api/devices/{id}` |
 | Voice | `GET /api/voice/status` · `WS /api/voice/ws` |
@@ -227,8 +227,12 @@ guide line, labels; unit-tested), `usermodel/view.ts` (profile labels, states, e
 
 * **External AI**: off by default. Only when the operator picks a Claude model (dashboard, `PUT /api/llm`, operator
   only) do the suggestion and reason prompts go to the Anthropic API: the recent turns, the offered interest names and
-  their related words, and for reasons the channel / artist names of their evidence. Audio, STT, diarization, the
-  profile build and the stored data never leave the server. The key lives only in `backend/.env` (0600, git-ignored).
+  their related words, and for reasons the channel / artist names of their evidence. Separately (2026-12-02), the
+  operator may pick a Claude model for the **profile build** (`profile_choice`, Profile → data): then the build's
+  prompts — watch-history video titles, channel names, account records — go to Anthropic
+  (`profiler/claude_llm.py`). Same daily budget; at the budget the build stops (`claude_budget`) instead of switching
+  models mid-build; a Claude build does not wait for live conversations or the local endpoint lock. Audio, STT,
+  diarization and the stored data never leave the server. The key lives only in `backend/.env` (0600, git-ignored).
 * Every service binds to `127.0.0.1`; access only through SSH local forwarding (laptop) or `adb reverse` / an SSH app
   (phone). There is no user authentication beyond the access token, the operator login and paired device tokens.
 * **Operator login** (2026-12-01, `app/login.py`): with `TOPICFLOW_LOGIN_USERNAME` + `TOPICFLOW_LOGIN_PASSWORD_HASH`
@@ -353,4 +357,6 @@ guide line, labels; unit-tested), `usermodel/view.ts` (profile labels, states, e
 | 2026-11-20: **descriptions are written after the profile is saved.** A build runs every call except the per-interest description calls (`defer_descriptions`), saves the profile (usable at once: recommendations, 맞아요/아니에요, the map; descriptions show the evidence summary meanwhile), then asks the description calls in the same job (stage `explain`, "관심사 설명 쓰기") and writes one more version (`describe`) into the then-current profile, so answers given meanwhile stay. A failure there keeps the saved profile (job `done`); a cancel there keeps it (job `cancelled`). Same prompts and cache keys as before: the final profile is field-for-field the inline build's (test), cached answers are reused both ways. The whole-list path (one call per track) still writes descriptions inline | user request: "less time". Descriptions are the most expensive stage (~half of a build on real sample 1: 19 calls / 228 s of 462 s; 21 % of output tokens on sample 2) and are never used by recommendation or validation (only shown in the evidence panel). Total model work is unchanged; the time until the profile can be used drops (TESTING.md §3a). Shortening or dropping the descriptions would cut total time too but changes what people read: not done without a decision |
 | 2026-11-19: rejected after measurement: one num_ctx for all calls (fewer runner reloads, but the bigger KV cache left fewer layers on the GPU: slower) and flash attention + 8-bit KV (no extra layers at this free memory, slower generation); merging model stages to cut calls (prompt evaluation is < 10 % of the time, quality risk unmeasured) | the time is in generated tokens on CPU-resident layers (88–92 %); only more VRAM moves it |
 | 2026-12-01 (user decision): the operator logs in with an ID + password (one account in `backend/.env`, scrypt hash) instead of typing `TOPICFLOW_ACCESS_TOKEN`; the token stays for scripts | the site is served through the user's Caddy reverse proxy; a long token is awkward to type and share, a password can be changed without touching scripts |
+| 2026-12-02 (user decision; amends 2026-11-18 "hosted providers removed"): the profile build may use Claude Haiku / Sonnet 5.5 when the operator picks it on the Profile screen (separate from the suggestion model, local by default, same daily budget, structured output on the unchanged prompts and pipeline; one build = one model, no mid-build fallback) | analysis on the shared GPU takes tens of minutes; with consent of both people, Claude finishes in minutes and is not paused by live conversations |
+| 2026-12-02: sessions can be deleted from the history list (per row, or several selected), not only from a session's detail page; same confirmed erase (`DELETE /api/shared/{id}?confirm=erase`) | the user wanted to remove unwanted sessions directly |
 

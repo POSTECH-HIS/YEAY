@@ -60,8 +60,10 @@ unless the user asks.
 - Phones are paired once with a short-lived 6-digit code (`chat/devices.py`): only a hash of the device token is
   stored, tokens are revocable, wrong codes are rate-limited; the laptop logs in with an ID + password (`app/login.py`, operator session tokens) or uses the access token.
 - Conversation data is sensitive: STT, diarization and the profile build stay local (no external AI APIs for audio);
-  the only exception (user decision 2026-11-30) is the operator's opt-in Claude choice for suggestions and reasons
-  (`app/llm_router.py`, local by default, daily budget); never widen it without the user; no raw audio stored; committed transcripts and recommendations live only in the private session
+  the only exceptions are the operator's opt-in Claude choices, each local by default and under one daily budget:
+  suggestions and reasons (user decision 2026-11-30, `app/llm_router.py`) and the interest-profile build (user decision
+  2026-12-02, `profile_choice`, `profiler/claude_llm.py`: watch-history titles / channel names go to Anthropic);
+  never widen it without the user; no raw audio stored; committed transcripts and recommendations live only in the private session
   database (`backend/data/topicflow.db`, 0600; erasable per session); never log transcript text; speaker embeddings stay in memory,
   per session, never persisted or used across sessions; microphone starts only by explicit user action.
 - Sessions are durable and created only by the explicit "새 세션"; never create a session implicitly (page load,

@@ -128,6 +128,24 @@ pre-existing warning. Screens at 1440 px and 390 px, light and dark, overview + 
 
 Backend and golden replay unchanged by this round (no backend file changed).
 
+## 3j. Results of the 2026-12-02 round (delete sessions from the list, optional Claude for the profile build)
+
+* Implemented: history list checkboxes + per-row / selected delete (`SessionHistory.tsx`, operator only, confirmed);
+  `profiler/claude_llm.py` (`ClaudeInterestLLM`, structured output, priced into the shared daily ledger, budget stop),
+  router `profile_choice` + `PUT /api/llm {profile_choice}`, `ProfileEngine.external_model/external_factory`, profile
+  screen "분석 모델" chooser with the data-sharing notice; `engine.external` in `/api/usermodel`.
+* Automatically tested: `tests/test_profile_claude.py` (8: parsing / pricing, error mapping incl. `claude_budget` /
+  `claude_unavailable`, budget stops before a call, cancel, separate choice, engine selection, route);
+  `test_usermodel` updated for `engine.external`. Backend unit suite 402 passed; frontend 68 passed, `tsc -b`, lint
+  (one existing warning), build OK.
+* Manually verified: real Anthropic API, Claude Haiku 5.5, effort low, synthetic titles only: all 9 profiler output
+  schemas accepted and parsed (`LLMInterestList`, `LLMCandidateList`, `LLMDescription`, `LLMCategory`,
+  `LLMPersonKind`, `LLMCulture`, `LLMAliases`, `LLMTopicSupport`, `LLMSameEntity`), 1.9-4.0 s per call, 9 calls
+  $0.0017. Test server :8001 (own DB): ending + erasing an ended and the active session → 204, list empty, no active
+  session; `profile_choice=claude-haiku` → `/api/usermodel` engine `claude-haiku-5-5`, `external: true`.
+* Not yet verified: a full profile build on Claude with real data (needs the two people's consent; quality vs.
+  qwen3:8b not compared), the list delete in a browser.
+
 ## 3i. Results of the 2026-12-01 operator login (ID + password instead of the access token)
 
 * Implemented: `app/login.py` (scrypt hash, `python -m app.login`), `POST /api/auth/login|logout`, operator sessions in
