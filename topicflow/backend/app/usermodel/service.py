@@ -25,6 +25,7 @@ from typing import Any
 
 
 from ..profile.store import ProfileLibrary
+from ..profiler.claude_llm import ClaudeBudgetExceeded, ClaudeInterestLLM
 from ..profiler.adapter import ENGINE, apply_descriptions, build_user_model, event_rows
 from ..profiler.filtering import FilterConfig
 from ..profiler.llm import (Cancelled, InferenceError, InterestLLM, InvalidOutput, LLMUnavailable, OllamaInterestLLM,
@@ -44,6 +45,8 @@ log = logging.getLogger("topicflow.usermodel")
 CACHE_DIR = "profiler_cache"
 MAX_ACCOUNT_RECORDS = 30_000
 ERRORS = {
+    "claude_budget": "오늘 Claude 사용 한도에 도달해 분석을 멈췄어요. 마지막으로 완성된 프로필은 그대로예요. 내일 다시 하거나 분석 모델을 로컬로 바꿔 다시 분석해 주세요.",
+    "claude_unavailable": "Claude 분석 모델에 연결하지 못했어요. API 키와 네트워크를 확인하거나 분석 모델을 로컬로 바꿔 주세요.",
     "llm_unavailable": "분석 모델(Ollama)에 연결하지 못했어요. 모델 서버가 켜져 있는지 확인한 뒤 다시 분석해 주세요.",
     "no_items": "분석할 기록이 없어요. 분석 기간 안의 시청 기록이 있는지 확인해 주세요.",
     "output_capped": "모델 답이 길이 한도를 넘었고, 나눠서 다시 물어도 끝나지 않았어요. 이미 받은 답은 저장돼 있어요.",
@@ -91,6 +94,13 @@ class ProfileEngine:
     period: FilterConfig = field(default_factory=FilterConfig)
     concurrency: int = 1  # model calls in flight at once (config PROFILE_LLM_CONCURRENCY)
     llm_factory: Callable[[threading.Event], InterestLLM] | None = None  # tests inject a fake model
+    # Optional Claude (app/llm_router.py profile_choice): external_model() -> the Claude model a build should use now
+    # (None = local); external_factory(model, cancel, activity) -> its client (profiler/claude_llm.py)
+    external_model: Callable[[], str | None] | None = None
+    external_factory: Callable[..., InterestLLM] | None = None
+
+    def current_model(self) -> str:
+        return (self.external_model() if self.external_model else None) or self.model
 
     @classmethod
     def from_settings(cls, settings) -> "ProfileEngine":
@@ -102,6 +112,9 @@ class ProfileEngine:
     def llm(self, cancel: threading.Event, activity: Callable[[int], None] | None = None) -> InterestLLM:
         if self.llm_factory is not None:
             return self.llm_factory(cancel)
+        external = self.external_model() if self.external_model else None
+        if external and self.external_factory is not None:
+            return self.external_factory(external, cancel, activity)
         return OllamaInterestLLM(self.base_url, self.model, timeout=self.timeout_s, cancel=cancel,
                                  concurrency=self.concurrency, activity=activity)
 
@@ -179,8 +192,10 @@ class ScheduledLLM:
 
 
 def _error_code(exc: BaseException) -> str:
+    if isinstance(exc, ClaudeBudgetExceeded):
+        return "claude_budget"
     if isinstance(exc, LLMUnavailable):
-        return "llm_unavailable"
+        return "claude_unavailable" if str(exc).startswith("claude") else "llm_unavailable"
     if isinstance(exc, OutputCapped):
         return "output_capped"
     if isinstance(exc, InvalidOutput):
@@ -317,7 +332,8 @@ class UserModelService:
                 "account_records": len(store.account_records()) if store else 0,
             },
             "live_conversation": self.live_conversation(),
-            "engine": {"name": ENGINE, "model": self.engine.model if self.engine else None,
+            "engine": {"name": ENGINE, "model": self.engine.current_model() if self.engine else None,
+                       "external": bool(self.engine and self.engine.current_model() != self.engine.model),
                        "period": [str(self.engine.period.start), str(self.engine.period.end)] if self.engine else None},
             "min_confidence": conf.MIN_CONFIDENCE_FOR_RECOMMENDATION,
         }
@@ -422,7 +438,12 @@ class UserModelService:
             rows, accounts = store.watch_events(), store.account_records()
             takeout = store.takeout_summary() or {}
             takeout_at = datetime.fromisoformat(takeout["uploaded_at"]) if takeout.get("uploaded_at") else None
-            llm = ScheduledLLM(self.engine.llm(cancel, activity=tracker.tokens), tracker, self.live_conversation, cancel, lock)
+            inner = self.engine.llm(cancel, activity=tracker.tokens)
+            if isinstance(inner, ClaudeInterestLLM):
+                # Claude runs off this server: no GPU to share with a live conversation, no local endpoint to lock
+                llm = ScheduledLLM(inner, tracker, lambda: False, cancel, None)
+            else:
+                llm = ScheduledLLM(inner, tracker, self.live_conversation, cancel, lock)
             cache_dir = self.library.store(slot).dir / CACHE_DIR
             pending: dict[str, PendingDescription] = {}
             model, evidence = await asyncio.to_thread(

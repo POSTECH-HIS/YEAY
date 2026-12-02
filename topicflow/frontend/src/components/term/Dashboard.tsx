@@ -184,7 +184,7 @@ function ModelChoice({ version }: { version: number }) {
             onClick={() => void pick(c.id)}>{c.label}</button>
         ))}
       </div>
-      {current?.external && <p className="tr__hint"><B ko="이 모델을 고르면 최근 대화 발화와 쓰인 관심사·채널 이름이 Anthropic으로 전송돼요. 관심사 프로필 분석은 계속 로컬에서만 해요." en="With this model, recent turns and the interest / channel names used are sent to Anthropic. Profile analysis stays local." /></p>}
+      {current?.external && <p className="tr__hint"><B ko="이 모델을 고르면 최근 대화 발화와 쓰인 관심사·채널 이름이 Anthropic으로 전송돼요. 관심사 프로필 분석 모델은 프로필 화면에서 따로 골라요." en="With this model, recent turns and the interest / channel names used are sent to Anthropic. The profile analysis model is chosen separately on the Profile screen." /></p>}
       {st.claude_configured
         ? <p className="tr__hint"><Tx>{bi(
           `오늘 Claude 사용 ${spent} / 한도 ${budget} · ${calls}회${st.over_budget ? ' · 한도 도달: 로컬로 답해요' : ''}`,
@@ -464,7 +464,7 @@ export function Dashboard({ route, go, health }: { route: TermRoute; go: (h: str
           {route.id
             ? <SessionDetail id={route.id} viewer="operator" onBack={() => nav({ tab: 'history', id: null })} onChanged={() => { setHistoryKey((k) => k + 1); void active.check() }}
                 />
-            : <SessionList view="operator" refreshKey={historyKey} onOpen={(id) => nav({ tab: 'history', id })}
+            : <SessionList view="operator" refreshKey={historyKey} onChanged={() => void active.check()} onOpen={(id) => nav({ tab: 'history', id })}
                 onResume={(id) => void active.resume(id).then((ok) => { if (ok) { setHistoryKey((k) => k + 1); nav({ tab: 'live', id: null }) } })} />}
         </main>
       )}

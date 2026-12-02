@@ -1,8 +1,8 @@
 """Local LLM client for interest inference (Ollama on this server only).
 
-Ported from feat/interest-profiler (`inference/client.py`). The hosted providers (OpenAI, Anthropic) of the original
-were removed on purpose: YouTube titles are personal data and every model call of this project stays on the lab
-server (CLAUDE.md, docs/ARCHITECTURE.md §8). The pipeline depends on the `InterestLLM` protocol, so tests use a fake.
+Ported from feat/interest-profiler (`inference/client.py`). This is the default: YouTube titles are personal data and
+stay on the lab server. Since 2026-12-02 the operator may pick Claude instead (profiler/claude_llm.py, opt-in, see
+docs/ARCHITECTURE.md §8). The pipeline depends on the `InterestLLM` protocol, so tests use a fake.
 
 Talks to Ollama's /api/chat with httpx (synchronous: the pipeline runs in a worker thread, see usermodel/service.py)
 instead of the `ollama` package, so the backend needs no extra dependency.

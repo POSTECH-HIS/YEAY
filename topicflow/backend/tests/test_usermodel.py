@@ -480,7 +480,7 @@ def test_api_flow_and_access_rules(tmp_path):
         assert r.status_code == 202 and r.json()["takeout"]["kept"] == 19
         state = wait_done(client)
         assert state["model"]["interests"] and state["inputs"]["takeout"]["stored_events"] == 19
-        assert state["engine"] == {"name": "profiler-v1", "model": "fake-8b", "period": ["2026-07-13", "2026-10-13"]}
+        assert state["engine"] == {"name": "profiler-v1", "model": "fake-8b", "external": False, "period": ["2026-07-13", "2026-10-13"]}
         iid = state["model"]["interests"][0]["interest_id"]
         ev = client.get(f"/api/usermodel/interests/{iid}/evidence", headers=AUTH).json()["evidence"]
         assert ev and all(e["kind"] in ("channel", "artist", "video") for e in ev)

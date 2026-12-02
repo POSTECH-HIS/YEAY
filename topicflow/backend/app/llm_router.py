@@ -4,8 +4,9 @@
   claude-haiku   Claude Haiku 5.5  ($0.10 / $0.50 per 1M input / output tokens, prompts up to 100K)
   claude-sonnet  Claude Sonnet 5.5 ($2 / $10)
 
-Scope (user decision): only the topic suggestions and their reasons (topics/recommender.py, topics/rationale.py) go
-through here. The interest-profile build keeps its own local client (profiler/llm.py) and never reaches Claude.
+Scope (user decision): the topic suggestions and their reasons (topics/recommender.py, topics/rationale.py) go
+through here. Since 2026-12-02 the interest-profile build has its own, separate choice (`profile_choice`, local by
+default): a Claude choice there makes the build use profiler/claude_llm.py; the local build keeps profiler/llm.py.
 
 Privacy: with a Claude choice, the recent conversation turns, the offered interest names and (for reasons) channel /
 artist names of their evidence are sent to Anthropic. The dashboard says so next to the choice.
@@ -45,6 +46,7 @@ CHOICES: dict[str, Choice] = {c.id: c for c in (
 DEFAULT_CHOICE = "local"
 STATE_CHOICE = "llm_choice"
 STATE_SPEND = "claude_spend"
+STATE_PROFILE_CHOICE = "profile_llm_choice"  # the interest-profile build's model (separate from suggestions)
 
 # JSON-schema keywords the structured-output format does not take; pydantic still checks them on our side.
 _UNSUPPORTED = {"minLength", "maxLength", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf",
@@ -186,6 +188,30 @@ class RoutingClient:
             raise ClaudeNotConfigured()
         self.db.set_state(STATE_CHOICE, choice)
 
+    def profile_choice(self) -> str:
+        c = self.db.get_state(STATE_PROFILE_CHOICE) or DEFAULT_CHOICE
+        return c if c in CHOICES else DEFAULT_CHOICE
+
+    def set_profile_choice(self, choice: str) -> None:
+        if choice not in CHOICES:
+            raise ValueError(choice)
+        if CHOICES[choice].model and self.claude is None:
+            raise ClaudeNotConfigured()
+        self.db.set_state(STATE_PROFILE_CHOICE, choice)
+
+    def profile_model(self) -> str | None:
+        """The Claude model a profile build should use now, or None for the local model."""
+        c = CHOICES[self.profile_choice()]
+        return c.model if c.model and self.claude is not None else None
+
+    def charge_model(self, model: str, usage: dict) -> float:
+        """Price and record one Claude call made outside this router (the profile build)."""
+        choice = next(c for c in CHOICES.values() if c.model == model)
+        return self._charge(choice, usage)
+
+    def over_budget(self) -> bool:
+        return self.ledger.spent()["usd"] >= self.budget_usd
+
     @property
     def model(self) -> str:
         """The model the next call is meant for (logs; the real one of the last call is last_model)."""
@@ -200,6 +226,7 @@ class RoutingClient:
         spent = self.ledger.spent()
         return {
             "choice": self.choice(),
+            "profile_choice": self.profile_choice(),
             "choices": [{"id": c.id, "label": c.label, "model": c.model or self.local.model, "external": c.model is not None,
                          "price_in": c.price_in, "price_out": c.price_out,
                          "available": c.model is None or self.claude is not None} for c in CHOICES.values()],

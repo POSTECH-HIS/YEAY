@@ -59,6 +59,7 @@ export interface LlmChoice { id: string; label: string; model: string; external:
 export interface LlmStatus {
   routed: boolean
   choice: string
+  profile_choice?: string // the interest-profile analysis (separate from suggestions)
   choices: LlmChoice[]
   claude_configured: boolean
   budget_usd?: number
@@ -420,7 +421,7 @@ export interface UserModelState {
   model: UserModel | null
   legacy_model: boolean
   inputs: { takeout: TakeoutSummary | null; account_records: number }
-  engine: { name: string; model: string | null; period: string[] | null }
+  engine: { name: string; model: string | null; external?: boolean; period: string[] | null }
   live_conversation?: boolean
   min_confidence: number
   takeout?: TakeoutSummary
@@ -660,6 +661,7 @@ export const api = {
   sharedStudy: (id: string) => request<StudySummary>('GET', `/shared/${encodeURIComponent(id)}/study`),
   llmStatus: () => request<LlmStatus>('GET', '/llm'),
   setLlm: (choice: string) => request<LlmStatus>('PUT', '/llm', { choice }),
+  setProfileLlm: (profile_choice: string) => request<LlmStatus>('PUT', '/llm', { profile_choice }),
 
   // YouTube account connection (OAuth, youtube.readonly); secrets and tokens stay on the server
   youtubeConfig: () => request<YouTubeConfig>('GET', '/oauth/youtube/config'),

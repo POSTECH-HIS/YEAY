@@ -10,6 +10,7 @@ import { Fragment, useEffect, useMemo, useState, type ChangeEvent } from 'react'
 import type { ConfirmSpec } from '../ConfirmDialog'
 import { useConfirm } from '../../hooks/useConfirm'
 import { AnalysisPanel } from './AnalysisPanel'
+import { AnalysisModelChoice } from './AnalysisModelChoice'
 import { ValidationButtons } from './ProfileValidation'
 import { YouTubeConnect } from './YouTubeConnect'
 import { InterestUniverse } from './InterestUniverse'
@@ -379,14 +380,18 @@ function DataView({ state, ops, ask }: { state: UserModelState; ops: Ops; ask: A
           onRebuild={() => void ask({
             title: model ? bi('다시 분석할까요?', 'Analyse again?') : bi('분석을 시작할까요?', 'Start the analysis?'),
             confirm: model ? bi('다시 분석', 'Analyse again') : bi('분석 시작', 'Start analysis'),
-            body: <Tx>{bi(`서버의 로컬 모델(${state.engine.model ?? '—'})이 저장된 시청 기록${state.inputs.account_records ? '과 계정 기록' : ''}을 읽고 관심사를 찾아요. 이 서버에서는 수십 분 걸릴 수 있고, 창을 닫아도 계속돼요.`,
-              `The server's local model (${state.engine.model ?? '—'}) reads the saved watch history${state.inputs.account_records ? ' and account records' : ''} and finds interests. On this server it can take tens of minutes, and it continues if you close the window.`)}</Tx>,
+            body: <Tx>{state.engine.external
+              ? bi(`Claude(${state.engine.model ?? '—'})가 저장된 시청 기록${state.inputs.account_records ? '과 계정 기록' : ''}을 읽고 관심사를 찾아요. 영상 제목·채널 이름이 Anthropic으로 전송되고 비용이 들어요. 창을 닫아도 계속돼요.`,
+                `Claude (${state.engine.model ?? '—'}) reads the saved watch history${state.inputs.account_records ? ' and account records' : ''} and finds interests. Video titles and channel names are sent to Anthropic, and it costs money. It continues if you close the window.`)
+              : bi(`서버의 로컬 모델(${state.engine.model ?? '—'})이 저장된 시청 기록${state.inputs.account_records ? '과 계정 기록' : ''}을 읽고 관심사를 찾아요. 이 서버에서는 수십 분 걸릴 수 있고, 창을 닫아도 계속돼요.`,
+                `The server's local model (${state.engine.model ?? '—'}) reads the saved watch history${state.inputs.account_records ? ' and account records' : ''} and finds interests. On this server it can take tens of minutes, and it continues if you close the window.`)}</Tx>,
             keeps: model ? [bi(`지금 프로필 v${model.revision} (새 분석이 끝날 때까지 쓰이고, 버전 기록에 남아요)`, `Current profile v${model.revision} (used until the new analysis ends, kept in Versions)`),
               bi('내 답·이름 수정·삭제한 관심사', 'Answers, renames and deleted interests')] : undefined,
           }).then((ok) => ok && void ops.rebuild())} />
 
         <section className="pf-sect" aria-labelledby="src-title">
           <h3 id="src-title"><B ko="분석하는 데이터" en="Data analysed" /></h3>
+          <AnalysisModelChoice disabled={running} onChanged={() => void ops.refresh()} />
           <div className="pf-src">
             <div className="pf-src__head">
               <b><B ko="Google Takeout 시청 기록" en="Google Takeout watch history" /></b>

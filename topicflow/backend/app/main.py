@@ -62,7 +62,8 @@ def _oauth_client(settings: Settings) -> ClientConfig | None:
 class LlmChoiceIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    choice: Literal[tuple(CHOICES)]  # type: ignore[valid-type]
+    choice: Literal[tuple(CHOICES)] | None = None  # type: ignore[valid-type]  # suggestions and reasons
+    profile_choice: Literal[tuple(CHOICES)] | None = None  # type: ignore[valid-type]  # the interest-profile build
 
 
 def create_app(
@@ -226,6 +227,23 @@ def create_app(
     routed = router or getattr(getattr(service, "recommender", None), "client", None)
     routed = routed if isinstance(routed, RoutingClient) else None
     app.state.llm = routed
+    engine = getattr(usermodel, "engine", None)
+    if routed is not None and routed.claude is not None and engine is not None and engine.llm_factory is None:
+        # the profile build may use Claude too, by its own choice (profile_choice; profiler/claude_llm.py)
+        import anthropic
+
+        from .profiler.claude_llm import ClaudeInterestLLM
+
+        sync_claude = anthropic.Anthropic(api_key=settings.claude_api_key, base_url=settings.claude_base_url,
+                                          timeout=settings.profile_llm_timeout_s, max_retries=2)
+
+        def external_factory(model: str, cancel, activity):
+            return ClaudeInterestLLM(sync_claude, model, effort=settings.claude_effort,
+                                     charge=lambda usage: routed.charge_model(model, usage),
+                                     over_budget=routed.over_budget, cancel=cancel, activity=activity)
+
+        engine.external_model = routed.profile_model
+        engine.external_factory = external_factory
 
     @app.get("/api/llm")
     async def llm_status() -> dict:
@@ -238,10 +256,13 @@ def create_app(
         if routed is None:
             return JSONResponse({"detail": "llm_not_routed"}, status_code=409)
         try:
-            routed.set_choice(body.choice)
+            if body.choice is not None:
+                routed.set_choice(body.choice)
+            if body.profile_choice is not None:
+                routed.set_profile_choice(body.profile_choice)
         except ClaudeNotConfigured:
             return JSONResponse({"detail": "claude_not_configured"}, status_code=409)
-        logger.info("llm choice: %s", body.choice)
+        logger.info("llm choice: suggestions=%s profile=%s", routed.choice(), routed.profile_choice())
         return {**routed.status(), "routed": True}
 
     add_shared_routes(app, service, usermodel, settings, bridge, voice, devices)
