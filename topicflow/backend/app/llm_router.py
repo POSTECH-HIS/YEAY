@@ -106,6 +106,12 @@ def _cut_words(text: str, limit: int) -> str:
     return cut.rstrip(" ,·-")
 
 
+def prompt_tokens_upper(chars: int) -> int:
+    """A generous upper bound of the input tokens of a prompt of `chars` characters (English runs ~4 characters per token,
+    Korean ~1-1.5 tokens per character; message framing added). Only used to reserve budget, never billed."""
+    return 2 * chars + 200
+
+
 def cost_usd(choice: Choice, usage: dict[str, int]) -> float:
     """Price of one call. Cache writes / reads are priced like input here (no prompt caching is requested)."""
     inp = usage.get("input_tokens", 0) + usage.get("cache_creation_input_tokens", 0) + usage.get("cache_read_input_tokens", 0)
@@ -119,7 +125,8 @@ class SpendLedger:
         self.db = db
         self.today = today
         # add() is a read-modify-write; the Claude profile build charges from several threads at once
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
+        self._reserved = 0.0  # in memory: what calls in flight may still cost (reserve / release)
 
     def _load(self) -> dict:
         try:
@@ -131,7 +138,23 @@ class SpendLedger:
         return row
 
     def spent(self) -> dict:
-        return self._load()
+        """Today's charged spend plus `reserved_usd`: what calls still in flight may cost at most."""
+        with self._lock:
+            return {**self._load(), "reserved_usd": round(self._reserved, 6)}
+
+    def reserve(self, usd: float, budget_usd: float) -> bool:
+        """Hold the most a call can cost before it starts; False (nothing held) when today's charges plus what calls
+        in flight have held would pass the budget. Parallel calls cannot overshoot the daily cap this way."""
+        with self._lock:
+            if self._load()["usd"] + self._reserved + usd > budget_usd:
+                return False
+            self._reserved += usd
+            return True
+
+    def release(self, usd: float) -> None:
+        """Give back a reservation once its call has been charged (or failed without an answer)."""
+        with self._lock:
+            self._reserved = max(0.0, self._reserved - usd)
 
     def add(self, usd: float, usage: dict[str, int]) -> None:
         with self._lock:
@@ -258,6 +281,13 @@ class RoutingClient:
     def over_budget(self) -> bool:
         return self.ledger.spent()["usd"] >= self.budget_usd
 
+    def reserve_model(self, model: str, input_chars: int, max_tokens: int) -> float | None:
+        """Reserve the most one Claude call can cost (prompt_tokens_upper(input_chars) in, max_tokens out); the amount,
+        or None when it does not fit in today's budget. Release it with ledger.release() after charging."""
+        choice = next(c for c in CHOICES.values() if c.model == model)
+        est = cost_usd(choice, {"input_tokens": prompt_tokens_upper(input_chars), "output_tokens": max_tokens})
+        return est if self.ledger.reserve(est, self.budget_usd) else None
+
     @property
     def model(self) -> str:
         """The model the next call is meant for (logs; the real one of the last call is last_model)."""
@@ -296,7 +326,8 @@ class RoutingClient:
         if choice.model:
             if self.claude is None:
                 fallback = "not_configured"
-            elif self.ledger.spent()["usd"] >= self.budget_usd:
+            elif (held := self.reserve_model(choice.model, sum(len(m["content"]) for m in messages) + len(json.dumps(schema)),
+                                             self.claude.max_tokens)) is None:
                 fallback = "budget"
             else:
                 try:
@@ -307,6 +338,9 @@ class RoutingClient:
                     fallback = exc.error_type
                 else:
                     usd = self._charge(choice, usage)
+                finally:
+                    self.ledger.release(held)
+                if fallback is None:
                     self.last = RouteInfo(choice.id, choice.model, usd, None, 1)
                     return content, {"prompt_tokens": usage["input_tokens"], "output_tokens": usage["output_tokens"],
                                      "usd": usd, "model": choice.model}

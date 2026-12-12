@@ -113,11 +113,16 @@ def test_claude_round_is_priced_and_counted():
     assert r.last.model == "claude-haiku-5-5" and r.last.fallback is None
 
 
+def _worst(chars=1 + 2, max_tokens=4000):  # the most one call of the tests below can cost ("U" + "{}")
+    from app.llm_router import prompt_tokens_upper
+    return cost_usd(CHOICES["claude-haiku"], {"input_tokens": prompt_tokens_upper(chars), "output_tokens": max_tokens})
+
+
 def test_budget_reached_falls_back_to_local():
-    r, sdk, local = router(reply(GOOD), reply(GOOD), budget=0.0005)
+    one = cost_usd(CHOICES["claude-haiku"], {"input_tokens": 3000, "output_tokens": 500})
+    r, sdk, local = router(reply(GOOD), reply(GOOD), budget=_worst() + one / 2)  # room for one call, not two
     asyncio.run(r.chat_json([{"role": "user", "content": "U"}], {}))
-    assert r.status()["over_budget"]
-    asyncio.run(r.chat_json([{"role": "user", "content": "U"}], {}))
+    asyncio.run(r.chat_json([{"role": "user", "content": "U"}], {}))  # what is left cannot pay the most a call can cost
     assert len(sdk.messages.calls) == 1 and len(local.requests) == 1 and r.last.fallback == "budget"
     assert r.last.model == local.model
 
@@ -284,3 +289,36 @@ def test_long_strings_are_cut_at_a_word_boundary():
     assert _cut_words("여행지에서 아침마다 달리며 도시 구경하는 법과 코스 고르는 요령", 20) == "여행지에서 아침마다 달리며 도시"
     assert _cut_words("짧은 주제", 20) == "짧은 주제"
     assert _cut_words("띄어쓰기없는아주긴주제입니다정말로길어요", 10) == "띄어쓰기없는아주긴주"  # no space: plain cut
+
+
+def test_a_call_that_could_pass_the_budget_does_not_start():
+    r, sdk, local = router(reply(GOOD), budget=_worst() * 0.9)
+    asyncio.run(r.chat_json([{"role": "user", "content": "U"}], {}))
+    assert sdk.messages.calls == [] and r.last.fallback == "budget" and r.ledger.spent()["usd"] == 0
+
+
+def test_parallel_calls_cannot_overshoot_the_daily_cap():
+    class SlowMessages(FakeMessages):
+        async def create(self, **kw):
+            await asyncio.sleep(0.05)  # both calls are in flight at the same time
+            return await super().create(**kw)
+
+    r, sdk, local = router(budget=_worst() * 1.5)  # room for one call in flight
+    sdk.messages = SlowMessages([reply(GOOD), reply(GOOD)])
+
+    async def both():
+        return await asyncio.gather(*(r.chat_json([{"role": "user", "content": "U"}], {}) for _ in range(2)))
+
+    asyncio.run(both())
+    assert len(sdk.messages.calls) == 1 and len(local.requests) == 1  # the second fell back instead of overshooting
+    assert r.ledger.spent()["reserved_usd"] == 0  # reservations given back
+
+
+def test_a_failed_call_gives_its_reservation_back():
+    import anthropic
+    import httpx2
+
+    req = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+    r, sdk, local = router(anthropic.APIConnectionError(request=req), budget=_worst() * 1.5)
+    asyncio.run(r.chat_json([{"role": "user", "content": "U"}], {}))
+    assert r.last.fallback == "llm_unavailable" and r.ledger.spent() == {**r.ledger.spent(), "usd": 0, "reserved_usd": 0}

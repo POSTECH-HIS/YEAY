@@ -127,3 +127,27 @@ def test_route_sets_the_profile_choice(tmp_path):
     s = api.put("/api/llm", json={"profile_choice": "claude-sonnet"}).json()
     assert s["profile_choice"] == "claude-sonnet" and s["choice"] == "local"
     assert api.put("/api/llm", json={"profile_choice": "gpt"}).status_code == 422
+
+
+def test_parallel_build_calls_reserve_budget_before_they_start():
+    from app.chat.db import SessionDB
+    from app.llm_router import SpendLedger
+
+    ledger = SpendLedger(SessionDB(":memory:"))
+    held = []
+
+    def reserve(chars, max_tokens):
+        usd = 0.02
+        if ledger.reserve(usd, 0.03):  # room for one call in flight
+            held.append(usd)
+            return usd
+        return None
+
+    sdk = client(reply({"reason": "r", "name": "러닝"}))
+    first = ClaudeInterestLLM(sdk, "claude-haiku-5-5", reserve=reserve, release=ledger.release, charge=lambda u: 0.0)
+    ledger.reserve(0.02, 0.03)  # another call of the build is in flight
+    with pytest.raises(ClaudeBudgetExceeded):
+        first.infer("s", "u", Pick)
+    assert sdk.messages.calls == []
+    ledger.release(0.02)
+    assert first.infer("s", "u", Pick).name == "러닝" and ledger.spent()["reserved_usd"] == 0

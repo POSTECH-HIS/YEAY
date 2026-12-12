@@ -13,6 +13,7 @@ one profile is answered by one model.
 """
 from __future__ import annotations
 
+import json
 import threading
 from collections import Counter
 from typing import Callable
@@ -31,6 +32,7 @@ class ClaudeBudgetExceeded(LLMUnavailable):
 class ClaudeInterestLLM:
     def __init__(self, client, model: str, *, effort: str = "low", max_tokens: int = 16000,
                  charge: Callable[[dict], float] | None = None, over_budget: Callable[[], bool] = lambda: False,
+                 reserve: Callable[[int, int], float | None] | None = None, release: Callable[[float], None] | None = None,
                  cancel: threading.Event | None = None, concurrency: int = 4, activity=None):
         self._client = client  # anthropic.Anthropic (synchronous: the pipeline runs in a worker thread)
         self.model_id = model
@@ -38,6 +40,7 @@ class ClaudeInterestLLM:
         self.max_tokens = max_tokens
         self._charge = charge
         self._over_budget = over_budget
+        self._reserve, self._release = reserve, release  # hold the most a call can cost while it runs (parallel calls)
         self.cancel = cancel or threading.Event()
         self.concurrency = max(1, concurrency)  # Anthropic serves calls in parallel; the pipeline's map uses this
         self.activity = activity
@@ -53,12 +56,24 @@ class ClaudeInterestLLM:
         return self.model_id  # cached answers are kept per model: a local build never reuses Claude's and vice versa
 
     def infer(self, system: str, user: str, schema: type[BaseModel] = LLMInterestList) -> BaseModel:
-        import anthropic
-
         if self.cancel.is_set():
             raise Cancelled("cancelled")
         if self._over_budget():
             raise ClaudeBudgetExceeded("claude_budget")
+        held = 0.0
+        if self._reserve is not None:
+            held = self._reserve(len(system) + len(user) + len(json.dumps(schema.model_json_schema())), self.max_tokens)
+            if held is None:
+                raise ClaudeBudgetExceeded("claude_budget")
+        try:
+            return self._call(system, user, schema)
+        finally:
+            if held and self._release is not None:
+                self._release(held)
+
+    def _call(self, system: str, user: str, schema: type[BaseModel]) -> BaseModel:
+        import anthropic
+
         try:
             response = self._client.messages.create(
                 model=self.model_id, max_tokens=self.max_tokens, system=system,

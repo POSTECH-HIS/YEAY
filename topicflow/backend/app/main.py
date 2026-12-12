@@ -241,7 +241,9 @@ def create_app(
         def external_factory(model: str, cancel, activity):
             return ClaudeInterestLLM(sync_claude, model, effort=settings.claude_effort,
                                      charge=lambda usage: routed.charge_model(model, usage),
-                                     over_budget=routed.over_budget, cancel=cancel, activity=activity)
+                                     over_budget=routed.over_budget, cancel=cancel, activity=activity,
+                                     reserve=lambda chars, max_tokens: routed.reserve_model(model, chars, max_tokens),
+                                     release=routed.ledger.release)
 
         engine.external_model = routed.profile_model
         engine.external_factory = external_factory
