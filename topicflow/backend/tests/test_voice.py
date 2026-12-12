@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from app.chat.service import ConversationService
 from app.chat.session_store import SessionStore
 from app.main import create_app
-from app.voice.bus import UtteranceBus, text_utterance
+from app.voice.bus import UtteranceBus
 from app.voice.protocol import SessionStart, UtteranceEvent
 from app.voice.scheduler import SttScheduler
 from app.voice.service import LiveVoiceService
@@ -22,6 +22,11 @@ from app.voice.session import MAX_QUEUED_MS, LiveVoiceSession
 from app.voice.stt import SttResult, is_hallucination, trim_tail_repetition
 from app.voice.vad import WINDOW_SAMPLES, SpeechEnd, SpeechStart, VadConfig, VadSegmenter
 from tests.conftest import make_settings
+
+
+def text_utterance(session_id: str, utterance_id: str, text: str, language: str | None = None, speaker: str | None = None) -> UtteranceEvent:
+    """An utterance event from typed text instead of the microphone."""
+    return UtteranceEvent(session_id=session_id, utterance_id=utterance_id, text=text, language=language, source="text", speaker=speaker)
 
 SR = 16000
 

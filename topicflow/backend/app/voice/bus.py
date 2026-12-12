@@ -58,8 +58,3 @@ class UtteranceBus:
     async def drain(self) -> None:
         if self._tasks:
             await asyncio.gather(*self._tasks, return_exceptions=True)
-
-
-def text_utterance(session_id: str, utterance_id: str, text: str, language: str | None = None, speaker: str | None = None) -> UtteranceEvent:
-    """The same event, produced from typed/simulated conversation instead of the microphone."""
-    return UtteranceEvent(session_id=session_id, utterance_id=utterance_id, text=text, language=language, source="text", speaker=speaker)

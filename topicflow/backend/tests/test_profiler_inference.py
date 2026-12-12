@@ -72,10 +72,10 @@ def test_inputs_assign_ids_and_lookup():
     assert min_.lookup["a1"].label == "Artist"
 
 
-def test_fingerprint_stable():
+def test_prepared_input_is_stable():
     a = build_music_input(aggregate_music(EVENTS))
     b = build_music_input(aggregate_music(EVENTS))
-    assert a.fingerprint == b.fingerprint
+    assert a.text == b.text
 
 
 def test_pipeline_resolves_evidence_and_drops_hallucinated(tmp_path):

@@ -99,7 +99,6 @@ class LiveVoiceSession:
         self.id = session_id
         self.language = start.language or default_language
         self.vad_config = _merge_vad(default_vad, start.vad)
-        self.client_info = start.client.model_dump()
         self._vad_model = vad_model
         self._segmenter = VadSegmenter(self.vad_config)
         self._pending_vad: VadConfig | None = None

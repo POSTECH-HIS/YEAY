@@ -135,7 +135,6 @@ class OllamaInterestLLM:
         # yield_to() -> True drops the call in flight (Preempted): set by the build's scheduler (live conversation)
         self.yield_to = None
         self.retries: Counter = Counter()  # per error kind: retried answers
-        self.last_usage = None
         self.calls = 0
         # per output schema: prompt/output tokens and Ollama's own timings (seconds), counts only: where a build's
         # time goes (prompt evaluation vs generation vs model (re)loads) without logging any content
@@ -204,7 +203,6 @@ class OllamaInterestLLM:
         if resp.get("error"):
             raise LLMUnavailable("ollama_error")
         prompt_tokens = resp.get("prompt_eval_count") or 0
-        self.last_usage = {"prompt_tokens": prompt_tokens, "output_tokens": resp.get("eval_count")}
         with self._usage_lock:
             self.calls += 1
             self._count_usage(schema.__name__, resp, prompt_tokens)

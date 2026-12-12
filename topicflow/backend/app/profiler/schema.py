@@ -77,7 +77,6 @@ Culture = Literal[
     "해당 없음", "K-pop", "한국 드라마·예능", "애니메이션·만화", "일본 대중문화(J-pop·일드)",
     "할리우드·미국 드라마", "팝송(영미권 음악)", "중화권 대중문화",
 ]
-CULTURES: tuple[str, ...] = Culture.__args__  # type: ignore[attr-defined]
 
 Confidence = Literal["low", "medium", "high"]
 Source = Literal["youtube", "youtube_music", "mixed"]  # mixed: Cultural Affinities roll-up over both
@@ -188,7 +187,7 @@ class Interest(BaseModel):
     name: str
     category: TopCategory
     sub_category: str  # fine label (CATEGORIES), or the genre for Cultural Affinities
-    culture: str | None = None  # culture sphere of a media interest (CULTURES), None if none
+    culture: str | None = None  # culture sphere of a media interest (Culture), None if none
     member_ids: list[str] = Field(default_factory=list)  # Cultural Affinities roll-up: the interests it groups
     aliases: list[str] = Field(default_factory=list)  # other spellings merged into this one ('IU' for '아이유')
     source: Source

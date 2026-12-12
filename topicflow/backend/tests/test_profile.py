@@ -90,7 +90,7 @@ def test_two_profiles_stored_separately_and_switchable(tmp_path):
         r = client.post(f"/api/profiles/{a_id}/activate", headers=AUTH).json()
         assert r["active_id"] == a_id and {i.canonical_name for i in um.model().interests} == a_names
         assert {p["name"]: p["has_profile"] for p in r["profiles"]} == {"사람 A": True, "사람 B": True}
-        assert um.active_name() == "사람 A"
+        assert um.slot_name(um.library.active_id()) == "사람 A"
 
         assert client.patch(f"/api/profiles/{b_id}", json={"name": "  친구\n B "}, headers=AUTH).json()["profiles"][1]["name"] == "친구 B"
         assert client.post("/api/profiles/deadbeef/activate", headers=AUTH).status_code == 404

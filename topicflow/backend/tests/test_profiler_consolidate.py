@@ -1,7 +1,12 @@
 """Ported from feat/interest-profiler (tests/test_consolidate.py, e3bbdc2): the interest profiler engine (app/profiler)."""
-from app.profiler.consolidate import consolidate, trim_evidence
+from app.profiler.consolidate import consolidate_detailed, trim_evidence
 from app.profiler.quality import grounding, is_generic, norm_name
 from app.profiler.schema import Evidence, LLMCandidate
+
+
+def consolidate(candidates, lookup, top_n=20):
+    """[(name, category, evidence_ids, confidence)], strongest first."""
+    return [(c.name, c.category, c.evidence_ids, c.confidence) for c in consolidate_detailed(candidates, lookup, top_n)]
 
 
 def ev(rid, label, days, detail=None):

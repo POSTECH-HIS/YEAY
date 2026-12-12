@@ -261,7 +261,7 @@ def test_a_recording_drops_the_call_in_flight_frees_the_model_and_asks_again_aft
 
 def test_claude_answers_cut_at_the_cap_fail_the_build_cleanly_and_keep_the_last_profile(tmp_path):
     from app.profiler.claude_llm import ClaudeInterestLLM
-    from tests.test_profile_claude import client, reply
+    from tests.test_profile_claude import reply
 
     svc, lib, _ = service(tmp_path)
 

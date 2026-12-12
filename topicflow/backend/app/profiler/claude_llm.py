@@ -48,7 +48,6 @@ class ClaudeInterestLLM:
         self.usage: dict[str, Counter] = {}
         self.calls = 0
         self.usd = 0.0
-        self.last_usage = None
         self._lock = threading.Lock()
 
     @property
@@ -95,7 +94,6 @@ class ClaudeInterestLLM:
         with self._lock:
             self.calls += 1
             self.usd += usd
-            self.last_usage = {"prompt_tokens": usage["input_tokens"], "output_tokens": usage["output_tokens"]}
             c = self.usage.setdefault(schema.__name__, Counter())
             c["calls"] += 1
             c["prompt_tokens"] += usage["input_tokens"]

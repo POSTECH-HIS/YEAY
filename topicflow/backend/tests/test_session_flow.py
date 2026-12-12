@@ -15,7 +15,7 @@ from app.main import create_app
 from app.topics.recommender import TopicRecommendationService
 from tests.conftest import make_settings
 from tests.persona_support import seed
-from tests.test_llm_router import FakeSDK, reply, router
+from tests.test_llm_router import reply, router
 from tests.test_persistence import boot
 from tests.test_recommendation import GOOD, FakeOllama
 from tests.test_shared import AUTH, CONVERSATION, PAIR_OUT, prompt_of

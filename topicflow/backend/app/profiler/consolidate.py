@@ -128,13 +128,6 @@ class Consolidated:
     merged: list[str] = field(default_factory=list)  # other candidate names merged into this one
 
 
-def consolidate(
-    candidates: list[LLMCandidate], lookup: dict[str, Evidence], top_n: int = 20
-) -> list[tuple[str, str, list[str], str]]:
-    """Returns [(name, category, evidence_ids, confidence)], strongest first."""
-    return [(c.name, c.category, c.evidence_ids, c.confidence) for c in consolidate_detailed(candidates, lookup, top_n)]
-
-
 def _select(ranked: list[Consolidated], top_n: int) -> list[Consolidated]:
     """Top N by support, then each top category claims up to RESERVED_PER_TOP slots for its best clusters,
     replacing the weakest clusters of the most represented category."""

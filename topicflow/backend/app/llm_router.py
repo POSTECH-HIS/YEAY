@@ -290,13 +290,9 @@ class RoutingClient:
 
     @property
     def model(self) -> str:
-        """The model the next call is meant for (logs; the real one of the last call is last_model)."""
+        """The model the next call is meant for (logs; the one the last call used is in `last`)."""
         c = CHOICES[self.choice()]
         return c.model if c.model and self.claude is not None else self.local.model
-
-    @property
-    def last_model(self) -> str | None:
-        return self.last.model if self.last else None
 
     def status(self) -> dict:
         spent = self.ledger.spent()

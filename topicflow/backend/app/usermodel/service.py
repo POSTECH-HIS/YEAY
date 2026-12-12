@@ -263,10 +263,6 @@ class UserModelService:
         store = self.store()
         return store.evidence(ids) if store and ids else []
 
-    def active_name(self) -> str | None:
-        active = self.library.active_id()
-        return self.slot_name(active) if active else None
-
     def slot_name(self, slot: str) -> str | None:
         return next((s["name"] for s in self.library.slots() if s["id"] == slot), None)
 

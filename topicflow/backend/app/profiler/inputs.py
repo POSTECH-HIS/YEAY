@@ -53,10 +53,6 @@ class PreparedInput:
                 parts.append(header + "\n" + "\n".join(line for _, line in rows))
         return "\n\n".join(parts)
 
-    @property
-    def fingerprint(self) -> str:
-        return hashlib.sha256(self.text.encode()).hexdigest()[:16]
-
     def chunks(self, size: int | None) -> list["PreparedInput"]:
         """Split into pieces of <= size items, keeping IDs and section headers."""
         rows = [(h, rid, line) for h, rs in self.sections for rid, line in rs]
