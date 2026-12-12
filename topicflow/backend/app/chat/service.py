@@ -126,12 +126,20 @@ class ConversationService:
                     meta: dict | None = None) -> Session:
         """Adds a turn without running a recommendation round (live voice: rounds run in the background,
         one at a time per session, so transcription never waits for the LLM)."""
+        return self._push_turn(session_id, speaker, text, source, meta, truncate=True)
+
+    def _push_turn(self, session_id: str, speaker: Speaker | str, text: str, source: TurnSource, meta: dict | None,
+                   truncate: bool) -> Session:
+        """Validates and appends one turn; every device sees it at once. Too long: truncated (`truncate`, a long
+        spoken utterance is kept, not dropped) or refused."""
         session = self.open(session_id)
         clean = normalize_text(text)
         if not clean:
             raise InvalidTurn("empty_text")
         if len(clean) > self.settings.max_turn_chars:
-            clean = clean[: self.settings.max_turn_chars]  # a long spoken utterance is kept (truncated), not dropped
+            if not truncate:
+                raise InvalidTurn("text_too_long")
+            clean = clean[: self.settings.max_turn_chars]
         if len(session.turns) >= self.settings.max_turns_per_session:
             raise TurnLimitReached()
         session.turns.append(Turn(speaker=speaker, text=clean, timestamp=utcnow(), source=source, **(meta or {})))  # type: ignore[arg-type]
@@ -160,18 +168,8 @@ class ConversationService:
 
     async def add_turn(self, session_id: str, speaker: Speaker | str, text: str, source: TurnSource = "text",
                        meta: dict | None = None) -> Session:
-        session = self.open(session_id)
-        clean = normalize_text(text)
-        if not clean:
-            raise InvalidTurn("empty_text")
-        if len(clean) > self.settings.max_turn_chars:
-            raise InvalidTurn("text_too_long")
-        if len(session.turns) >= self.settings.max_turns_per_session:
-            raise TurnLimitReached()
-
-        session.turns.append(Turn(speaker=speaker, text=clean, timestamp=utcnow(), source=source, **(meta or {})))  # type: ignore[arg-type]
-        session.updated_at = utcnow()
-        session.touch()  # other devices see the turn before the (slow) recommendation round
+        session = self._push_turn(session_id, speaker, text, source, meta, truncate=False)
+        # other devices have seen the turn before the (slow) recommendation round
         await self._refresh_recommendations(session)
         return session
 
