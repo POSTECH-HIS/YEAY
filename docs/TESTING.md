@@ -128,6 +128,27 @@ pre-existing warning. Screens at 1440 px and 390 px, light and dark, overview + 
 
 Backend and golden replay unchanged by this round (no backend file changed).
 
+## 3k. Results of the 2026-12-12 refactor round (no behaviour change; commits `15b190d`–)
+
+* `UserModelView.tsx` (587 lines) split into the page (header, tabs; 155) and its panels `InterestBoard.tsx`,
+  `InterestDetail.tsx`, `ProfileData.tsx`, `ProfileVersions.tsx` + `profileShared.ts`; every code line compared with
+  the original (only section comments became file headers). **automated** (tsc, lint, tests, build).
+* New `tests/test_client_schemas.py` (19): `api/client.ts` interface field names and literal unions = the Pydantic
+  models (`chat/schemas.py`, `usermodel/schemas.py`); a renamed field was checked to fail it. **automated**.
+* Unreferenced definitions removed (`usermodel/jobs.LABEL`, `profiler/schema.TOP_CATEGORIES`, `PhoneTab` /
+  `OperatorTab`, `PermissionStatus`); pyflakes clean. `hooks/useCheckOnReturn.ts` replaces the identical
+  foreground / online re-check in `useActiveSession` and `useMobileSession`; `components/ModelChoiceButtons.tsx`
+  replaces the identical model radio group of the suggestion and analysis model pickers (`usd()` moved to `i18n.ts`).
+* Results after every commit: backend 421 passed (402 before the new contract test), frontend 68 passed, `tsc -b`,
+  build OK, lint: the one existing warning (`useUserModel.ts` set-state-in-effect). Golden replay: `replay.json`
+  byte-identical before and after the round (the recording from 2026-11-19 already differs from today's code in 17 of 19
+  sections with 0 replay misses: prompts changed after it was recorded; re-record with `term_golden.py record` before
+  using it as a reference for prompt work).
+* Not changed on purpose (ARCHITECTURE.md §8, 2026-11-19): package names `profile/` · `usermodel/` · `profiler/`,
+  generating the client from OpenAPI. Not merged: the slot summaries in `chat/routes.profiles`, `usermodel/service.state`
+  and `chat/participants` (different "building" rules), and the `cer()` / `read_wav()` pairs in `voice/term_eval.py` and
+  `voice/diagnose.py` (different normalization and return values: merging would change measured numbers).
+
 ## 3j. Results of the 2026-12-02 round (delete sessions from the list, optional Claude for the profile build)
 
 * Implemented: history list checkboxes + per-row / selected delete (`SessionHistory.tsx`, operator only, confirmed);
