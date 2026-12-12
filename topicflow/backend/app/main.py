@@ -239,7 +239,7 @@ def create_app(
                                           timeout=settings.profile_llm_timeout_s, max_retries=2)
 
         def external_factory(model: str, cancel, activity):
-            return ClaudeInterestLLM(sync_claude, model, effort=settings.claude_effort,
+            return ClaudeInterestLLM(sync_claude, model, effort=settings.claude_effort, max_tokens=settings.claude_profile_max_tokens,
                                      charge=lambda usage: routed.charge_model(model, usage),
                                      over_budget=routed.over_budget, cancel=cancel, activity=activity,
                                      reserve=lambda chars, max_tokens: routed.reserve_model(model, chars, max_tokens),

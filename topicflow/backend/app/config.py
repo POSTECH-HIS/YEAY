@@ -33,6 +33,13 @@ def _int(name: str, default: int) -> int:
     return int(os.environ.get(name, default))
 
 
+def _bounded(name: str, default: int, low: int, high: int) -> int:
+    value = _int(name, default)
+    if not low <= value <= high:
+        raise ValueError(f"{name} must be between {low} and {high}")
+    return value
+
+
 def _float(name: str, default: float) -> float:
     value = float(os.environ.get(name, default))
     if not math.isfinite(value):  # e.g. a "nan" budget would make every "spent >= budget" check false
@@ -89,6 +96,10 @@ class Settings:
     claude_daily_budget_usd: float = 1.0  # spent today (server's local date) >= this: Claude is skipped, local is used
     claude_effort: str = "low"  # thinking depth / output spend for the Claude models
     claude_max_tokens: int = 4000  # per call, thinking included
+    # per profile-build call (profiler/claude_llm.py). The longest answers are whole-track interest lists: 25 interests of
+    # Korean JSON measured ~7.2k characters / ~4.1k qwen tokens (TESTING §3); 8192 leaves room for thinking. An answer
+    # that hits the cap fails as OutputCapped: the build splits that call into halves, or stops and keeps the last profile.
+    claude_profile_max_tokens: int = 8192
     claude_timeout_s: int = 60
 
     max_sessions: int = 100  # sessions kept in memory (all of them stay in the database)
@@ -193,6 +204,7 @@ class Settings:
             claude_daily_budget_usd=_float("TOPICFLOW_CLAUDE_DAILY_BUDGET_USD", d.claude_daily_budget_usd),
             claude_effort=os.environ.get("TOPICFLOW_CLAUDE_EFFORT", d.claude_effort),
             claude_max_tokens=_int("TOPICFLOW_CLAUDE_MAX_TOKENS", d.claude_max_tokens),
+            claude_profile_max_tokens=_bounded("TOPICFLOW_CLAUDE_PROFILE_MAX_TOKENS", d.claude_profile_max_tokens, 1024, 64000),
             claude_timeout_s=_int("TOPICFLOW_CLAUDE_TIMEOUT_S", d.claude_timeout_s),
             max_sessions=_int("MAX_SESSIONS", d.max_sessions),
             max_turns_per_session=_int("MAX_TURNS_PER_SESSION", d.max_turns_per_session),

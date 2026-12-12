@@ -257,3 +257,39 @@ def test_a_recording_drops_the_call_in_flight_frees_the_model_and_asks_again_aft
         await svc.wait()
     asyncio.run(go())
     assert svc.job.status == "done" and svc.model().interests  # the dropped call was asked again
+
+
+def test_claude_answers_cut_at_the_cap_fail_the_build_cleanly_and_keep_the_last_profile(tmp_path):
+    from app.profiler.claude_llm import ClaudeInterestLLM
+    from tests.test_profile_claude import client, reply
+
+    svc, lib, _ = service(tmp_path)
+
+    async def build():
+        await upload(svc, tmp_path)
+        await svc.wait()
+    asyncio.run(build())
+    before = svc.model().model_dump()
+    revisions = len(svc.versions())
+
+    class Capped:  # every answer stops at max_tokens (a cap too small for any answer)
+        def __init__(self):
+            self.messages = self
+            self.calls = []
+
+        def create(self, **kw):
+            self.calls.append(kw["max_tokens"])
+            return reply({"interests": []}, stop="max_tokens")
+
+    sdk = Capped()
+    svc.engine.llm_factory = lambda cancel: ClaudeInterestLLM(sdk, "claude-haiku-5-5", max_tokens=1024, cancel=cancel)
+    svc._drop_cache(lib.active_id())
+
+    async def rebuild():
+        svc.rebuild()
+        await svc.wait()
+    asyncio.run(rebuild())
+    job = svc.state()["job"]
+    assert job["status"] == "error" and job["error_code"] == "output_capped"
+    assert sdk.calls and set(sdk.calls) == {1024}  # the configured cap is what Claude was asked for
+    assert svc.model().model_dump() == before and len(svc.versions()) == revisions  # nothing partial stored

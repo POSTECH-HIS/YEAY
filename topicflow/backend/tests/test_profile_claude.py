@@ -151,3 +151,26 @@ def test_parallel_build_calls_reserve_budget_before_they_start():
     assert sdk.messages.calls == []
     ledger.release(0.02)
     assert first.infer("s", "u", Pick).name == "러닝" and ledger.spent()["reserved_usd"] == 0
+
+
+def test_profile_build_answers_have_their_own_cap(tmp_path, monkeypatch):
+    from app.config import Settings
+    from app.profile.store import ProfileLibrary
+    from app.usermodel.service import UserModelService
+
+    monkeypatch.setenv("TOPICFLOW_CLAUDE_PROFILE_MAX_TOKENS", "100")
+    with pytest.raises(ValueError, match="TOPICFLOW_CLAUDE_PROFILE_MAX_TOKENS"):
+        Settings.from_env()
+    monkeypatch.setenv("TOPICFLOW_CLAUDE_PROFILE_MAX_TOKENS", "6000")
+    assert Settings.from_env().claude_profile_max_tokens == 6000
+    monkeypatch.delenv("TOPICFLOW_CLAUDE_PROFILE_MAX_TOKENS")
+    assert Settings.from_env().claude_profile_max_tokens == 8192
+
+    r, _, local = router(choice="local")
+    settings = make_settings(profile_dir=tmp_path, claude_api_key="k", claude_profile_max_tokens=6000, claude_max_tokens=4000)
+    engine = ProfileEngine(base_url="http://127.0.0.1:11434", model="qwen3:8b")
+    um = UserModelService(ProfileLibrary(tmp_path), engine)
+    service = ConversationService(SessionStore(5, 60), settings, TopicRecommendationService(r, 12, 0))
+    create_app(settings, service, local.health, usermodel=um)
+    made = engine.external_factory("claude-haiku-5-5", threading.Event(), None)
+    assert made.max_tokens == 6000  # not the suggestion cap, not a fixed 16,000
