@@ -2,8 +2,9 @@
 // a session — only the explicit "새 세션" button does (createNew). Re-checked when the page comes back to the foreground
 // and whenever the shown session stops being the active one (another device started a new session).
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useState } from 'react'
 import { api, ApiError, errorMessage } from '../api/client'
+import { useCheckOnReturn } from './useCheckOnReturn'
 
 export type ActiveState = 'loading' | 'none' | 'ready' | 'error'
 
@@ -26,18 +27,7 @@ export function useActiveSession() {
     }
   }, [])
 
-  useEffect(() => {
-    void check() // eslint-disable-line react-hooks/set-state-in-effect -- fetch result, not derived state
-    const onBack = () => {
-      if (document.visibilityState === 'visible') void check()
-    }
-    document.addEventListener('visibilitychange', onBack)
-    window.addEventListener('online', onBack)
-    return () => {
-      document.removeEventListener('visibilitychange', onBack)
-      window.removeEventListener('online', onBack)
-    }
-  }, [check])
+  useCheckOnReturn(check)
 
   /** The explicit "새 세션": the server ends (keeps) the previous active session and activates a new one. */
   const createNew = useCallback(async (): Promise<boolean> => {
