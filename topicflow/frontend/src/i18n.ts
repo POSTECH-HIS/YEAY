@@ -37,3 +37,6 @@ export function serverText(ko: string | null | undefined): string {
   if (ko.includes(SEP)) return ko
   return bi(ko, serverEn(ko))
 }
+
+/** A dollar amount (Claude prices and spend), the same in both languages. */
+export const usd = (x: number | undefined, digits: number) => `$${(x ?? 0).toFixed(digits)}`

@@ -101,7 +101,7 @@ Shared: `i18n.ts` + `components/Tx.tsx` (bilingual strings, see §8), `serverEn.
 notification), `hooks/useActiveSession.ts` (which session to show; never creates one; re-checked on return to the foreground / online by `hooks/useCheckOnReturn.ts`, shared with `useMobileSession.ts`), `hooks/useSharedSession.ts`
 (the event stream: reconnect with `since=<version>`, 45 s watchdog over the 15 s keepalive, reconnect on
 visibility/online; newer version wins), `term/model.ts` (pure view derivations: routes, cards, stable card order,
-guide line, labels; unit-tested), `usermodel/view.ts` (profile labels, states, evidence summaries; unit-tested), `components/ConfirmDialog.tsx` + `hooks/useConfirm.tsx` (every confirmation: what is deleted, what stays).
+guide line, labels; unit-tested), `usermodel/view.ts` (profile labels, states, evidence summaries; unit-tested), `components/ConfirmDialog.tsx` + `hooks/useConfirm.tsx` (every confirmation: what is deleted, what stays), `components/ModelChoiceButtons.tsx` (the local / Claude picker used by the suggestion model on 진행 and the analysis model on 프로필).
 
 ## 4. Data flow of one round
 

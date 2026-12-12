@@ -19,8 +19,9 @@ import { ConnectedPhones, MobileConnectModal } from './MobileConnect'
 import { SessionDetail, SessionList } from './SessionHistory'
 import { TopicRadar } from './Visuals'
 import { B, Tx } from '../Tx'
+import { ModelChoiceButtons } from '../ModelChoiceButtons'
 import { Why } from './Why'
-import { bi, koOf, parts, plain, serverText } from '../../i18n'
+import { bi, koOf, parts, plain, serverText, usd } from '../../i18n'
 import { YouTubeConnect } from '../profile/YouTubeConnect'
 
 type Shared = ReturnType<typeof useSharedSession>
@@ -151,8 +152,6 @@ const FALLBACK_LABEL: Record<string, string> = {
   llm_invalid_output: bi('Claude 답을 쓸 수 없어 로컬 모델로 답했어요', 'Claude’s answer unusable — answered by the local model'),
 }
 
-const usd = (x: number | undefined, digits: number) => `$${(x ?? 0).toFixed(digits)}`
-
 /** Which model writes suggestions and reasons (backend app/llm_router.py): local by default, Claude only when chosen. */
 function ModelChoice({ version }: { version: number }) {
   const [st, setSt] = useState<LlmStatus | null>(null)
@@ -176,14 +175,8 @@ function ModelChoice({ version }: { version: number }) {
   return (
     <div className="llm-choice">
       <p className="tr__hint"><B ko="추천·근거를 쓰는 모델" en="Model for suggestions and reasons" inline /></p>
-      <div className="seg" role="radiogroup" aria-label={plain(bi('추천 모델 선택', 'Suggestion model'))}>
-        {st.choices.map((c) => (
-          <button key={c.id} type="button" role="radio" aria-checked={c.id === st.choice} className={c.id === st.choice ? 'is-on' : ''}
-            disabled={busy || !c.available}
-            title={c.external ? plain(bi(`100만 토큰당 입력 ${usd(c.price_in, 2)} · 출력 ${usd(c.price_out, 2)}`, `${usd(c.price_in, 2)} in · ${usd(c.price_out, 2)} out per 1M tokens`)) : undefined}
-            onClick={() => void pick(c.id)}>{c.label}</button>
-        ))}
-      </div>
+      <ModelChoiceButtons choices={st.choices} chosen={st.choice} disabled={busy}
+        label={bi('추천 모델 선택', 'Suggestion model')} onPick={(id) => void pick(id)} />
       {current?.external && <p className="tr__hint"><B ko="이 모델을 고르면 최근 대화 발화와 쓰인 관심사·채널 이름이 Anthropic으로 전송돼요. 관심사 프로필 분석 모델은 프로필 화면에서 따로 골라요." en="With this model, recent turns and the interest / channel names used are sent to Anthropic. The profile analysis model is chosen separately on the Profile screen." /></p>}
       {st.claude_configured
         ? <p className="tr__hint"><Tx>{bi(
