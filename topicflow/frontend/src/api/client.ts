@@ -102,7 +102,7 @@ export interface ProvenanceInterest {
   evidence_sources: Record<string, number>
   engagement: string | null
   connection: { type: string; matched_terms: string[]; matched_turns: number[]; mentioned_by: string[]; bridge: string | null }
-  partner_link: { kind: 'same' | 'bridge' | 'related'; bridge: string | null; partner_interest: string | null; redacted?: boolean } | null // partner_interest null: private on this screen
+  partner_link: { kind: 'same' | 'bridge' | 'related'; bridge: string | null; partner_interest: string | null } | null // null on the phone when the partner's interest is private
   redacted?: boolean
 }
 

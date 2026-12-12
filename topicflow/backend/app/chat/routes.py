@@ -187,9 +187,9 @@ def _redact(session: Session, viewer: str, s: Suggestion) -> Suggestion:
         link = interest.get("partner_link")
         if not link or not _partner_hidden(session, viewer, interest.get("participant"), link.get("partner_interest")):
             return s
-        # a shown interest linked to the partner's private one: keep the kind of link, not the partner's interest
-        # (its name, or a bridge label built from it)
-        interest = {**interest, "partner_link": {**link, "partner_interest": None, "bridge": None, "redacted": True}}
+        # a shown interest linked to the partner's private one: nothing about that link (its name, a bridge label built
+        # from it, or even its kind: "same" next to this interest's name would name the partner's)
+        interest = {**interest, "partner_link": None}
         return s.model_copy(update={"provenance": {**prov, "verified": {**prov["verified"], "interest": interest}}})  # type: ignore[dict-item]
     redacted = {**interest, "name": None, "interest_id": None, "evidence_sources": {}, "engagement": None,
                 "partner_link": None, "redacted": True}
@@ -219,10 +219,11 @@ def shared_out(session: Session, debug: bool, viewer: str, voice: dict | None = 
     pair = PairSource(session.participants) if session.participants is not None else None
     connections = []
     for c in (pair.connections() if pair else []):
-        hide_a = _hidden(session, viewer, "A", split_id(c["a"])[1])
-        hide_b = _hidden(session, viewer, "B", split_id(c["b"])[1])
-        connections.append({**c, "a_name": None if hide_a else c["a_name"], "b_name": None if hide_b else c["b_name"],
-                            "a": None if hide_a else c["a"], "b": None if hide_b else c["b"]})
+        # a row with a private interest on either side is left out on the phone: its kind ("same"), its bridge label
+        # and the other side's name would each tell something about the private one
+        if _hidden(session, viewer, "A", split_id(c["a"])[1]) or _hidden(session, viewer, "B", split_id(c["b"])[1]):
+            continue
+        connections.append(c)
     return out.model_copy(update={
         "suggestions": [_redact(session, viewer, s) for s in out.suggestions],
         "participants": {s: {**p.public(), "interests": _interests(session, viewer, s)} for s, p in (session.participants or {}).items()},

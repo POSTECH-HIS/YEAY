@@ -157,7 +157,7 @@ def test_prompt_and_reason_say_related_without_naming_the_partners_interest(emb)
 
 def test_reason_prompt_says_related_without_naming_the_partners_interest():
     ctx = _ctx()
-    ctx.pair_connections = [{"kind": "related", "a": "A:run", "b": "B:hike", "a_name": "러닝 크루", "b_name": "등산", "bridge": None}]
+    ctx.pair_connections = [{"kind": "related", "a": "A:run", "b": "B:run2", "a_name": "러닝 크루", "b_name": "등산", "bridge": None}]
     s = Suggestion(topic="여행지 러닝", type="bridging", id="s1", context_turns=[2, 4], related_interest_ids=["A:run"])
     user = twhy.build(ctx, [s])[0][1]["content"]
     assert "상대(B)에게 같은 관심사는 없음; 상대의 다른 관심사와 이어짐" in user and "등산" not in user

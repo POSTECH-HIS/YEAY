@@ -195,8 +195,12 @@ def test_imported_profiles_stay_separate_and_private_interests_are_not_named_on_
     shown = next(x for x in phone["suggestions"] if x["topic"] == "여행지 아침 러닝")
     assert shown["provenance"]["verified"]["interest"]["name"] == "러닝"  # shareable stays visible
     # ... but its link to B's private interest does not name that interest on the phone (the operator still sees it)
-    link = shown["provenance"]["verified"]["interest"]["partner_link"]
-    assert link["kind"] == "bridge" and link["partner_interest"] is None and "여행" not in json.dumps(link, ensure_ascii=False)
+    # ... but nothing about B's private interest it links to reaches the phone: no name, no bridge label, not even the
+    # kind of link (a "same" link next to A's named interest would name B's) — the operator still sees it
+    assert shown["provenance"]["verified"]["interest"]["partner_link"] is None
+    # the pair list on the phone: only rows whose two interests are both shareable (none here: B shares nothing)
+    assert phone["pair"] == [] and "여행" not in json.dumps(phone["pair"], ensure_ascii=False)
+    assert any(c["kind"] == "bridge" and c["bridge"] for c in op["pair"]) and any(c["kind"] == "same" for c in op["pair"])
     op_shown = next(x for x in op["suggestions"] if x["topic"] == "여행지 아침 러닝")
     assert op_shown["provenance"]["verified"]["interest"]["partner_link"]["partner_interest"] == "여행"
     assert client.get(f"/api/shared/{sid}?viewer=A", headers=AUTH).status_code == 422  # no per-person viewer anymore

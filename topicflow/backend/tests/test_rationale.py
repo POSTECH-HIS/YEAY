@@ -15,15 +15,17 @@ def _turns(lines):
     return [Turn(speaker=s, text=t, timestamp=utcnow(), source="text") for s, t in lines]
 
 
-def _ctx():
+def _ctx(partner_visibility="shareable"):
     now = utcnow()
+    run2 = Interest(interest_id="B:run2", canonical_name="러닝", categories=["hobbies_activities"], evidence_ids=[],
+                    confidence=0.8, inferred_at=now, updated_at=now, visibility=partner_visibility)
     run = Interest(interest_id="A:run", canonical_name="러닝 크루", categories=["hobbies_activities"], evidence_ids=["A:e1", "A:e2"],
                    confidence=0.8, inferred_at=now, updated_at=now)
     link = SimpleNamespace(interest_id="A:run", name="러닝 크루", matched_terms=["러닝"], connection_type="direct")
     ev = [Evidence(evidence_id="A:e1", source_type="watch_history", title="새벽 10km", channel_title="달리는채널", active_days=12),
           Evidence(evidence_id="A:e2", source_type="watch_history", title="러닝화 리뷰", channel_title="신발연구소", active_days=4)]
     return SimpleNamespace(
-        turns=_turns(RUNNING), user_model=SimpleNamespace(interests=[run]), links=[link], evidence=ev,
+        turns=_turns(RUNNING), user_model=SimpleNamespace(interests=[run, run2]), links=[link], evidence=ev,
         pair_connections=[{"kind": "same", "a": "A:run", "b": "B:run2", "a_name": "러닝 크루", "b_name": "러닝"}], trace_id="t")
 
 
@@ -35,6 +37,13 @@ def test_the_prompt_offers_tokens_for_turns_interests_and_youtube_evidence():
     assert "12일 시청" in user and "상대(B)에게도 같은 관심사" in user  # evidence and the partner link reach the model
     assert refs["E1"]["label"] == "달리는채널" and refs["A:run"]["participant"] == "A" and refs["T2"]["n"] == 2
     assert "토큰" in messages[0]["content"]
+
+
+def test_a_link_to_the_partners_private_interest_is_not_mentioned_to_the_reason_model():
+    # the reason is written once and shown on the phone too: "B에게도 같은 관심사" would reveal B's private interest
+    s = Suggestion(topic="여행지 러닝", type="bridging", id="s1", context_turns=[2, 4], related_interest_ids=["A:run"])
+    user = twhy.build(_ctx(partner_visibility="private"), [s])[0][1]["content"]
+    assert "{A:run}" in user and "상대(B)" not in user and "같은 관심사" not in user
 
 
 def test_copied_names_become_tokens_and_invented_tokens_are_dropped():

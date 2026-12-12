@@ -130,8 +130,10 @@ def build(ctx, suggestions: list, notes: dict | None = None) -> tuple[list[dict[
             else:
                 conn = f"대화 연결: {', '.join(link.matched_terms[:3])} ({link.connection_type})" if link else ""
             p = ""
-            if partner:
-                other = partner["b"] if iid == partner["a"] else partner["a"]
+            other = (partner["b"] if iid == partner["a"] else partner["a"]) if partner else None
+            # the reason is written once for every screen: a link to the partner's private interest is not mentioned
+            # (on the phone "B도 같은 관심사" would reveal it)
+            if other and getattr(by_id.get(other), "visibility", None) == "shareable":
                 who = split_id(other)[0]
                 p = (f" · 상대({who})에게도 같은 관심사가 있음" if partner["kind"] == "same" else
                      f" · 상대({who})에게 같은 관심사는 없음; 상대의 다른 관심사와 이어짐")

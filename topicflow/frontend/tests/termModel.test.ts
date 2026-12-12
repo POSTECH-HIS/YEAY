@@ -98,8 +98,8 @@ test('card view says whose interest, keeps redaction and unverified claims', () 
   assert.equal(both.partner, bi("B도 '여행'에 관심이 있어요", "B is also into '여행'"))
   const near = cardView(card('캠핑 준비물', interest('A', '캠핑', { partner_link: { kind: 'related', bridge: null, partner_interest: '등산' } })))
   assert.equal(near.partner, bi("B의 '등산'와 비슷한 관심사예요", "Close to B's '등산'"))
-  const priv = cardView(card('여행지 러닝', interest('A', '러닝', { partner_link: { kind: 'bridge', bridge: null, partner_interest: null, redacted: true } })))
-  assert.equal(priv.partner, bi('B의 관심사와 연결돼요', "Links to one of B's interests")) // the partner's private interest is not named
+  const priv = cardView(card('여행지 러닝', interest('A', '러닝', { partner_link: null })))
+  assert.equal(priv.partner, null) // a link to the partner's private interest is not sent to the phone: nothing is said about it
 })
 
 test('progress steps reflect real state only', () => {
