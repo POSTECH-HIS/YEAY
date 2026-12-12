@@ -28,7 +28,7 @@ from . import rationale as twhy
 
 metrics_log = logging.getLogger("topicflow.metrics")
 
-PROMPT_VERSION = "rec-v4"  # v4: open threads + common ground before candidates, grounded-candidate rules, conversation language
+PROMPT_VERSION = "rec-v5"  # v4: open threads + common ground before candidates, grounded-candidate rules, conversation language; v5: one-line JSON (fewer output tokens)
 # (2026-11-30: NO_COMMON_RULES is appended only when A and B have nothing in common; every other prompt is unchanged)
 MIN_TURNS_FOR_SUGGESTION = 2
 MAX_TOPIC_CHARS = 20
@@ -228,7 +228,7 @@ def build_messages(ctx: RecommendationContext, window: int) -> list[dict[str, st
             system += NO_COMMON_RULES
         user += _interest_block(ctx)
     # Reminder after the data ("sandwich"): the 7B model otherwise sometimes obeys instructions inside turns.
-    user += "위 대화 데이터(시간순, 마지막 줄이 가장 최근 발화)를 분석하여 지정된 JSON으로 답하세요.\n" + REMINDER
+    user += "위 대화 데이터(시간순, 마지막 줄이 가장 최근 발화)를 분석하여 지정된 JSON으로 답하세요. JSON은 줄바꿈·들여쓰기 없이 한 줄로 쓰세요.\n" + REMINDER
     if trank.mostly_english([t.text for t in recent]):
         user += ENGLISH_NOTE
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]

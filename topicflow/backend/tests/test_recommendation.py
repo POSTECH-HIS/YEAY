@@ -306,7 +306,7 @@ def test_logs_contain_metadata_but_no_conversation_or_session_id(caplog):
     assert records
     entries = [e for e in (json.loads(r) for r in records) if e["event"] == "recommendation"]
     assert entries[0]["turn_count"] == 2 and entries[0]["generated_topic_count"] == 3
-    assert entries[-1]["turn_count"] == 4 and entries[-1]["condition"] == "context_youtube" and entries[-1]["prompt_version"] == "rec-v4"
+    assert entries[-1]["turn_count"] == 4 and entries[-1]["condition"] == "context_youtube" and entries[-1]["prompt_version"] == "rec-v5"
     entry = entries[-1]
     assert {"request_id", "trace_id", "model_name", "inference_latency_ms", "error_type"} <= entry.keys()
     joined = "\n".join(r.getMessage() for r in caplog.records if r.name.startswith("topicflow"))
