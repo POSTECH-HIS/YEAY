@@ -109,3 +109,46 @@ def test_env_writer_replaces_only_its_keys(tmp_path):
     assert env.read_text() == ("A=1\n# TOPICFLOW_LOGIN_USERNAME=commented\nTOPICFLOW_LOGIN_USERNAME=new\n"
                                "TOPICFLOW_LOGIN_PASSWORD_HASH=h\n")
     assert oct(env.stat().st_mode & 0o777) == "0o600"
+
+
+def test_parallel_wrong_logins_share_the_limit(tmp_path, monkeypatch):
+    """Attempts are counted before the slow password check: a burst of parallel guesses cannot all pass the limit
+    (before 2026-12-12 every request that arrived before the first failure was recorded got a guess)."""
+    import asyncio
+    import threading
+    import time
+
+    import httpx
+
+    from app import login as login_mod
+
+    client = boot(tmp_path)
+    checks = []
+    lock = threading.Lock()
+
+    def slow_check(self, username, password):
+        with lock:
+            checks.append(1)
+        time.sleep(0.2)
+        return False
+
+    monkeypatch.setattr(login_mod.OperatorLogin, "check", slow_check)
+
+    async def burst():
+        transport = httpx.ASGITransport(app=client.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
+            return await asyncio.gather(*(c.post("/api/auth/login", json={"username": USER, "password": "nope"})
+                                          for _ in range(25)))
+
+    codes = [r.status_code for r in asyncio.run(burst())]
+    assert len(checks) == 10 and codes.count(401) == 10 and codes.count(429) == 15
+
+
+def test_successful_login_does_not_use_up_an_attempt(tmp_path):
+    client = boot(tmp_path)
+    for _ in range(9):
+        assert login(client, password="nope").status_code == 401
+    for _ in range(3):
+        assert login(client).status_code == 200  # the right password still works at 9 failures
+    assert login(client, password="nope").status_code == 401
+    assert login(client).status_code == 429

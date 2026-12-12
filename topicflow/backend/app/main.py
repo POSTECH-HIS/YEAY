@@ -205,12 +205,13 @@ def create_app(
         """Public, rate-limited. The token is returned once; the browser sends it as its Bearer token."""
         if settings.access_token is None or not login.enabled:
             return JSONResponse({"detail": "login_disabled"}, status_code=404)
-        if not devices.login_allowed():
+        attempt = devices.login_attempt()  # counted before the slow check: parallel guesses share the limit
+        if attempt is None:
             return JSONResponse({"detail": "too_many_attempts"}, status_code=429)
         if not await asyncio.to_thread(login.check, body.username, body.password):
-            devices.login_failed()
             logger.warning("operator login failed")
             return JSONResponse({"detail": "invalid_login"}, status_code=401)
+        devices.login_succeeded(attempt)
         p, token = devices.operator_login(settings.login_ttl_s)
         logger.info("operator logged in (session %s)", p.device_id)
         return JSONResponse({"token": token, "expires_at": p.expires_at})

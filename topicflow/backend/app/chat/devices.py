@@ -111,8 +111,20 @@ class DeviceRegistry:
         self._login_failures = [t for t in self._login_failures if t >= cutoff]
         return len(self._login_failures) < LOGIN_FAILED_LIMIT
 
-    def login_failed(self) -> None:
-        self._login_failures.append(self._clock())
+    def login_attempt(self) -> float | None:
+        """Counts an attempt as failed before the (slow) password check, so parallel requests cannot all pass the
+        limit; None when the limit is reached. A successful login takes its attempt back (login_succeeded)."""
+        if not self.login_allowed():
+            return None
+        stamp = self._clock()
+        self._login_failures.append(stamp)
+        return stamp
+
+    def login_succeeded(self, stamp: float) -> None:
+        try:
+            self._login_failures.remove(stamp)
+        except ValueError:
+            pass  # already outside the window
 
     def operator_login(self, ttl_s: float, label: str = "관리자 로그인") -> tuple[Principal, str]:
         """A new operator session token (returned once; only its hash is stored)."""
