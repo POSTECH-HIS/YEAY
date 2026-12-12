@@ -60,7 +60,7 @@ flowchart LR
 | `middleware.py` | Body size limits; bearer token → principal (operator / mobile) and the mobile route policy | `AccessTokenMiddleware` |
 | `access.py` | **Roles**: the allowlist of routes a MOBILE_PARTICIPANT may call (own session only, phone view forced); deny by default | `mobile_decision`, `force_phone_view` |
 | `chat/` | **Session management + persistence**: durable A/B sessions (active session, lifecycle, history), participant data binding, event stream, voice→session bridge, QR mobile join + devices | `routes.py` (`/api/shared*`, `/api/mobile/*`, `/api/devices*`), `service.py` (`ConversationService`), `session_store.py` (cache over the DB), `db.py` (SQLite), `devices.py`, `participants.py` (bindings, A↔B connections, pair state), `study.py` (two-person study counts), `voice_bridge.py` |
-| `topics/` | **Recommendation + evidence**: conversation context, interest retrieval per participant (word + meaning links), trigger policy, LLM prompt (rec-v3), ranking, deterministic explanations, provenance | `recommender.py`, `retrieval.py`, `rank.py`, `trigger.py`, `context.py`, `provenance.py`, `flow.py` |
+| `topics/` | **Recommendation + evidence**: conversation context, interest retrieval per participant (word + meaning links), trigger policy, LLM prompt (rec-v5), ranking, deterministic explanations, provenance | `recommender.py`, `retrieval.py`, `rank.py`, `trigger.py`, `context.py`, `provenance.py`, `flow.py` |
 | `profiler/` | **Interest inference engine**, ported from the teammate branch `feat/interest-profiler` (e3bbdc2): Takeout watch-history parsing (streamed, KO/EN), analysis-period filter, aggregation (YouTube by channel/video, YouTube Music by artist, ranked by active days), ID-grounded local-LLM inference (chunked candidates → code consolidation → per-interest category/description), identity merge (아이유 = IU), Cultural Affinities roll-up; **adapter** to the normalized User Model (the API contract) | `takeout.py`, `upload.py`, `filtering.py`, `aggregate.py`, `inputs.py`, `prompts.py`, `pipeline.py`, `consolidate.py`, `identity.py`, `culture.py`, `llm.py` (Ollama only), `adapter.py` |
 | `usermodel/` | **Interest profile** (the normalized contract the recommender reads): schemas, the person's validation (맞아요 / 아니에요 / 잘 모르겠어요, 숨기기), versioned per-slot store (migration from schema 1), inputs (stored watch events, account records), background builds through `profiler/` (profile saved first, descriptions after), editing, the Interest Universe data (records with play counts, neighbours) | `schemas.py`, `service.py` (+ `ScheduledLLM`: pause during live talk), `jobs.py` (persistent analysis job), `store.py`, `confidence.py`, `taxonomy.py`, `sources.py` (API responses), `universe.py` |
 | `profile/` | Profile slots on disk (private dirs, 0700/0600) | `store.py`, `routes.py` (`/api/profiles*`) |
@@ -115,7 +115,7 @@ guide line, labels; unit-tested), `usermodel/view.ts` (profile labels, states, e
    (same interest, bridge table, same category) and the **pair state** (`chat/participants.pair_state`): `shared` (a same
    or bridged pair), `none` (both have profiles, nothing usable in common; a same top category alone does not count),
    `one_profile`, `no_profiles`; shown on the dashboard and stored with each round.
-4. **Generation** (rec-v4): one Ollama call, JSON schema output (`analysis` - current / recent topics, entities, expressed
+4. **Generation** (rec-v5): one Ollama call, JSON schema output, asked for on one line (`analysis` - current / recent topics, entities, expressed
    interests, direction, **open threads, common ground**, opportunities - written before ≤ 4 candidates citing turn
    numbers and optionally one offered interest id; every candidate must build on an open thread, common ground, a
    specific recent turn or an interest link; topics in the conversation's language). With pair state `none` and offered
@@ -132,7 +132,7 @@ guide line, labels; unit-tested), `usermodel/view.ts` (profile labels, states, e
    a round, and with pair state `none` at most one interest card per person (**owner_limit**).
 6. **Evidence** (`topics/provenance.py`): each card stores what the model claimed vs what is verified (cited turns,
    interest, owner, data source, partner link); the phone's "왜?" sheet shows it (private interests unnamed).
-7. **Reason** (`topics/rationale.py`, why-v1): right after the cards are shown (`status: pending`), a second call writes per
+7. **Reason** (`topics/rationale.py`, why-v4): right after the cards are shown (`status: pending`), a second call writes per
    new card *from the conversation* (which turns, what was said), *from interests* (whose YouTube interest, which
    evidence: channel / artist and days) and *why now* (from the round's open threads / common ground / direction). The
    model refers to turns, interests and records by tokens only (`{T5}`, `{A:i2}`, `{E1}`); the server drops tokens it
@@ -226,8 +226,14 @@ guide line, labels; unit-tested), `usermodel/view.ts` (profile labels, states, e
 ## 6. Security model
 
 * **External AI**: off by default. Only when the operator picks a Claude model (dashboard, `PUT /api/llm`, operator
-  only) do the suggestion and reason prompts go to the Anthropic API: the recent turns, the offered interest names and
-  their related words, and for reasons the channel / artist names of their evidence. Separately (2026-12-02), the
+  only) do the suggestion and reason prompts go to the Anthropic API. Suggestion prompt: the recent turns (speaker A /
+  B / U, text, turn number), interests noted earlier in this conversation, topics already suggested and the last topic
+  flow; with personalization on, each offered interest's id (a hash of its name), name, owner (A / B), up to four
+  related words, the words / turn numbers that matched and, for a same or bridged pair, "same" or the bridge phrase.
+  Reason prompt: the shown turns, the cards (topic, type, cited turns, interests used), per interest its name, owner,
+  how it matched, whether the partner has the same interest (no bridge wording since why-v4) and up to three channel /
+  artist names with their watch-day counts, and the round's notes (open threads, common ground, direction). Never
+  session ids, timestamps, video ids / URLs, device data or the other person's unused interests. Separately (2026-12-02), the
   operator may pick a Claude model for the **profile build** (`profile_choice`, Profile → data): then the build's
   prompts — watch-history video titles, channel names, account records — go to Anthropic
   (`profiler/claude_llm.py`). Same daily budget; at the budget the build stops (`claude_budget`) instead of switching
@@ -239,7 +245,8 @@ guide line, labels; unit-tested), `usermodel/view.ts` (profile labels, states, e
   (scrypt, n=2^14 r=8 p=1, set by `python -m app.login`) the dashboard asks for an ID + password instead of the token.
   A login is a `devices` row with role operator and no session (SHA-256 of a 32-byte token, expires after
   `TOPICFLOW_LOGIN_TTL_H`, default 12 h; logout revokes it and closes its voice sockets). Wrong logins: 10 per minute
-  for all clients together, then 429. The access token still works (scripts) and still switches auth on.
+  for all clients together, then 429; an attempt is counted before the password check, so parallel requests share
+  the limit (2026-12-12). The access token still works (scripts) and still switches auth on.
 * **Roles**: `TOPICFLOW_ACCESS_TOKEN` = OPERATOR (every route). A phone's device token = MOBILE_PARTICIPANT, bound to
   one session: `app/access.py` allows only its own session's state / event stream / history, attaching its voice
   session, voice enrollment, voice status, `/api/mobile/me|leave`; everything else is 403 (deny by
@@ -282,6 +289,7 @@ guide line, labels; unit-tested), `usermodel/view.ts` (profile labels, states, e
 
 | Decision | Why |
 |---|---|
+| 2026-12-12: suggestion answers are asked for as one-line JSON (rec-v5); the reason prompt's worked example is from another domain and a partner interest is claimed only for a same interest (why-v4); `off_flow` keeps 0.30 | measured (TESTING.md §3m): a suggestion call is ~97 % token generation on this server, and pretty-printed JSON cost ~28 % of its output tokens (median call 34 s -> 25 s, cards unchanged within two runs); the old example was copied into reasons (partner over-claims 5-7 of 13 interest cards -> 0). 0.30 kept 24/24 on-flow topics and dropped 19/24 stale ones on a synthetic set; 0.35 only lost good topics |
 | Everything local (STT, diarization, LLM); only YouTube account data comes from Google. **Amended 2026-11-30**: suggestions and reasons may use Claude when the operator picks it (below); STT, diarization and the profile build stay local | conversation data is sensitive; no external AI API by default |
 | faster-whisper large-v3-turbo on GPU 1 | medium-level accuracy, ~25% faster than medium (measured, TESTING.md) |
 | Streaming Sortformer v2.1 + TitaNet in a separate worker venv on GPU 2 | native streaming diarization; NeMo/PyTorch kept out of the backend venv |
