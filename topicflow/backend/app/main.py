@@ -106,7 +106,9 @@ def create_app(
 
     # stored sessions get their participants' data sources back (profile slots)
     service.store.restore_participants = lambda spec: restore_bindings(spec, usermodel)
-    devices = DeviceRegistry(service.store.db, settings.mobile_join_ttl_s, settings.mobile_access_ttl_s)
+    devices = DeviceRegistry(service.store.db, settings.mobile_join_ttl_s, settings.mobile_access_ttl_s,
+                             retention_s=settings.device_retention_days * 86400)
+    devices.prune()
     login = OperatorLogin(settings.login_username, settings.login_password_hash)
 
     if voice is None:

@@ -11,8 +11,9 @@ Tables
   recommendations every suggestion ever shown, with its evidence (provenance) and the User Model revisions the round
                   used, so a past suggestion can still be explained after the model changes; status shown | replaced
   session_events  lifecycle log (created, ended, archived, resumed, recording started/stopped, ...)
-  devices         connected phones: only a SHA-256 hash of the device token is stored; role (mobile), the one session
-                  the phone is bound to, when its access expires; revocable
+  devices         connected phones and operator logins: only a SHA-256 hash of the token is stored; role, the one
+                  session a phone is bound to, when its access expires; revocable. Rows of an erased session are deleted
+                  with it; expired / revoked rows older than DEVICE_RETENTION_DAYS are pruned (prune_devices)
   join_tokens     single-use QR join tokens / fallback codes (hashes only) for one session, short-lived
   app_state       key/value: the active session id
 Writes happen before the change is announced to clients (persistence before acknowledgement).
@@ -176,8 +177,8 @@ class SessionDB:
                 n = con.execute("DELETE FROM sessions WHERE id=?", (session_id,)).rowcount
                 for table in ("turns", "recommendations", "session_events", "join_tokens"):
                     con.execute(f"DELETE FROM {table} WHERE session_id=?", (session_id,))
-                # phones bound to the erased session lose their access (the rows stay as a record, revoked)
-                con.execute("UPDATE devices SET revoked_at=? WHERE session_id=? AND revoked_at IS NULL", (now_iso(), session_id))
+                # phones bound to the erased session lose their access and nothing of them is kept
+                con.execute("DELETE FROM devices WHERE session_id=?", (session_id,))
                 if self._get_state(con, "active_session") == session_id:
                     con.execute("DELETE FROM app_state WHERE key='active_session'")
                 con.execute("COMMIT")
@@ -246,6 +247,16 @@ class SessionDB:
             return [dict(r) for r in self._con.execute(
                 f"SELECT id, label, created_at, last_seen, revoked_at, role, session_id, expires_at FROM devices {where}"
                 f" ORDER BY created_at DESC", args).fetchall()]
+
+    def prune_devices(self, before: float) -> int:
+        """Deletes device rows (phones and operator logins) that expired or were revoked before `before` (epoch seconds),
+        and join tokens that expired before it. Returns the number of device rows deleted."""
+        cutoff = datetime.fromtimestamp(before, timezone.utc).isoformat()
+        with self._lock:
+            n = self._con.execute("DELETE FROM devices WHERE (expires_at IS NOT NULL AND expires_at < ?)"
+                                  " OR (revoked_at IS NOT NULL AND revoked_at < ?)", (before, cutoff)).rowcount
+            self._con.execute("DELETE FROM join_tokens WHERE expires_at < ?", (before,))
+            return n
 
     def revoke_device(self, device_id: str) -> bool:
         with self._lock:

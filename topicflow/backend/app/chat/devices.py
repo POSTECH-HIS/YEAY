@@ -52,8 +52,9 @@ class JoinError(Exception):
 
 class DeviceRegistry:
     def __init__(self, db: SessionDB, join_ttl_s: float = 300, access_ttl_s: float = 12 * 3600,
-                 clock: Callable[[], float] = time.time):
+                 clock: Callable[[], float] = time.time, retention_s: float = 30 * 86400):
         self.db = db
+        self.retention_s = retention_s  # expired / revoked device rows and old join tokens are deleted after this
         self.join_ttl_s = join_ttl_s
         self.access_ttl_s = access_ttl_s
         self._clock = clock  # wall clock: expiries are stored in the database and survive a restart
@@ -126,8 +127,17 @@ class DeviceRegistry:
         except ValueError:
             pass  # already outside the window
 
+    def prune(self) -> int:
+        """Delete device rows that expired or were revoked more than retention_s ago (content-free housekeeping; run at
+        start and at every login)."""
+        n = self.db.prune_devices(self._clock() - self.retention_s)
+        if n:
+            self._cache.clear()
+        return n
+
     def operator_login(self, ttl_s: float, label: str = "관리자 로그인") -> tuple[Principal, str]:
         """A new operator session token (returned once; only its hash is stored)."""
+        self.prune()
         device_id = secrets.token_hex(6)
         token = secrets.token_urlsafe(32)
         expires_at = self._clock() + ttl_s

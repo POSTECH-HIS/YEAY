@@ -180,6 +180,7 @@ class Settings:
     mobile_base_url: str | None = None
     mobile_join_ttl_s: int = 300  # a QR code / fallback code is valid this long, once
     mobile_access_ttl_s: int = 12 * 3600  # a phone's session-bound access lasts this long (then scan again)
+    device_retention_days: int = 30  # expired / revoked phone and login rows (hashes, labels, times) are deleted after this
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -261,4 +262,5 @@ class Settings:
             mobile_base_url=_base_url(os.environ.get("MOBILE_BASE_URL", "")),
             mobile_join_ttl_s=_int("MOBILE_JOIN_TTL_S", d.mobile_join_ttl_s),
             mobile_access_ttl_s=_int("MOBILE_ACCESS_TTL_S", d.mobile_access_ttl_s),
+            device_retention_days=_bounded("DEVICE_RETENTION_DAYS", d.device_retention_days, 1, 3650),
         )

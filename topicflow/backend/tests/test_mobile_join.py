@@ -331,7 +331,7 @@ def test_revoking_ends_the_phones_open_event_stream(tmp_path, monkeypatch):
 
 
 def test_phone_can_leave_and_erasing_the_session_revokes_its_phones(tmp_path):
-    client, _, sid = setup(tmp_path)
+    client, db, sid = setup(tmp_path)
     _, a = join(client, sid)
     assert client.post("/api/mobile/leave", headers=bearer(a["device_token"])).status_code == 204
     assert client.get("/api/mobile/me", headers=bearer(a["device_token"])).status_code == 401
@@ -341,3 +341,22 @@ def test_phone_can_leave_and_erasing_the_session_revokes_its_phones(tmp_path):
     assert client.post(f"/api/shared/{sid}/enroll", json={"participant": "A"}, headers=bearer(b["device_token"])).status_code == 409
     client.delete(f"/api/shared/{sid}?confirm=erase", headers=AUTH)
     assert client.get("/api/mobile/me", headers=bearer(b["device_token"])).status_code == 401
+    # nothing of the erased session's phones is kept (not even the revoked rows)
+    assert all(d["session_id"] != sid for d in db.devices())
+
+
+def test_old_expired_and_revoked_device_rows_are_pruned(tmp_path):
+    from app.chat.devices import DeviceRegistry
+
+    db = SessionDB(tmp_path / "d.db")
+    now = [time.time()]
+    reg = DeviceRegistry(db, 300, 3600, clock=lambda: now[0], retention_s=86400)
+    old, _ = reg.operator_login(3600)            # expires in an hour
+    revoked, _ = reg.operator_login(10 * 86400)  # logged out right away
+    reg.revoke(revoked.device_id)
+    live, live_token = reg.operator_login(10 * 86400)
+    assert reg.prune() == 0                      # nothing is older than the retention yet
+    now[0] += 3600 + 86400 + 1                   # a day after `old` expired and after the logout
+    assert reg.prune() == 2
+    assert {d["id"] for d in db.devices()} == {live.device_id}  # an unexpired login stays and still works
+    assert reg.verify(live_token) is not None
