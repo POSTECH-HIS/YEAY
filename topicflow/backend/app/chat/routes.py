@@ -223,6 +223,87 @@ def add_error_handlers(app: FastAPI) -> None:
     })
 
 
+def add_mobile_routes(app: FastAPI, service: ConversationService, settings: Settings, devices: DeviceRegistry,
+                      errors: dict) -> None:
+    """Mobile join (QR code) and connected phones: join tokens, /api/mobile/*, /api/devices*."""
+    store = service.store
+
+    def session_open(session_id: str) -> bool:
+        try:
+            return store.get(session_id).status == "active"
+        except SessionNotFound:
+            return False
+
+    @app.post("/api/shared/{session_id}/join-token", responses=errors)
+    async def join_token(session_id: str = SESSION_ID) -> dict:
+        """Operator: a QR join token (+ fallback code) for this open session. Does not change the active session or
+        create one; a new token cancels the session's previous unused one."""
+        if settings.access_token is None:
+            return error("auth_not_configured", 409)  # type: ignore[return-value]
+        service.open(session_id)  # 404 / 409 for unknown or ended sessions
+        token, code, expires_at = devices.issue_join(session_id)
+        store.db.event(session_id, "join_token")
+        return {"session_id": session_id, "join_token": token, "code": code, "expires_at": expires_at,
+                "expires_in_s": devices.join_ttl_s, "join_path": f"/#join={token}", "base_url": settings.mobile_base_url}
+
+    @app.delete("/api/shared/{session_id}/join-token", status_code=204, responses=errors)
+    async def cancel_join_token(session_id: str = SESSION_ID) -> Response:
+        """Operator: the QR code on screen stops working (modal closed)."""
+        store.get(session_id)
+        devices.cancel_joins(session_id)
+        return Response(status_code=204)
+
+    @app.post("/api/mobile/join")
+    async def mobile_join(body: JoinIn) -> dict:
+        """Public: QR join token (or fallback code) -> a device token for that session only (returned once; the
+        phone keeps it). Single use, short-lived; wrong attempts are rate-limited. Never creates or switches a
+        session."""
+        if (body.token is None) == (body.code is None):
+            return error("invalid_request", 422)  # type: ignore[return-value]
+        if not devices.join_allowed():
+            return error("too_many_attempts", 429)  # type: ignore[return-value]
+        try:
+            p, token = devices.join(token=body.token, code=body.code, label=body.label, session_open=session_open)
+        except JoinError as exc:
+            return error(f"join_{exc.reason}", JOIN_ERRORS[exc.reason])  # type: ignore[return-value]
+        store.db.event(p.session_id or "", "mobile_joined", p.device_id)
+        return {"device_id": p.device_id, "device_token": token, "label": p.label, "session_id": p.session_id,
+                "role": p.role, "expires_at": p.expires_at}
+
+    @app.get("/api/mobile/me")
+    async def mobile_me(request: Request) -> dict:
+        """Who this browser is: the operator, or a phone and the one session it joined (the phone app opens that
+        session; it never asks for the active session or the session list)."""
+        p = principal(request)
+        status = None
+        if p.session_id is not None:
+            try:
+                status = store.get(p.session_id).status
+            except SessionNotFound:
+                status = "gone"
+        return {"role": p.role, "device_id": p.device_id, "label": p.label, "session_id": p.session_id,
+                "session_status": status, "expires_at": p.expires_at}
+
+    @app.post("/api/mobile/leave", status_code=204)
+    async def mobile_leave(request: Request) -> Response:
+        """A phone ends its own connection (it has to scan a QR code again to come back)."""
+        p = principal(request)
+        if p.device_id is not None:
+            devices.revoke(p.device_id)
+        return Response(status_code=204)
+
+    @app.get("/api/devices")
+    async def list_devices() -> dict:
+        return {"devices": devices.listing()}
+
+    @app.delete("/api/devices/{device_id}", status_code=204)
+    async def revoke_device(device_id: str = Path(pattern=r"^[a-f0-9]{12}$")) -> Response:
+        """Operator: disconnect a phone. Its token stops working at once; its event stream and microphone end."""
+        if not devices.revoke(device_id):
+            return error("device_not_found", 404)  # type: ignore[return-value]
+        return Response(status_code=204)
+
+
 def add_shared_routes(app: FastAPI, service: ConversationService, usermodel: UserModelService, settings: Settings,
                       bridge=None, voice=None, devices: DeviceRegistry | None = None) -> None:
     """bridge: chat/voice_bridge.VoiceBridge (None when Live Voice is off); voice: LiveVoiceService;
@@ -459,80 +540,7 @@ def add_shared_routes(app: FastAPI, service: ConversationService, usermodel: Use
     # ---- mobile join (QR code) and connected phones ----
 
     if devices is not None:
-        def session_open(session_id: str) -> bool:
-            try:
-                return store.get(session_id).status == "active"
-            except SessionNotFound:
-                return False
-
-        @app.post("/api/shared/{session_id}/join-token", responses=errors)
-        async def join_token(session_id: str = SESSION_ID) -> dict:
-            """Operator: a QR join token (+ fallback code) for this open session. Does not change the active session or
-            create one; a new token cancels the session's previous unused one."""
-            if settings.access_token is None:
-                return error("auth_not_configured", 409)  # type: ignore[return-value]
-            service.open(session_id)  # 404 / 409 for unknown or ended sessions
-            token, code, expires_at = devices.issue_join(session_id)
-            store.db.event(session_id, "join_token")
-            return {"session_id": session_id, "join_token": token, "code": code, "expires_at": expires_at,
-                    "expires_in_s": devices.join_ttl_s, "join_path": f"/#join={token}", "base_url": settings.mobile_base_url}
-
-        @app.delete("/api/shared/{session_id}/join-token", status_code=204, responses=errors)
-        async def cancel_join_token(session_id: str = SESSION_ID) -> Response:
-            """Operator: the QR code on screen stops working (modal closed)."""
-            store.get(session_id)
-            devices.cancel_joins(session_id)
-            return Response(status_code=204)
-
-        @app.post("/api/mobile/join")
-        async def mobile_join(body: JoinIn) -> dict:
-            """Public: QR join token (or fallback code) -> a device token for that session only (returned once; the
-            phone keeps it). Single use, short-lived; wrong attempts are rate-limited. Never creates or switches a
-            session."""
-            if (body.token is None) == (body.code is None):
-                return error("invalid_request", 422)  # type: ignore[return-value]
-            if not devices.join_allowed():
-                return error("too_many_attempts", 429)  # type: ignore[return-value]
-            try:
-                p, token = devices.join(token=body.token, code=body.code, label=body.label, session_open=session_open)
-            except JoinError as exc:
-                return error(f"join_{exc.reason}", JOIN_ERRORS[exc.reason])  # type: ignore[return-value]
-            store.db.event(p.session_id or "", "mobile_joined", p.device_id)
-            return {"device_id": p.device_id, "device_token": token, "label": p.label, "session_id": p.session_id,
-                    "role": p.role, "expires_at": p.expires_at}
-
-        @app.get("/api/mobile/me")
-        async def mobile_me(request: Request) -> dict:
-            """Who this browser is: the operator, or a phone and the one session it joined (the phone app opens that
-            session; it never asks for the active session or the session list)."""
-            p = principal(request)
-            status = None
-            if p.session_id is not None:
-                try:
-                    status = store.get(p.session_id).status
-                except SessionNotFound:
-                    status = "gone"
-            return {"role": p.role, "device_id": p.device_id, "label": p.label, "session_id": p.session_id,
-                    "session_status": status, "expires_at": p.expires_at}
-
-        @app.post("/api/mobile/leave", status_code=204)
-        async def mobile_leave(request: Request) -> Response:
-            """A phone ends its own connection (it has to scan a QR code again to come back)."""
-            p = principal(request)
-            if p.device_id is not None:
-                devices.revoke(p.device_id)
-            return Response(status_code=204)
-
-        @app.get("/api/devices")
-        async def list_devices() -> dict:
-            return {"devices": devices.listing()}
-
-        @app.delete("/api/devices/{device_id}", status_code=204)
-        async def revoke_device(device_id: str = Path(pattern=r"^[a-f0-9]{12}$")) -> Response:
-            """Operator: disconnect a phone. Its token stops working at once; its event stream and microphone end."""
-            if not devices.revoke(device_id):
-                return error("device_not_found", 404)  # type: ignore[return-value]
-            return Response(status_code=204)
+        add_mobile_routes(app, service, settings, devices, errors)
 
     # ---- event stream ----
 
