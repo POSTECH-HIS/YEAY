@@ -67,7 +67,7 @@ flowchart LR
 | `youtube/` | **YouTube account connection**: OAuth 2.0 Authorization Code + PKCE (youtube.readonly only), token store, collection of subscriptions / liked videos / own playlists into the slot's account records, disconnect (+ erase) | `oauth.py`, `collect.py`, `routes.py` (`/api/oauth/youtube/*`) |
 | `voice/` | **Audio streaming / STT / diarization**: protocol, WebSocket session, VAD, STT scheduler, diarization client, utterance bus; check tools | `routes.py` (`/api/voice/*`), `session.py`, `stt.py`, `scheduler.py`, `vad.py`, `diarization.py`, `bus.py`; tools `term_eval.py`, `diar_eval.py`, `diagnose.py` |
 | `ollama_client.py` | Local LLM client: bounded concurrency, timeouts, JSON-schema output | `OllamaClient` |
-| `llm_router.py` | The recommender's client: routes each suggestion / reason call to the local model or, when the operator picks it, Claude Haiku 5.5 / Sonnet 5.5 (structured output, priced per call, daily budget, falls back to local) | `RoutingClient`, `ClaudeClient`, `SpendLedger`, `CHOICES` |
+| `llm_router.py` | The recommender's client: routes each suggestion / reason call to the local model or, when the operator picks it, Claude Haiku 5.5 / Sonnet 5.5 (structured output, priced per call, daily budget, falls back to local; Claude's answers are cut to the list / string limits `strict_schema` removes from its request, `fit_to_schema`) | `RoutingClient`, `ClaudeClient`, `SpendLedger`, `CHOICES` |
 | `text.py` | Shared text normalization, prompt sanitizing and the one cleaning rule for names people type (profiles, interests) | `clean_name`, `normalize_text` |
 | `errors.py` | API error answers: `detail` code + status; each route module maps its domain exceptions in one table | `error()`, `map_errors()` |
 

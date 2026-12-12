@@ -41,10 +41,10 @@ cd ../frontend && npm test && npx tsc -b && npm run lint && npm run build && npm
 
 | Suite | Count | Covers |
 |---|---|---|
-| Backend unit (`pytest`) | 421 | typed-client contract (`test_client_schemas.py`, 19: `api/client.ts` field names / literal unions = Pydantic models); common ground / flow fit / bare interest names / card answers + study (`test_common_ground.py`, 10); interest profiler engine (55 ported from `feat/interest-profiler`: Takeout parsing KO/EN, period filter, aggregation, consolidation, identity, culture, chunked inference with a fake model; + local Ollama client, cancellation, upload: zip/NFD/English/errors), profile service (Takeout → profile, evidence provenance, minimal storage, cache, answers carried across rebuilds and renames, 숨기기, versions, schema 1→2 migration, cancel (operator cancel keeps the last version), deletion incl. a model call in flight during deletion (no cache / slot recreated), no description call for dropped clusters, unreadable files, size limit, no titles in logs), profile → recommendation end to end (aliases, rejected/hidden never in the prompt incl. roll-up members, revision recorded, no-profile fallback), sessions (active session, explicit new session, resume/end/archive/erase, history, restart restore from the database, monotonic version, read-only ended sessions), QR mobile join (expiry, reuse, invalid, rate limit, restart, schema-1 migration) + roles (every route walked for a mobile token, other session, operator view/stream refused) + revocation (API, event stream, voice socket), access token, limits, CORS, removed endpoints are gone + exact API surface, interest validation (stored, survives restart, rejected never in the prompt, model revision recorded), recommendation pipeline (prompt, retrieval per participant, ranking, provenance, trigger policy, personalization on/off), voice protocol/session/VAD/STT scheduler, diarization attribution + revisions, voice→session bridge (enrollment, U, revisions, slow rounds), profiles, OAuth (mocked Google: PKCE, minimal scope, refresh, quota, empty data, disconnect + erase, slot delete revokes, Google's revocation answer reported separately from local deletion, no tokens in app logs), duplicate handling (containment merges vs broad/narrow, taste nesting, roll-up member links, hidden nested taste), concurrent builds (same profile, exact counts, stop writes nothing), analysis reliability (a whole-list answer that does not fit is split instead of failing, persisted job with real stages and no names, restart reads as interrupted, a live conversation pauses the build between calls, cancel / failure keep the last profile with an error code, duplicate start refused, job endpoint operator-only), streamed model calls (heartbeat, one retry for short answers, cancel mid-stream) |
+| Backend unit (`pytest`) | 425 | typed-client contract (`test_client_schemas.py`, 19: `api/client.ts` field names / literal unions = Pydantic models); common ground / flow fit / bare interest names / card answers + study (`test_common_ground.py`, 10); interest profiler engine (55 ported from `feat/interest-profiler`: Takeout parsing KO/EN, period filter, aggregation, consolidation, identity, culture, chunked inference with a fake model; + local Ollama client, cancellation, upload: zip/NFD/English/errors), profile service (Takeout → profile, evidence provenance, minimal storage, cache, answers carried across rebuilds and renames, 숨기기, versions, schema 1→2 migration, cancel (operator cancel keeps the last version), deletion incl. a model call in flight during deletion (no cache / slot recreated), no description call for dropped clusters, unreadable files, size limit, no titles in logs), profile → recommendation end to end (aliases, rejected/hidden never in the prompt incl. roll-up members, revision recorded, no-profile fallback), sessions (active session, explicit new session, resume/end/archive/erase, history, restart restore from the database, monotonic version, read-only ended sessions), QR mobile join (expiry, reuse, invalid, rate limit, restart, schema-1 migration) + roles (every route walked for a mobile token, other session, operator view/stream refused) + revocation (API, event stream, voice socket), access token, limits, CORS, removed endpoints are gone + exact API surface, interest validation (stored, survives restart, rejected never in the prompt, model revision recorded), recommendation pipeline (prompt, retrieval per participant, ranking, provenance, trigger policy, personalization on/off), voice protocol/session/VAD/STT scheduler, diarization attribution + revisions, voice→session bridge (enrollment, U, revisions, slow rounds), profiles, OAuth (mocked Google: PKCE, minimal scope, refresh, quota, empty data, disconnect + erase, slot delete revokes, Google's revocation answer reported separately from local deletion, no tokens in app logs), duplicate handling (containment merges vs broad/narrow, taste nesting, roll-up member links, hidden nested taste), concurrent builds (same profile, exact counts, stop writes nothing), analysis reliability (a whole-list answer that does not fit is split instead of failing, persisted job with real stages and no names, restart reads as interrupted, a live conversation pauses the build between calls, cancel / failure keep the last profile with an error code, duplicate start refused, job endpoint operator-only), streamed model calls (heartbeat, one retry for short answers, cancel mid-stream) |
 | Backend integration (`-m integration`) | 18 | 9 real Ollama (Korean multi-turn, topic shift, short context, repetition, prompt injection, LLM down, interest profiler build on qwen3:8b, personalization on/off) + 9 GPU (STT fixtures, diarization, a voice session closed before any audio) |
 | Frontend (`npm test`) | 68 | routes (no session in the URL), cards, stable card order, phone guide line, topic radar, progress steps, Interest Universe geometry (fit / zoom / label placement / hit-tests / roll-up links), SSE parsing, reconnect, phone presentation policy, bounded transcript, auth (token gate), user-model view, analysis job wording (reading vs writing vs silent, live-conversation pause), Google revocation notice, mic capture, PCM, voice client |
-| Golden replay | 13 model exchanges, 19 sections (re-recorded 2026-11-19 with fixture personas as profiles) | recommendation path end to end with real model outputs |
+| Golden replay | 23 model exchanges, 19 sections (re-recorded 2026-12-12 on qwen3:8b, system Ollama, fixture personas as profiles) | recommendation path end to end with real model outputs |
 
 ## 3. Results of the 2026-11-19 GPU / Ollama audit and analysis benchmarks
 
@@ -127,6 +127,27 @@ pre-existing warning. Screens at 1440 px and 390 px, light and dark, overview + 
 **not yet** viewed on it.
 
 Backend and golden replay unchanged by this round (no backend file changed).
+
+## 3l. Results of the 2026-12-12 refactor round 2 and the Claude answer-limit fix (commits `fd7a6f0`–)
+
+* Golden recording redone (`term_golden.py record --endpoint http://127.0.0.1:11434`, qwen3:8b on the system Ollama,
+  23 exchanges, 19 sections, 637 s): the 2026-11-19 recording predated the 2026-11-30 fields (pair state, card
+  condition / feedback, flow fit). Replaying it on the committed code and on each change of this round: 0 differing
+  sections, 0 misses, `replay.json` byte-identical before and after. Recording kept outside git (scratch directory).
+* Frontend splits (code moved unchanged, compared line by line): `Dashboard.tsx` 469 → 149 lines (+ `Overview.tsx`,
+  `LiveConversation.tsx`, `DevicesPanel.tsx`), `PhoneApp.tsx` 362 → 55 (+ `PhoneJoin.tsx`, `PhoneLive.tsx`).
+* Backend: `chat/routes.add_mobile_routes` (QR join, `/api/mobile/*`, `/api/devices*`) split out of `add_shared_routes`
+  (route order and generated OpenAPI byte-identical); `rank.clean_topic` reuses `text.clean_topic` (rank keeps its
+  Thai check); `recommend()` split into `_read_analysis` / `_pick`; `append_turn` / `add_turn` share `_push_turn`.
+* **Fix** (`caeedda`): Claude Haiku suggestion rounds failed with `llm_invalid_output` from about the 4th turn (seen on
+  a test server with synthetic data). Cause confirmed: `strict_schema()` removes `maxItems` / `maxLength` from the
+  schema Claude gets (17 constraints in `LLMOutput`, 6 in `LLMReasons`), while the answer is still validated against them;
+  Ollama's grammar enforces them, so local rounds never failed. `ClaudeClient` now cuts lists / strings to those limits
+  (`llm_router.fit_to_schema`); a validation failure logs the failing field paths and error types only
+  (`llm_invalid_fields`). The profiler's Claude path has no such limits. **automated**: an over-limit answer
+  (6 entities, a 60-character topic, 6 candidates) is trimmed and the round succeeds, and the test fails without the fix;
+  in-limit answers unchanged. **not yet verified** with a real Claude call (no API key on this server).
+* Results: backend 425 passed, frontend 68 passed, `tsc -b` / build OK, lint: the one existing warning.
 
 ## 3k. Results of the 2026-12-12 refactor round (no behaviour change; commits `15b190d`–)
 
@@ -758,7 +779,12 @@ forwarding; the server is never exposed):
 * Card answers (talked / skip) are collected, but no two-person study has been run yet.
 * Optional Claude (§3h): the running server picks up the key and the SDK only after a restart; the spend ledger uses the
   server's local date and prices from 2026-11 (update `app/llm_router.CHOICES` if prices change); a call that exceeds
-  the remaining budget is still completed (the cap stops the next one).
+  the remaining budget is still completed (the cap stops the next one). Answers over the removed list / string limits are
+  cut to them (§3l), not rejected; a cut topic can end mid-word. Not yet checked with a real Claude call (no key on this
+  server when fixed).
+* `GET /api/usermodel/interests/{id}/evidence` answers 422 for the test personas' interest ids (`s_<persona>_<n>`,
+  `tests/persona_support.py`): the route accepts only real ids (`i_` + 8 hex). Not changed: widening the pattern
+  loosens input validation, and renaming the fixture ids changes the golden recording's prompts.
 * Interest profiling is slow when qwen3:8b does not fit on a free GPU: 92 % of a build is token generation on the
   CPU-resident layers (§7; 432 s for 858 events, 1,428 s for 23,520 with 15/37 layers on GPU 2). Split over GPU 1 + 2
   (`LLM_GPU=1,2`, only while the voice stack is off) it takes 91 s / 400 s. qwen3:4b fails on the current prompts.
