@@ -366,6 +366,9 @@ class TopicRecommendationService:
                 return model.model_validate_json(content), attempt + 1
             except ValidationError as exc:
                 last_error = exc
+                # which fields failed (paths and error types only: never values or conversation text)
+                metrics_log.info(json.dumps({"event": "llm_invalid_fields", "attempt": attempt + 1, "fields": [
+                    ".".join(str(p) for p in e["loc"]) + ":" + e["type"] for e in exc.errors()[:10]]}))
         raise LLMInvalidOutput() from last_error
 
     @staticmethod

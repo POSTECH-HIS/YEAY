@@ -15,7 +15,7 @@ from app.chat.devices import Principal
 from app.chat.db import SessionDB
 from app.chat.service import ConversationService
 from app.chat.session_store import SessionStore
-from app.llm_router import CHOICES, ClaudeClient, ClaudeNotConfigured, RoutingClient, SpendLedger, cost_usd, strict_schema
+from app.llm_router import CHOICES, ClaudeClient, ClaudeNotConfigured, RoutingClient, SpendLedger, cost_usd, fit_to_schema, strict_schema
 from app.main import create_app
 from app.topics import rationale as twhy
 from app.topics.recommender import LLMOutput, TopicRecommendationService
@@ -191,3 +191,50 @@ def test_settings_ignore_variables_a_developer_tool_sets(monkeypatch):
     monkeypatch.setenv("claude_api", "k-test")
     s = Settings.from_env()
     assert s.claude_effort == "low" and s.claude_base_url == "https://api.anthropic.com" and s.claude_api_key == "k-test"
+
+
+def _over_limit() -> dict:
+    """GOOD with longer lists and strings than LLMOutput allows (the limits strict_schema() removes for Claude)."""
+    big = json.loads(json.dumps(GOOD, ensure_ascii=False))
+    a = big["analysis"]
+    a["entities"] = [{"text": f"대상{k}", "kind": "activity"} for k in range(6)]
+    a["recent_topics"] = ["러닝", "여행", "코스", "날씨", "음식"]
+    a["direction"] = "가" * 55
+    a["entities"][0]["text"] = "나" * 45
+    big["candidates"] = big["candidates"] + [dict(big["candidates"][0], topic=f"추가 주제 {k}") for k in range(3)]
+    big["candidates"][0]["topic"] = "러닝 " * 20  # 60 characters
+    return big
+
+
+def test_claude_answer_over_the_removed_limits_is_trimmed_not_rejected():
+    """Claude never sees maxItems / maxLength (strict_schema), so a long conversation made it write longer lists and
+    the whole answer failed LLMOutput validation (llm_invalid_output from about the 4th turn on, 2026-12-12)."""
+    big = _over_limit()
+    LLMOutput.model_validate(fit_to_schema(big, LLMOutput.model_json_schema()))  # fits after trimming
+    with pytest.raises(ValueError):
+        LLMOutput.model_validate(big)  # the answer as written does not
+    r, _, local = router(reply(big))
+    content, _ = asyncio.run(r.chat_json_stats([{"role": "user", "content": "U"}], LLMOutput.model_json_schema(), None))
+    out = LLMOutput.model_validate_json(content)
+    assert len(out.analysis.entities) == 4 and len(out.analysis.recent_topics) == 3 and len(out.candidates) == 4
+    assert out.candidates[0].topic == ("러닝 " * 20)[:40] and out.analysis.direction == "가" * 40
+    assert out.analysis.entities[0].text == "나" * 30 and local.requests == []
+
+
+def test_claude_round_with_a_long_answer_succeeds():
+    r, _, _ = router(reply(_over_limit()))
+    out = asyncio.run(TopicRecommendationService(r, 12, 0).recommend(ctx([("A", "주말에 러닝했어요"), ("B", "어디서요?")])))
+    assert out.status == "ok" and out.error_type is None and out.model == "claude-haiku-5-5"
+
+
+def test_answers_within_the_limits_are_unchanged():
+    schema = LLMOutput.model_json_schema()
+    assert fit_to_schema(GOOD, schema) == GOOD
+    reasons = {"reasons": [{"card": 1, "conversation": "{T1}에서", "interests": "", "why_now": "지금"}]}
+    assert fit_to_schema(reasons, twhy.LLMReasons.model_json_schema()) == reasons
+
+
+def test_reason_answer_is_fitted_too():
+    long = {"reasons": [{"card": k, "conversation": "가" * 300, "interests": "", "why_now": "나" * 250} for k in (1, 2, 3, 3)]}
+    out = twhy.LLMReasons.model_validate(fit_to_schema(long, twhy.LLMReasons.model_json_schema()))
+    assert len(out.reasons) == 3 and len(out.reasons[0].conversation) == 260 and len(out.reasons[0].why_now) == 200

@@ -48,7 +48,8 @@ STATE_CHOICE = "llm_choice"
 STATE_SPEND = "claude_spend"
 STATE_PROFILE_CHOICE = "profile_llm_choice"  # the interest-profile build's model (separate from suggestions)
 
-# JSON-schema keywords the structured-output format does not take; pydantic still checks them on our side.
+# JSON-schema keywords the structured-output format does not take; pydantic still checks them on our side, so
+# ClaudeClient fits each answer to the list / string limits first (fit_to_schema).
 _UNSUPPORTED = {"minLength", "maxLength", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf",
                 "minItems", "maxItems", "uniqueItems", "default", "pattern"}
 
@@ -65,6 +66,31 @@ def strict_schema(schema: Any) -> Any:
         out["additionalProperties"] = False
         out["required"] = list(out.get("properties", {}))
     return out
+
+
+def fit_to_schema(value: Any, schema: dict, defs: dict | None = None) -> Any:
+    """Cuts lists to maxItems and strings to maxLength, recursively (following $ref / anyOf), so an answer written
+    without the limits strict_schema() had to remove still passes the pydantic model they come from. Other
+    constraints (numbers, minLength) are left for pydantic to check."""
+    if defs is None:
+        defs = schema.get("$defs", {})
+    if "$ref" in schema:
+        schema = defs.get(schema["$ref"].rsplit("/", 1)[-1], {})
+    if "anyOf" in schema:
+        kind = {dict: "object", list: "array", str: "string"}.get(type(value))
+        branch = next((b for b in schema["anyOf"] if kind and (b.get("type") == kind or "$ref" in b)), None)
+        return fit_to_schema(value, branch, defs) if branch else value
+    if isinstance(value, dict):
+        props = schema.get("properties", {})
+        return {k: fit_to_schema(v, props[k], defs) if k in props else v for k, v in value.items()}
+    if isinstance(value, list):
+        if isinstance(schema.get("maxItems"), int):
+            value = value[: schema["maxItems"]]
+        items = schema.get("items")
+        return [fit_to_schema(v, items, defs) for v in value] if isinstance(items, dict) else value
+    if isinstance(value, str) and isinstance(schema.get("maxLength"), int):
+        return value[: schema["maxLength"]]
+    return value
 
 
 def cost_usd(choice: Choice, usage: dict[str, int]) -> float:
@@ -148,6 +174,10 @@ class ClaudeClient:
         text = next((b.text for b in response.content if getattr(b, "type", None) == "text"), None)
         if not isinstance(text, str):
             raise LLMInvalidOutput("claude: no text block", usage)
+        try:
+            text = json.dumps(fit_to_schema(json.loads(text), schema), ensure_ascii=False)
+        except ValueError:
+            pass  # not JSON: the caller's validation reports it
         return text, usage
 
     async def aclose(self) -> None:
