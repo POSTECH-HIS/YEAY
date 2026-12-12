@@ -286,39 +286,8 @@ class TopicRecommendationService:
                 outcome.model = routed.model
                 trace["llm"] = {"choice": routed.choice, "model": routed.model, "usd": routed.usd, "fallback": routed.fallback}
             t1 = time.perf_counter()
-            analysis = _analysis(raw)
-            outcome.analysis = analysis
-            a = getattr(raw, "analysis", None)
-            trace["notes"] = {"open_threads": [clean_topic(x) for x in (a.open_threads if a else []) if clean_topic(x)],
-                              "common_ground": [clean_topic(x) for x in (a.common_ground if a else []) if clean_topic(x)],
-                              "direction": analysis.direction}
-            outcome.current_topic = analysis.current_topic
-            outcome.interests = [e.name for e in analysis.expressed if len(e.name) <= MAX_TOPIC_CHARS] or [
-                e.text for e in analysis.entities if e.kind == "activity" and len(e.text) <= MAX_TOPIC_CHARS]
-            new_ctx = tctx.update(ctx.previous_context, analysis, ctx.turns)
-            outcome.context = new_ctx
-            candidates = [
-                trank.Candidate(topic=c.topic, type=c.type, interest_id=c.interest_id.strip(), context_turns=list(c.context_turns))
-                for c in getattr(raw, "candidates", [])
-            ]
-            trace["raw_candidates"] = [{"topic": c.topic, "type": c.type, "interest_id": c.interest_id, "context_turns": c.context_turns}
-                                       for c in candidates]
-            if raw.should_suggest:  # type: ignore[attr-defined]
-                outcome.status = "ok"
-                picked, considered = trank.rank(
-                    candidates, links=ctx.links, model=ctx.user_model, evidence=ctx.evidence, ctx=new_ctx,
-                    history=ctx.suggested_history, n_turns=len(ctx.turns), condition=ctx.condition,
-                    english_ok=trank.english_share([t.text for t in ctx.turns[-6:]]) >= 0.25,
-                    said=trank.said_text(ctx.turns), topic_fit=trank.topic_fit(candidates, ctx.turns),
-                    pair_state=ctx.pair_state,
-                )
-                outcome.suggestions = [_suggestion(c, ctx, new_ctx) for c in picked]
-                trace["ranking"] = [_cand_dict(c) for c in considered]
-                if not outcome.suggestions:
-                    outcome.message = MESSAGES["no_suggestion"]
-            else:
-                outcome.message = MESSAGES["no_suggestion"]
-                trace["ranking"] = []
+            new_ctx = self._read_analysis(raw, ctx, outcome, trace)
+            self._pick(raw, ctx, new_ctx, outcome, trace)
             trace["stages_ms"]["filter_rank"] = round((time.perf_counter() - t1) * 1000)
         except LLMError as exc:
             outcome.status = "error"
@@ -333,6 +302,48 @@ class TopicRecommendationService:
             trace["error"] = outcome.error_type
         self._log(outcome, ctx, outcome.latency_ms)
         return outcome
+
+    @staticmethod
+    def _read_analysis(raw: BaseModel, ctx: RecommendationContext, outcome: RecommendationOutcome, trace: dict):
+        """The model's analysis -> outcome (current topic, interests, analysis), trace notes and the updated context."""
+        analysis = _analysis(raw)
+        outcome.analysis = analysis
+        a = getattr(raw, "analysis", None)
+        trace["notes"] = {"open_threads": [clean_topic(x) for x in (a.open_threads if a else []) if clean_topic(x)],
+                          "common_ground": [clean_topic(x) for x in (a.common_ground if a else []) if clean_topic(x)],
+                          "direction": analysis.direction}
+        outcome.current_topic = analysis.current_topic
+        outcome.interests = [e.name for e in analysis.expressed if len(e.name) <= MAX_TOPIC_CHARS] or [
+            e.text for e in analysis.entities if e.kind == "activity" and len(e.text) <= MAX_TOPIC_CHARS]
+        new_ctx = tctx.update(ctx.previous_context, analysis, ctx.turns)
+        outcome.context = new_ctx
+        return new_ctx
+
+    @staticmethod
+    def _pick(raw: BaseModel, ctx: RecommendationContext, new_ctx, outcome: RecommendationOutcome, trace: dict) -> None:
+        """The model's candidates -> filtered, ranked suggestions on the outcome; every candidate in the trace."""
+        candidates = [
+            trank.Candidate(topic=c.topic, type=c.type, interest_id=c.interest_id.strip(), context_turns=list(c.context_turns))
+            for c in getattr(raw, "candidates", [])
+        ]
+        trace["raw_candidates"] = [{"topic": c.topic, "type": c.type, "interest_id": c.interest_id, "context_turns": c.context_turns}
+                                   for c in candidates]
+        if raw.should_suggest:  # type: ignore[attr-defined]
+            outcome.status = "ok"
+            picked, considered = trank.rank(
+                candidates, links=ctx.links, model=ctx.user_model, evidence=ctx.evidence, ctx=new_ctx,
+                history=ctx.suggested_history, n_turns=len(ctx.turns), condition=ctx.condition,
+                english_ok=trank.english_share([t.text for t in ctx.turns[-6:]]) >= 0.25,
+                said=trank.said_text(ctx.turns), topic_fit=trank.topic_fit(candidates, ctx.turns),
+                pair_state=ctx.pair_state,
+            )
+            outcome.suggestions = [_suggestion(c, ctx, new_ctx) for c in picked]
+            trace["ranking"] = [_cand_dict(c) for c in considered]
+            if not outcome.suggestions:
+                outcome.message = MESSAGES["no_suggestion"]
+        else:
+            outcome.message = MESSAGES["no_suggestion"]
+            trace["ranking"] = []
 
     async def explain(self, ctx: RecommendationContext, suggestions: list[Suggestion], notes: dict | None = None) -> dict[str, dict]:
         """Second step: a detailed reason per new card (suggestion id -> stored rationale). Errors propagate (the
