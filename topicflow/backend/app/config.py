@@ -111,7 +111,7 @@ class Settings:
     context_window_turns: int = 12
     max_request_bytes: int = 16 * 1024
 
-    debug: bool = True
+    debug: bool = False  # traces, latency and /api/docs on the operator screen: only for evaluation runs (TOPICFLOW_DEBUG=true)
 
     # Serve the built web app (frontend/dist) from this server, so one SSH tunnel to :8000 is enough
     frontend_dist: Path = BACKEND_DIR.parent / "frontend" / "dist"

@@ -208,3 +208,11 @@ def test_api_surface_is_the_term_app():
         "/api/usermodel/takeout", "/api/usermodel/universe", "/api/usermodel/versions", "/api/usermodel/versions/{revision}",
         "/api/voice/status", "/api/voice/ws",
     ])
+
+
+def test_debug_is_off_unless_asked_for():
+    # traces, latency and the API docs are for evaluation runs only (TOPICFLOW_DEBUG=true)
+    from app.config import Settings
+    assert Settings().debug is False
+    client = make_client(make_settings(debug=False))
+    assert client.get("/api/docs").status_code == 404 and client.get("/api/openapi.json").status_code == 404
