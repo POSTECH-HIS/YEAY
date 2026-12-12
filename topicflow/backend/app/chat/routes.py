@@ -147,6 +147,19 @@ def _hidden(session: Session, viewer: str, participant: str | None, raw_id: str)
     return (it.visibility if it else None) != "shareable"
 
 
+def _partner_hidden(session: Session, viewer: str, owner: str | None, name: str | None) -> bool:
+    """Is the partner's interest a card links to (provenance partner_link, stored by name) private on this screen?"""
+    if viewer == "operator" or not name:
+        return False
+    partner = {"A": "B", "B": "A"}.get(owner or "")
+    p = (session.participants or {}).get(partner or "")
+    model = p.source.model() if p is not None and p.source is not None else None
+    if model is None:
+        return True  # cannot check: do not name it
+    it = next((i for i in model.interests if i.canonical_name == name), None)
+    return (it.visibility if it else None) != "shareable"
+
+
 def _interests(session: Session, viewer: str, speaker: str) -> list[dict]:
     """Interests of one participant for the screens (no titles): the validated model — rejected ones are left out
     (they are never used), the person's answers are included."""
@@ -168,8 +181,16 @@ def _redact(session: Session, viewer: str, s: Suggestion) -> Suggestion:
     s = s.model_copy(update={"rationale": twhy.render(s.rationale, lambda who, iid: _hidden(session, viewer, who, iid))})
     prov = s.provenance
     interest = (prov or {}).get("verified", {}).get("interest")
-    if not interest or not _hidden(session, viewer, interest.get("participant"), interest.get("interest_id") or ""):
+    if not interest:
         return s
+    if not _hidden(session, viewer, interest.get("participant"), interest.get("interest_id") or ""):
+        link = interest.get("partner_link")
+        if not link or not _partner_hidden(session, viewer, interest.get("participant"), link.get("partner_interest")):
+            return s
+        # a shown interest linked to the partner's private one: keep the kind of link, not the partner's interest
+        # (its name, or a bridge label built from it)
+        interest = {**interest, "partner_link": {**link, "partner_interest": None, "bridge": None, "redacted": True}}
+        return s.model_copy(update={"provenance": {**prov, "verified": {**prov["verified"], "interest": interest}}})  # type: ignore[dict-item]
     redacted = {**interest, "name": None, "interest_id": None, "evidence_sources": {}, "engagement": None,
                 "partner_link": None, "redacted": True}
     prov = {**prov, "verified": {**prov["verified"], "interest": redacted},  # type: ignore[dict-item]

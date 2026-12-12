@@ -126,12 +126,17 @@ export function cardView(s: Suggestion): CardView {
     ? bi('대화에서', 'From the conversation')
     : it.redacted ? bi(`${owner}의 관심사 (비공개)`, `${owner}'s interest (private)`) : bi(`${owner}의 관심사`, `${owner}'s interest`)
   const other = owner === 'A' ? 'B' : 'A'
-  const partner = it?.partner_link
-    ? it.partner_link.kind === 'same'
-      ? bi(`${other}도 '${it.partner_link.partner_interest}'에 관심이 있어요`, `${other} is also into '${it.partner_link.partner_interest}'`)
-      : bi(`${other}의 '${it.partner_link.partner_interest}'와 연결돼요 (${it.partner_link.bridge ?? ''})`,
-        `Links to ${other}'s '${it.partner_link.partner_interest}' (${it.partner_link.bridge ?? ''})`)
-    : null
+  const pl = it?.partner_link ?? null
+  const partner = !pl
+    ? null
+    : pl.partner_interest === null // the partner's interest is private on this screen: no name, no bridge label
+      ? pl.kind === 'same'
+        ? bi(`${other}에게도 같은 관심사가 있어요`, `${other} has the same interest`)
+        : bi(`${other}의 관심사와 연결돼요`, `Links to one of ${other}'s interests`)
+      : pl.kind === 'same'
+        ? bi(`${other}도 '${pl.partner_interest}'에 관심이 있어요`, `${other} is also into '${pl.partner_interest}'`)
+        : bi(`${other}의 '${pl.partner_interest}'와 연결돼요 (${pl.bridge ?? ''})`,
+          `Links to ${other}'s '${pl.partner_interest}' (${pl.bridge ?? ''})`)
   return {
     id: s.id,
     topic: s.topic,
