@@ -160,6 +160,12 @@ Backend and golden replay unchanged by this round (no backend file changed).
   on the test server; unit-tested), the model-change round (no Claude used; unit-tested).
 * Results: backend 458 passed, frontend 70 passed, `tsc -b` / build OK, lint: the one existing warning, golden replay
   identical against the re-recorded baseline.
+* **Unused-code removal** (`bc61b0f`, `b05e956`; ARCHITECTURE §8): tools vulture 2.14 and pyflakes 3.4.0 (scratch venv,
+  not in the project venv), an export scan of `frontend/src`, `tsc` with noUnusedLocals / noUnusedParameters, a CSS
+  class scan, a route-vs-client scan, a settings / `.env.example` key scan, a fixture and script reference scan. After
+  removal: backend 458 passed (integration tests still collect: 18), golden replay identical, pyflakes clean;
+  frontend 70 passed, tsc / lint (one existing warning) / build OK. No dependency was unused, so nothing was re-locked;
+  pip-audit / npm audit as in §3o.
 
 ## 3o. Results of the 2026-12-12 robustness round and the simulated study (commits `3cdbd97`–)
 
