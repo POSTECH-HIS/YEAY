@@ -146,7 +146,10 @@ Backend and golden replay unchanged by this round (no backend file changed).
   (`llm_router.fit_to_schema`); a validation failure logs the failing field paths and error types only
   (`llm_invalid_fields`). The profiler's Claude path has no such limits. **automated**: an over-limit answer
   (6 entities, a 60-character topic, 6 candidates) is trimmed and the round succeeds, and the test fails without the fix;
-  in-limit answers unchanged. **not yet verified** with a real Claude call (no API key on this server).
+  in-limit answers unchanged. **manually verified** (2026-12-12, real API, the key in `backend/.env`; the round-2
+  session had looked for another variable name): a synthetic 8-turn Korean talk (Busan trip, running, film camera,
+  food; no profiles), Claude Haiku 5.5, effort low, one round at each of turns 4–8 plus the reasons of the last
+  round: 5/5 rounds `ok` with 2–3 cards and no fallback, reasons 2 of 2, 6 calls $0.0046.
 * Results: backend 425 passed, frontend 68 passed, `tsc -b` / build OK, lint: the one existing warning.
 
 ## 3k. Results of the 2026-12-12 refactor round (no behaviour change; commits `15b190d`–)
