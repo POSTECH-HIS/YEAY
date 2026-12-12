@@ -217,7 +217,7 @@ def test_claude_answer_over_the_removed_limits_is_trimmed_not_rejected():
     content, _ = asyncio.run(r.chat_json_stats([{"role": "user", "content": "U"}], LLMOutput.model_json_schema(), None))
     out = LLMOutput.model_validate_json(content)
     assert len(out.analysis.entities) == 4 and len(out.analysis.recent_topics) == 3 and len(out.candidates) == 4
-    assert out.candidates[0].topic == ("러닝 " * 20)[:40] and out.analysis.direction == "가" * 40
+    assert out.candidates[0].topic == ("러닝 " * 13).strip() and out.analysis.direction == "가" * 40  # whole words; no space: cut
     assert out.analysis.entities[0].text == "나" * 30 and local.requests == []
 
 
@@ -276,3 +276,11 @@ def test_non_finite_numbers_in_settings_are_refused(monkeypatch):
         Settings.from_env()
     monkeypatch.setenv("TOPICFLOW_CLAUDE_DAILY_BUDGET_USD", "0.5")
     assert Settings.from_env().claude_daily_budget_usd == 0.5
+
+
+def test_long_strings_are_cut_at_a_word_boundary():
+    from app.llm_router import _cut_words
+
+    assert _cut_words("여행지에서 아침마다 달리며 도시 구경하는 법과 코스 고르는 요령", 20) == "여행지에서 아침마다 달리며 도시"
+    assert _cut_words("짧은 주제", 20) == "짧은 주제"
+    assert _cut_words("띄어쓰기없는아주긴주제입니다정말로길어요", 10) == "띄어쓰기없는아주긴주"  # no space: plain cut

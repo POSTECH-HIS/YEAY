@@ -70,7 +70,7 @@ def strict_schema(schema: Any) -> Any:
 
 
 def fit_to_schema(value: Any, schema: dict, defs: dict | None = None) -> Any:
-    """Cuts lists to maxItems and strings to maxLength, recursively (following $ref / anyOf), so an answer written
+    """Cuts lists to maxItems and strings to maxLength (at a word boundary when possible), recursively (following $ref / anyOf), so an answer written
     without the limits strict_schema() had to remove still passes the pydantic model they come from. Other
     constraints (numbers, minLength) are left for pydantic to check."""
     if defs is None:
@@ -90,8 +90,20 @@ def fit_to_schema(value: Any, schema: dict, defs: dict | None = None) -> Any:
         items = schema.get("items")
         return [fit_to_schema(v, items, defs) for v in value] if isinstance(items, dict) else value
     if isinstance(value, str) and isinstance(schema.get("maxLength"), int):
-        return value[: schema["maxLength"]]
+        return _cut_words(value, schema["maxLength"])
     return value
+
+
+def _cut_words(text: str, limit: int) -> str:
+    """At most `limit` characters, ending on a whole word when a space falls in the second half (a topic cut
+    mid-word reads as broken on the cards)."""
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    space = cut.rfind(" ")
+    if space >= limit // 2:
+        cut = cut[:space]
+    return cut.rstrip(" ,·-")
 
 
 def cost_usd(choice: Choice, usage: dict[str, int]) -> float:
