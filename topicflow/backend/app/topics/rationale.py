@@ -167,7 +167,8 @@ def _notes(notes: dict) -> str:
 def _scrub(text: str, refs: dict) -> str:
     """Clean-up of what the model wrote: turn texts it copied after a token are removed (the screen quotes the turn);
     channel / artist names it copied become their tokens; an interest name becomes its token only when nobody said it in
-    the conversation (a word people said is not private); tokens that were not offered are removed."""
+    the conversation (a word people said is not private); a sentence citing a turn that was not offered is dropped;
+    other tokens that were not offered are removed."""
     said = " ".join(r["text"] for r in refs.values() if r["kind"] == "turn")
     for r in refs.values():
         if r["kind"] == "turn" and len(r["text"]) >= 8:
@@ -177,8 +178,12 @@ def _scrub(text: str, refs: dict) -> str:
         if not name or len(name) < 2 or (r["kind"] == "interest" and name in said):
             continue
         text = text.replace(f"'{name}'", f"{{{tok}}}").replace(f"‘{name}’", f"{{{tok}}}").replace(name, f"{{{tok}}}")
-    # a token that was not offered: a turn becomes "다음 발화" (the sentence stays readable), anything else is removed
-    text = TOKEN.sub(lambda m: m.group(0) if m.group(1) in refs else ("다음 발화" if m.group(1).startswith("T") else ""), text)
+    # a turn token that was not offered (a turn outside the window, or one that has not happened yet): the sentence
+    # describes a turn nobody can check, so it is dropped (it used to become "다음 발화", which reads like a real turn);
+    # any other token that was not offered is removed
+    text = " ".join(x for x in re.split(r"(?<=[.!?。])\s+", text)
+                    if not any(m.group(1).startswith("T") and m.group(1) not in refs for m in TOKEN.finditer(x)))
+    text = TOKEN.sub(lambda m: m.group(0) if m.group(1) in refs else "", text)
     text = re.sub(r"\{([ABU])\}", r"\1", text)  # a person written as a token ("{B} might also...") is just the letter
     text = re.sub(r"\s*·\s*(·\s*)+", " · ", text)  # separators left around removed pieces
     return re.sub(r"\s{2,}", " ", text).strip(" ·")

@@ -1,6 +1,7 @@
 """Why a suggestion was made (topics/rationale.py, 2026-11-20): a second model call writes a grounded reason per card
 after the cards are shown; the model refers to turns / interests / records by tokens only; the server checks them,
 turns copied names back into tokens and fills them in per viewer (the phone never names a private interest)."""
+import json
 from types import SimpleNamespace
 
 from app.chat.schemas import Suggestion, Turn
@@ -39,11 +40,13 @@ def test_the_prompt_offers_tokens_for_turns_interests_and_youtube_evidence():
 def test_copied_names_become_tokens_and_invented_tokens_are_dropped():
     s = Suggestion(topic="여행지 러닝", type="bridging", id="s1", context_turns=[2], related_interest_ids=["A:run"])
     _, refs = twhy.build(_ctx(), [s])
-    raw = twhy.LLMReasons(reasons=[twhy.LLMReason(card=1, conversation="{T2}에서 B가 러닝을 말했고 {T99}도 있어요.",
+    raw = twhy.LLMReasons(reasons=[twhy.LLMReason(card=1, conversation="{T2}에서 B가 러닝을 말했어요. {T99}에서 A가 일정을 물어봐요.",
                                                   interests="러닝 크루를 좋아하는 A가 달리는채널을 12일 봤어요 {E1} {B:ghost}",
                                                   why_now="지금 여행 이야기와 이어져요.")])
     out = twhy.parse(raw, [s], refs)["s1"]
     assert "{T99}" not in out["conversation"] and "{T2}" in out["conversation"]
+    # the sentence about a turn that was never offered (here: one that has not happened) is dropped, not reworded
+    assert out["conversation"] == "{T2}에서 B가 러닝을 말했어요." and "다음 발화" not in json.dumps(out, ensure_ascii=False)
     assert "러닝 크루" not in out["interests"] and "{A:run}" in out["interests"]
     assert "달리는채널" not in out["interests"] and out["interests"].count("{E1}") == 2 and "{B:ghost}" not in out["interests"]
     assert set(out["refs"]) == {"T2", "A:run", "E1"}  # only what is used is stored
