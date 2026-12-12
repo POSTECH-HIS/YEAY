@@ -181,8 +181,9 @@ export const SERVER_PATTERNS: Array<[RegExp, (m: RegExpExecArray) => string]> = 
   // chat/voice_bridge.py voice enrollment
   [/^(.+)님, 몇 초 동안 편하게 말해 주세요\.$/, (m) => `${m[1]}, please speak naturally for a few seconds.`],
   [/^(.+)님의 목소리를 등록했어요 \(목소리 (.+)\)\.$/, (m) => `Registered ${m[1]}'s voice (voice ${m[2]}).`],
-  [/^이 목소리는 이미 (.+)로 등록되어 있어요\. (.+)님이 말해 주세요\.$/,
-    (m) => `This voice is already registered as ${m[1]}. ${m[2]}, please speak.`],
+  [/^이 목소리는 이미 (.+)님으로 등록되어 있어요\. 같은 분이 다시 말했다면 (.+)님이 말해 주세요\. 두 분이 각자 말했는데도 이렇게 나오면 두 목소리가 하나로 들린 거예요: ‘다시 등록’을 눌러 주세요\.$/,
+    (m) => `This voice is already registered as ${m[1]}. If the same person spoke again, ${m[2]}, please speak. If you each spoke and still see this, your two voices were heard as one: tap ‘Enrol again’.`],
+  [/^목소리 (\d): (.+)님으로 정했어요\.$/, (m) => `Voice ${m[1]} is now ${m[2]}.`],
   // topics/rank.py explanation()
   [/^지금 대화\((.*)\)에서 이어지는 (\S*) ?주제$/, (m) => {
     const type = m[2] ? (SERVER_EN[m[2]] ?? m[2]).toLowerCase() + ' ' : ''

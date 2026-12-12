@@ -196,7 +196,7 @@ def test_api_surface_is_the_term_app():
         "/api/devices", "/api/devices/{device_id}", "/api/mobile/join", "/api/mobile/me", "/api/mobile/leave",
         "/api/shared", "/api/shared/active", "/api/shared/options", "/api/shared/{session_id}",
         "/api/shared/{session_id}/archive", "/api/shared/{session_id}/end",
-        "/api/shared/{session_id}/enroll", "/api/shared/{session_id}/events",
+        "/api/shared/{session_id}/enroll", "/api/shared/{session_id}/events", "/api/shared/{session_id}/voices/{voice}",
         "/api/shared/{session_id}/history", "/api/shared/{session_id}/join-token",
         "/api/shared/{session_id}/participants/{speaker}", "/api/shared/{session_id}/personalization",
         "/api/shared/{session_id}/refresh", "/api/shared/{session_id}/resume", "/api/shared/{session_id}/study",

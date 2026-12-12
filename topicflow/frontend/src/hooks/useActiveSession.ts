@@ -3,7 +3,7 @@
 // and whenever the shown session stops being the active one (another device started a new session).
 
 import { useCallback, useState } from 'react'
-import { api, ApiError, errorMessage } from '../api/client'
+import { api, ApiError, errorMessage, type ProfilePair } from '../api/client'
 import { useCheckOnReturn } from './useCheckOnReturn'
 
 export type ActiveState = 'loading' | 'none' | 'ready' | 'error'
@@ -29,11 +29,12 @@ export function useActiveSession() {
 
   useCheckOnReturn(check)
 
-  /** The explicit "새 세션": the server ends (keeps) the previous active session and activates a new one. */
-  const createNew = useCallback(async (): Promise<boolean> => {
+  /** The explicit "새 세션": the server ends (keeps) the previous active session and activates a new one, with the two
+   *  people's profiles bound (the pair chosen in the same step; without one, the pair used last). */
+  const createNew = useCallback(async (pair?: ProfilePair): Promise<boolean> => {
     setCreating(true)
     try {
-      const s = await api.sharedCreate()
+      const s = await api.sharedCreate(pair)
       setSessionId(s.session_id)
       setState('ready')
       return true

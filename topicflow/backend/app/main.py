@@ -260,6 +260,7 @@ def create_app(
     async def llm_choose(body: LlmChoiceIn) -> dict:
         if routed is None:
             return JSONResponse({"detail": "llm_not_routed"}, status_code=409)
+        before = routed.choice()
         try:
             if body.choice is not None:
                 routed.set_choice(body.choice)
@@ -268,7 +269,23 @@ def create_app(
         except ClaudeNotConfigured:
             return JSONResponse({"detail": "claude_not_configured"}, status_code=409)
         logger.info("llm choice: suggestions=%s profile=%s", routed.choice(), routed.profile_choice())
+        if routed.choice() != before:
+            refresh_active_with_new_model()
         return {**routed.status(), "routed": True}
+
+    def refresh_active_with_new_model() -> None:
+        """A new suggestion model: the active conversation gets one round from it now (not only at the next turn)."""
+        sid = service.store.active_id()
+        if sid is None or not service.store.has(sid):
+            return
+        session = service.store.get(sid)
+        if session.status != "active" or not session.turns:
+            return
+        task = asyncio.create_task(service.refresh(sid))
+        model_change_rounds.add(task)
+        task.add_done_callback(model_change_rounds.discard)
+
+    model_change_rounds: set[asyncio.Task] = set()
 
     add_shared_routes(app, service, usermodel, settings, bridge, voice, devices)
     add_profile_routes(app, profiles)

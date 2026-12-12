@@ -4,7 +4,7 @@
 import { useEffect, useState } from 'react'
 import { api, errorMessage, type Health, type SharedOptions, type LlmStatus, type SharedSession, type Speaker, type StudySummary } from '../../api/client'
 import { useSharedSession } from '../../hooks/useSharedSession'
-import { enrollmentDone, LIVE_STATUS_LABEL } from '../../term/model'
+import { LIVE_STATUS_LABEL, personName, personNames, unassignedVoices } from '../../term/model'
 import { B, Tx } from '../Tx'
 import { ModelChoiceButtons } from '../ModelChoiceButtons'
 import { bi, parts, plain, serverText, usd } from '../../i18n'
@@ -70,6 +70,7 @@ export function Participants({ s, sh, options }: { s: SharedSession; sh: Shared;
           <div key={sp} className="pt">
             <div className="pt__head">
               <span className={`ph-spk ph-spk--${sp}`}>{sp}</span>
+              {bound && <b className="pt__name">{personName(s.participants, sp)}</b>}
               <SourcePicker speaker={sp} options={options} value={p ? `${p.kind}|${p.ref ?? ''}` : 'none|'} disabled={sh.busy} onPick={(k, r) => void sh.bind(sp, k, r)} />
             </div>
             <p className="pt__meta">
@@ -92,7 +93,9 @@ export function Participants({ s, sh, options }: { s: SharedSession; sh: Shared;
 
 export function SystemStatus({ s, sh, health, phones }: { s: SharedSession; sh: Shared; health: Health | null; phones: number }) {
   const v = s.voice
-  const done = enrollmentDone(v)
+  const names = personNames(s.participants)
+  const open = unassignedVoices(v)
+  const mapping = v?.enrollment.mapping ?? {}
   const rec = s.recommendation
   const personal = s.condition !== 'context_only'
   const voice = !health ? ['off', bi('서버 확인 중', 'Checking server')] : !health.voice ? ['bad', bi('서버 음성 인식이 꺼져 있어요', 'Server speech recognition is off')] : !v?.attached
@@ -106,7 +109,24 @@ export function SystemStatus({ s, sh, health, phones }: { s: SharedSession; sh: 
       <h3 id="sys-title"><B ko="상태" en="Status" /></h3>
       <dl className="kv">
         <dt><B ko="음성" en="Voice" /></dt><dd><span className={`sdot sdot--${voice[0]}`} aria-hidden /><Tx>{voice[1]}</Tx></dd>
-        {v?.attached && <><dt><B ko="목소리 등록" en="Voice enrolment" /></dt><dd>{done.length ? done.join(', ') : <Tx>{bi('없음 (화자 1·2로 표시)', 'None (shown as Voice 1·2)')}</Tx>}{v.enrollment.message ? <> · <Tx>{serverText(v.enrollment.message)}</Tx></> : ''}</dd></>}
+        {v?.attached && <><dt><B ko="목소리" en="Voices" /></dt><dd>
+          {Object.keys(mapping).length
+            ? <Tx>{bi(Object.entries(mapping).map(([vc, sp]) => `목소리 ${vc} = ${names[sp]}`).join(', '), Object.entries(mapping).map(([vc, sp]) => `Voice ${vc} = ${names[sp]}`).join(', '))}</Tx>
+            : <Tx>{bi('아직 모름 (발화는 화자 1·2로 표시, 추천은 두 프로필 모두 사용)', 'Not known yet (turns show as Voice 1·2; suggestions use both profiles)')}</Tx>}
+          {v.enrollment.message ? <> · <Tx>{serverText(v.enrollment.message)}</Tx></> : ''}
+          {v.diarization !== false && open.map((vc) => (
+            <span key={vc} className="voicemap" role="group" aria-label={plain(bi(`목소리 ${vc}는 누구예요?`, `Who is voice ${vc}?`))}>
+              {(['A', 'B'] as Speaker[]).map((sp) => (
+                <button key={sp} type="button" className="btn btn--small" disabled={sh.busy} onClick={() => void sh.assignVoice(vc, sp)}>
+                  <Tx inline>{bi(`목소리 ${vc} → ${names[sp]}`, `Voice ${vc} → ${names[sp]}`)}</Tx>
+                </button>
+              ))}
+            </span>
+          ))}
+          {(Object.keys(mapping).length > 0 || v.enrollment.status === 'failed') && (
+            <button type="button" className="btn btn--small btn--ghost" disabled={sh.busy} onClick={() => void sh.resetEnroll()}><B ko="다시 등록" en="Enrol again" inline /></button>
+          )}
+        </dd></>}
         <dt><B ko="로컬 모델" en="Local model" /></dt><dd><span className={`sdot sdot--${model[0]}`} aria-hidden /><Tx>{model[1]}</Tx></dd>
         <dt><B ko="마지막 추천" en="Last suggestion" /></dt>
         <dd>{s.generating ? <Tx>{bi('고르는 중…', 'Picking…')}</Tx> : rec?.status === 'error'
@@ -164,7 +184,7 @@ function ModelChoice({ version }: { version: number }) {
         label={bi('추천 모델 선택', 'Suggestion model')} onPick={(id) => void pick(id)} />
       {current?.external && <p className="tr__hint"><B ko="이 모델을 고르면 최근 대화 발화와 쓰인 관심사·채널 이름이 Anthropic으로 전송돼요. 관심사 프로필 분석 모델은 프로필 화면에서 따로 골라요." en="With this model, recent turns and the interest / channel names used are sent to Anthropic. The profile analysis model is chosen separately on the Profile screen." /></p>}
       {st.claude_configured
-        ? <p className="tr__hint"><Tx>{bi(
+        ? <p className={`llm-spend${st.over_budget ? ' llm-spend--over' : ''}`}><Tx>{bi(
           `오늘 Claude 사용 ${spent} / 한도 ${budget} · ${calls}회${st.over_budget ? ' · 한도 도달: 로컬로 답해요' : ''}`,
           `Claude today ${spent} of ${budget} · ${calls} calls${st.over_budget ? ' · limit reached: local answers' : ''}`,
         )}</Tx></p>

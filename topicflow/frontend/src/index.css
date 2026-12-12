@@ -1012,6 +1012,14 @@ code, .tbl td, .pf-stat__v, .tr__meta, .rec__owner, .sbar__meta, .uv__chip b, .p
 
 /* suggestion-model choice on the dashboard (backend app/llm_router.py) */
 .llm-choice { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+.llm-spend { margin: 0; font-size: var(--t-md); font-weight: 600; color: var(--text); }
+.llm-spend--over { color: var(--danger); }
+.pt__name { font-size: var(--t-md); }
+.voicemap { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.newpair { display: flex; flex-direction: column; gap: var(--s2); color: var(--text); }
+.newpair p { margin: 0; }
+.newpair__row { display: flex; align-items: center; gap: var(--s2); }
+.newpair__row select { flex: 1; min-width: 0; }
 .seg { display: flex; flex-wrap: wrap; gap: 6px; }
 .seg button { flex: 1 1 auto; min-height: 34px; padding: 4px 10px; border: 1px solid var(--border); background: var(--surface-2); color: var(--muted); font-size: var(--t-xs); border-radius: 6px; }
 .seg button.is-on { border-color: var(--primary); color: var(--primary); font-weight: 700; background: color-mix(in srgb, var(--primary) 10%, var(--surface)); }

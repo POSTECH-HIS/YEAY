@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from 'react'
 import type { SharedSession } from '../../api/client'
-import { cardView, progressSteps, speakerLabel } from '../../term/model'
+import { cardView, personTags, progressSteps, speakerLabel } from '../../term/model'
 import { TopicRadar } from './Visuals'
 import { B, Tx } from '../Tx'
 import { Why } from './Why'
@@ -25,7 +25,7 @@ export function Live({ s }: { s: SharedSession }) {
         {s.suggestions.length ? (
           <ol className="recs__list">
             {s.suggestions.map((x) => {
-              const c = cardView(x)
+              const c = cardView(x, personTags(s.participants))
               return (
                 <li key={c.id ?? c.topic} className={`rec rec--${c.owner ?? 'conv'}`}>
                   <div className="rec__top"><b>{c.topic}</b><span className="rec__owner"><Tx inline>{c.ownerLabel}</Tx></span>
@@ -46,7 +46,7 @@ export function Live({ s }: { s: SharedSession }) {
         {s.turns.length === 0 ? <p className="empty-line"><B ko="아직 발화가 없어요." en="No turns yet." /></p> : (
           <ol className="tr__list">
             {s.turns.map((t, i) => {
-              const l = speakerLabel(t)
+              const l = speakerLabel(t, personTags(s.participants))
               return (
                 <li key={t.utterance_id ?? i} ref={i === s.turns.length - 1 ? bottom : undefined}>
                   <span className={`ph-spk ph-spk--${l.tone}`}><Tx inline>{l.text}</Tx></span>

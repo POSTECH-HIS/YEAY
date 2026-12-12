@@ -7,11 +7,11 @@
 //   기기       every phone that joined a session by QR code: state, session, revoke (QR itself: "휴대폰 연결" on 진행)
 // It follows the server's active session: a reload never changes the session; only "새 세션" does.
 
-import { useCallback, useEffect, useState } from 'react'
-import { accessToken, api, errorMessage, logout, type Health, type SharedOptions } from '../../api/client'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { accessToken, api, errorMessage, logout, type Health, type ProfilePair, type SharedOptions } from '../../api/client'
 import { useActiveSession } from '../../hooks/useActiveSession'
 import { useSharedSession } from '../../hooks/useSharedSession'
-import { oauthResultMessage, termHash, type TermRoute } from '../../term/model'
+import { initialPair, oauthResultMessage, termHash, type TermRoute } from '../../term/model'
 import { UserModelView } from '../profile/UserModelView'
 import { useConfirm } from '../../hooks/useConfirm'
 import { ConnectedPhones, MobileConnectModal } from './MobileConnect'
@@ -21,6 +21,7 @@ import { bi, koOf, parts, plain, serverText } from '../../i18n'
 import { SessionBar, Participants, SystemStatus, Study } from './Overview'
 import { Live } from './LiveConversation'
 import { Devices } from './DevicesPanel'
+import { NewSessionPair } from './NewSessionPair'
 
 export function Dashboard({ route, go, health }: { route: TermRoute; go: (h: string) => void; health: Health | null }) {
   const active = useActiveSession()
@@ -47,14 +48,22 @@ export function Dashboard({ route, go, health }: { route: TermRoute; go: (h: str
       body: bi('그 휴대폰은 바로 접근이 끊기고, 다시 쓰려면 QR을 스캔해야 해요.', 'That phone loses access at once and must scan the QR again.') })) return
     try { await api.deviceRevoke(d.id) } catch (err) { setNote(errorMessage(err)) }
   }
+  const pairChoice = useRef<ProfilePair>({ A: null, B: null })
   const newSession = async () => {
     const recording = s?.live_status === 'recording'
+    const opts = await api.sharedOptions().catch(() => options)
+    pairChoice.current = initialPair(opts)
     if (!await ask({
       title: bi('새 세션을 시작할까요?', 'Start a new session?'), confirm: bi('새 세션 시작', 'Start new session'),
-      body: recording ? bi('휴대폰이 지금 듣는 중이에요. 이 세션을 끝내고 새로 시작해요.', 'The phone is listening now. This ends the session and starts a new one.') : undefined,
-      keeps: [bi('지금 세션의 전사와 추천 (기록 탭)', 'This session’s transcript and suggestions (History)')],
+      body: (
+        <>
+          <NewSessionPair options={opts} initial={pairChoice.current} onChange={(p) => { pairChoice.current = p }} />
+          {recording && <p><Tx>{bi('휴대폰이 지금 듣는 중이에요. 이 세션을 끝내고 새로 시작해요.', 'The phone is listening now. This ends the session and starts a new one.')}</Tx></p>}
+        </>
+      ),
+      keeps: sid ? [bi('지금 세션의 전사와 추천 (기록 탭)', 'This session’s transcript and suggestions (History)')] : undefined,
     })) return
-    if (await active.createNew()) setHistoryKey((k) => k + 1)
+    if (await active.createNew(pairChoice.current)) setHistoryKey((k) => k + 1)
   }
   const endSession = async () => {
     if (!sid || !await ask({
@@ -85,7 +94,7 @@ export function Dashboard({ route, go, health }: { route: TermRoute; go: (h: str
           <p><Tx>{active.state === 'error' ? serverText(active.error) : bi('새 세션을 만들면 휴대폰과 이 화면이 같은 세션을 보여 줘요. 이전 세션은 기록에서 이어갈 수 있어요.', 'Create a new session and the phone and this screen show the same one. Resume earlier sessions from History.')}</Tx></p>
           {active.state === 'error'
             ? <button type="button" className="btn" onClick={() => void active.check()}><B ko="다시 시도" en="Try again" /></button>
-            : <button type="button" className="btn btn--primary" disabled={active.creating} onClick={() => void active.createNew()}><B ko="새 세션 만들기" en="Create new session" /></button>}
+            : <button type="button" className="btn btn--primary" disabled={active.creating} onClick={() => void newSession()}><B ko="새 세션 만들기" en="Create new session" /></button>}
           <button type="button" className="btn btn--ghost" onClick={() => nav({ tab: 'history', id: null })}><B ko="기록 보기" en="View history" /></button>
         </>
       )}

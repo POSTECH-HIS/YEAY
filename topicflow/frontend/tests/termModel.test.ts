@@ -4,6 +4,7 @@ import type { SharedSession, Suggestion } from '../src/api/client.ts'
 import { bi, parts } from '../src/i18n.ts'
 import { LIVE_STATUS_LABEL, oauthResultMessage, SOURCE_LABEL, sourceLabel, VALIDATION_LABEL } from '../src/term/model.ts'
 import { FLOW_LABEL } from '../src/term/presentation.ts'
+import { initialPair, personNames, personTags, speakerLabel, unassignedVoices } from '../src/term/model.ts'
 import { cardView, progressSteps, newer, parseSse, parseTermHash, phoneGuide, reconnectDelay, stableCards, termHash, topicBands } from '../src/term/model.ts'
 
 function session(extra: Partial<SharedSession> = {}): SharedSession {
@@ -77,7 +78,11 @@ test('the phone guide line follows real state, honestly', () => {
   assert.match(phoneGuide({ ...base, connection: 'reconnecting' }), /다시 연결/)
   assert.match(phoneGuide({ ...base, live: 'ended' }), /끝난 세션/)
   assert.match(phoneGuide({ ...base, voiceAvailable: false }), /음성 인식/)
-  assert.match(phoneGuide({ ...base, mic: 'on', live: 'recording', diarization: true }), /목소리를 등록/)
+  // enrollment is optional: listening without it says "talk now", and only offers enrollment
+  const unenrolled = phoneGuide({ ...base, mic: 'on', live: 'recording', diarization: true })
+  assert.match(unenrolled, /편하게 대화하세요/)
+  assert.match(unenrolled, /선택/)
+  assert.match(phoneGuide({ ...base, mic: 'on', live: 'recording', diarization: true, generating: true }), /고르는 중/)
   assert.match(phoneGuide({ ...base, mic: 'on', live: 'recording', diarization: true, enrolled: 2, generating: true }), /고르는 중/)
   assert.match(phoneGuide({ ...base, mic: 'on', live: 'recording', diarization: false }), /확인 불가/)
   assert.match(phoneGuide({ ...base, bound: 0 }), /연결되지 않았어요/)
@@ -171,4 +176,32 @@ test('no common ground is said on the dashboard; a card carries the pair’s ans
   assert.equal(shared.detail, bi('없음', 'None'))
   assert.equal(cardView({ ...card('여행지 아침 러닝', null), feedback: 'talked' }).feedback, 'talked')
   assert.equal(cardView(card('여행지 아침 러닝', null)).feedback, null)
+})
+
+test('profile first: the new-session step starts from the pair used last, else the first two analysed profiles', () => {
+  const prof = (id: string, has_model = true) => ({ id, name: id.toUpperCase(), kind: 'imported' as const, has_model, interest_count: 3, validated_count: 0, revision: 1 })
+  const opts = { kinds: {} as never, imported_disabled_reason: null, profiles: [prof('x', false), prof('ay'), prof('ye')] }
+  assert.deepEqual(initialPair({ ...opts, last_pair: { A: 'ye', B: 'ay' } }), { A: 'ye', B: 'ay' })
+  assert.deepEqual(initialPair({ ...opts, last_pair: { A: null, B: null } }), { A: 'ay', B: 'ye' }) // not analysed: skipped
+  assert.deepEqual(initialPair({ ...opts, profiles: [prof('ay')] }), { A: 'ay', B: null }) // one profile: B talk only
+  assert.deepEqual(initialPair(null), { A: null, B: null })
+})
+
+test('people are called by their profile names; voices nobody was assigned to are offered for naming', () => {
+  const participants = {
+    A: { speaker: 'A', kind: 'imported', ref: 'a', label: 'AY', interest_count: 3, has_model: true, note: '' },
+    B: { speaker: 'B', kind: 'none', ref: null, label: null, interest_count: 0, has_model: false, note: '' },
+  } as unknown as SharedSession['participants']
+  const names = personNames(participants)
+  assert.deepEqual(names, { A: 'AY', B: 'B' }) // nobody bound: the letter
+  const turn = (speaker: 'A' | 'B' | 'U', voice: string | null = null) => ({ speaker, text: 'x', source: 'asr', voice, speaker_reason: speaker === 'U' ? 'not_enrolled' : null }) as never
+  assert.equal(speakerLabel(turn('A'), names).text, 'AY')
+  assert.deepEqual(personTags(participants), { A: 'A·AY', B: 'B' }) // the model's text says A / B: keep the link visible
+  assert.equal(speakerLabel(turn('A'), personTags(participants)).text, 'A·AY')
+  assert.equal(cardView(card('여행지 러닝', interest('A', '러닝')), personTags(participants)).ownerLabel, bi('A·AY의 관심사', "A·AY's interest"))
+  assert.equal(speakerLabel(turn('A')).text, 'A')
+  assert.match(speakerLabel(turn('U', '2'), names).text, /화자 2/) // an unassigned voice is never shown as a person
+  const v = { attached: true, enrollment: { mapping: { 1: 'A' }, enrolling: null, status: 'done', message: null, heard: {} }, voices: ['1', '2'] } as never
+  assert.deepEqual(unassignedVoices(v), ['2'])
+  assert.deepEqual(unassignedVoices(null), [])
 })

@@ -154,6 +154,7 @@ export interface VoiceLinkState {
   voice_session?: string
   diarization?: boolean
   enrollment: { mapping: Record<string, Speaker>; enrolling: Speaker | null; status: 'idle' | 'listening' | 'done' | 'failed'; message: string | null; heard: Record<string, number> }
+  voices?: string[] // voices heard in the conversation ("1", "2"): the dashboard can name them later
 }
 
 export type Validation = 'confirmed' | 'rejected' | 'unsure'
@@ -172,7 +173,10 @@ export interface SharedSession extends Session {
   version: number
 }
 
+export type ProfilePair = { A: string | null; B: string | null }
+
 export interface SharedOptions {
+  last_pair?: ProfilePair // the profiles bound most recently: the next "새 세션" starts with them
   kinds: Record<DataSourceKind, { available: boolean; note: string }>
   imported_disabled_reason: string | null
   profiles: { id: string; name: string; kind: 'live' | 'cached' | 'imported'; has_model: boolean; interest_count: number; validated_count: number; revision: number | null; engine?: string | null; legacy?: boolean; building?: boolean }[]
@@ -633,7 +637,7 @@ export const api = {
   sharedOptions: () => request<SharedOptions>('GET', '/shared/options'),
   sharedActive: () => request<{ session_id: string | null }>('GET', '/shared/active'),
   sharedList: (includeArchived = false) => request<{ active_session_id: string | null; sessions: SessionSummary[] }>('GET', `/shared?include_archived=${includeArchived}`),
-  sharedCreate: () => request<SharedSession>('POST', '/shared'),
+  sharedCreate: (pair?: ProfilePair) => request<SharedSession>('POST', '/shared', pair),
   sharedResume: (id: string) => request<SharedSession>('POST', `/shared/${encodeURIComponent(id)}/resume`),
   sharedEnd: (id: string) => request<SharedSession>('POST', `/shared/${encodeURIComponent(id)}/end`),
   sharedArchive: (id: string) => request<SharedSession>('POST', `/shared/${encodeURIComponent(id)}/archive`),
@@ -652,6 +656,8 @@ export const api = {
     request<SharedSession>('POST', `/shared/${encodeURIComponent(id)}/voice?viewer=${viewer}`, { voice_session_id: voiceSessionId }),
   sharedEnroll: (id: string, participant: Speaker, viewer: Viewer) =>
     request<SharedSession>('POST', `/shared/${encodeURIComponent(id)}/enroll?viewer=${viewer}`, { participant }),
+  sharedAssignVoice: (id: string, voice: string, participant: Speaker, viewer: Viewer) =>
+    request<SharedSession>('POST', `/shared/${encodeURIComponent(id)}/voices/${encodeURIComponent(voice)}?viewer=${viewer}`, { participant }),
   sharedResetEnroll: (id: string, viewer: Viewer) => request<SharedSession>('DELETE', `/shared/${encodeURIComponent(id)}/enroll?viewer=${viewer}`),
   sharedPersonalization: (id: string, on: boolean, viewer: Viewer) => request<SharedSession>('POST', `/shared/${encodeURIComponent(id)}/personalization?viewer=${viewer}`, { on }),
   sharedTurn: (id: string, speaker: Speaker, text: string, source: TurnSource, viewer: Viewer) =>

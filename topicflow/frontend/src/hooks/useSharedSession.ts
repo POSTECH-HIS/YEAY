@@ -152,6 +152,7 @@ export function useSharedSession(sessionId: string | null, viewer: Viewer) {
     attachVoice: (voiceSessionId: string) => act(() => api.sharedAttachVoice(id, voiceSessionId, viewer)),
     enroll: (participant: Speaker) => act(() => api.sharedEnroll(id, participant, viewer)),
     resetEnroll: () => act(() => api.sharedResetEnroll(id, viewer)),
+    assignVoice: (voice: string, participant: Speaker) => act(() => api.sharedAssignVoice(id, voice, participant, viewer)),
     setPersonalization: (on: boolean) => act(() => api.sharedPersonalization(id, on, viewer)),
     refresh: () => act(() => api.sharedRefresh(id, viewer)),
     feedback: (suggestionId: string, value: CardFeedback | null) => act(() => api.sharedFeedback(id, suggestionId, value, viewer)),

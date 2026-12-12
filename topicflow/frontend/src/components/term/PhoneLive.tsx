@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react'
 import { api, deviceToken, type CardFeedback, type Health, type Speaker } from '../../api/client'
 import { useLiveVoice } from '../../hooks/useLiveVoice'
 import { useSharedSession, type Connection } from '../../hooks/useSharedSession'
-import { cardView, enrollmentDone, LIVE_STATUS_LABEL, phoneGuide, speakerLabel, stableCards, type CardView } from '../../term/model'
+import { cardView, enrollmentDone, LIVE_STATUS_LABEL, personNames, personTags, phoneGuide, speakerLabel, stableCards, type CardView } from '../../term/model'
 import { FLOW_LABEL, presentation } from '../../term/presentation'
 import { B, Tx } from '../Tx'
 import { Why } from './Why'
@@ -88,7 +88,8 @@ export function LiveConversation({ sessionId, health, label }: { sessionId: stri
   if (shown.key !== key) setShown({ key, ...stableCards(shown.ids, suggestions) }) // adjust state when the cards change
   const { ids, fresh } = shown
   const byId = new Map(suggestions.map((x) => [x.id ?? x.topic, x]))
-  const cards = ids.map((id) => byId.get(id)).filter(Boolean).map((x) => cardView(x!))
+  const tags = personTags(s?.participants) // "A·AY": cards and reasons say A / B
+  const cards = ids.map((id) => byId.get(id)).filter(Boolean).map((x) => cardView(x!, tags))
   const [why, setWhy] = useState<CardView | null>(null)
   const [menu, setMenu] = useState(false)
 
@@ -99,6 +100,7 @@ export function LiveConversation({ sessionId, health, label }: { sessionId: stri
   const mode = presentation(s?.flow?.state, cards.length, silenceMs)
   const voice = s?.voice
   const enrolled = enrollmentDone(voice)
+  const names = personNames(s?.participants) // the names the people gave their profiles (no interest data)
   const enrolling = voice?.enrollment.enrolling ?? null
   const showEnroll = listening && !!voice?.attached && voice.diarization !== false && enrolled.length < 2
   const topic = s?.context?.current_topic ?? s?.current_topic ?? null
@@ -142,7 +144,7 @@ export function LiveConversation({ sessionId, health, label }: { sessionId: stri
             : (['A', 'B'] as Speaker[]).map((sp) => {
               const p = s.participants?.[sp]
               const text = !p || p.kind === 'none' ? bi('관심사 없음', 'no interests') : bi('관심사 사용', 'interests')
-              return <span key={sp} className={`chip ${p && p.kind !== 'none' ? 'chip--live' : ''}`} title={p?.note ? plain(serverText(p.note)) : undefined}>{sp} <Tx inline>{text}</Tx></span>
+              return <span key={sp} className={`chip ${p && p.kind !== 'none' ? 'chip--live' : ''}`} title={p?.note ? plain(serverText(p.note)) : undefined}>{tags[sp]} <Tx inline>{text}</Tx></span>
             })}
         </span>
         <button type="button" className="ph-icon" aria-label={plain(bi('세션 메뉴', 'Session menu'))} aria-expanded={menu} onClick={() => setMenu((m) => !m)}>⋯</button>
@@ -210,22 +212,25 @@ export function LiveConversation({ sessionId, health, label }: { sessionId: stri
 
       {showEnroll && (
         <section className="ph-enroll" aria-label={plain(bi('목소리 등록', 'Voice enrolment'))}>
-          <p className="ph-small"><B ko="처음 한 번만: 각자 몇 초씩 말하면 이후 발화는 자동으로 A·B로 구분돼요." en="Once: each speaks a few seconds, then turns are split into A·B." /></p>
+          <p className="ph-small"><B ko="선택: 각자 몇 초씩 말하면 발화에 이름이 붙어요. 안 해도 대화와 추천은 그대로 돼요." en="Optional: each speaks a few seconds and turns get your names. Talk and suggestions work without it." /></p>
           <div className="ph-seg">
             {(['A', 'B'] as Speaker[]).map((p) => (
               <button key={p} type="button" className={enrolled.includes(p) ? 'is-on' : ''} disabled={!!enrolling || sh.busy} onClick={() => void sh.enroll(p)}>
-                <Tx>{enrolled.includes(p) ? bi(`${p} 등록됨 ✓`, `${p} enrolled ✓`) : enrolling === p ? bi(`${p} 듣는 중…`, `${p} listening…`) : bi(`${p} 목소리 등록`, `Enrol ${p}`)}</Tx>
+                <Tx>{enrolled.includes(p) ? bi(`${names[p]} 등록됨 ✓`, `${names[p]} enrolled ✓`) : enrolling === p ? bi(`${names[p]} 듣는 중…`, `${names[p]} listening…`) : bi(`${names[p]} 목소리 등록`, `Enrol ${names[p]}`)}</Tx>
               </button>
             ))}
           </div>
           {voice?.enrollment.message && <p className={voice.enrollment.status === 'failed' ? 'ph-error' : 'ph-small'}><Tx>{serverText(voice.enrollment.message)}</Tx></p>}
+          {(enrolled.length > 0 || voice?.enrollment.status === 'failed') && (
+            <button type="button" className="btn btn--small btn--ghost" disabled={!!enrolling || sh.busy} onClick={() => void sh.resetEnroll()}><B ko="다시 등록" en="Enrol again" inline /></button>
+          )}
         </section>
       )}
 
       {lastTurns.length > 0 && (
         <ol className="ph-transcript" aria-label={plain(bi('최근 발화 (자동 전사·자동 화자 구분)', 'Recent turns (auto transcript & speakers)'))}>
           {lastTurns.map((t, i) => {
-            const l = speakerLabel(t)
+            const l = speakerLabel(t, tags)
             return <li key={t.utterance_id ?? i}><span className={`ph-spk ph-spk--${l.tone}`} title={plain(l.detail)}><Tx inline>{l.text}</Tx></span> {t.text}</li>
           })}
         </ol>

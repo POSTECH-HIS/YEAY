@@ -44,8 +44,9 @@ test('serverEn patterns: sentences the backend builds with f-strings', () => {
   assert.equal(serverEn('프로필 3'), 'Profile 3')
   assert.equal(serverEn('A님, 몇 초 동안 편하게 말해 주세요.'), 'A, please speak naturally for a few seconds.')
   assert.equal(serverEn('B님의 목소리를 등록했어요 (목소리 2).'), "Registered B's voice (voice 2).")
-  assert.equal(serverEn('이 목소리는 이미 A로 등록되어 있어요. B님이 말해 주세요.'),
-    'This voice is already registered as A. B, please speak.')
+  assert.equal(serverEn('이 목소리는 이미 AY님으로 등록되어 있어요. 같은 분이 다시 말했다면 YE님이 말해 주세요. 두 분이 각자 말했는데도 이렇게 나오면 두 목소리가 하나로 들린 거예요: ‘다시 등록’을 눌러 주세요.'),
+    'This voice is already registered as AY. If the same person spoke again, YE, please speak. If you each spoke and still see this, your two voices were heard as one: tap ‘Enrol again’.')
+  assert.equal(serverEn('목소리 1: AY님으로 정했어요.'), 'Voice 1 is now AY.')
   assert.equal(serverEn('지금 대화(여행)에서 이어지는 심화 주제'),
     'A deepening topic following on from the current conversation (여행)')
   assert.equal(serverEn("내 YouTube 관심사 '러닝'(근거 4개, 채널 2곳)에서 고른 주제"),

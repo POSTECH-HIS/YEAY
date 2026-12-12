@@ -2,7 +2,7 @@
 // state the server sent; nothing is invented or animated without data.
 
 import { bi, koOf, parts as biParts } from '../i18n.ts'
-import type { CardFeedback, Rationale, DataSourceKind, LiveStatus, SharedSession, Speaker, Suggestion, Turn, Validation, VoiceLinkState } from '../api/client'
+import type { CardFeedback, Rationale, DataSourceKind, LiveStatus, ProfilePair, SharedOptions, SharedSession, Speaker, Suggestion, Turn, Validation, VoiceLinkState } from '../api/client'
 
 // ---- event stream (text/event-stream read with fetch) ----
 
@@ -118,13 +118,14 @@ export interface CardView {
   feedback: CardFeedback | null // two-person study: "talked" / "skip", answered on the phone
 }
 
-export function cardView(s: Suggestion): CardView {
+export function cardView(s: Suggestion, tags?: Partial<Record<Speaker, string>>): CardView {
   const p = s.provenance
   const it = p?.verified.interest ?? null
   const owner = (it?.participant ?? null) as Speaker | null
+  const who = owner ? tags?.[owner] ?? owner : owner // "A·YE": the reasons name people by letter
   const ownerLabel = !it
     ? bi('대화에서', 'From the conversation')
-    : it.redacted ? bi(`${owner}의 관심사 (비공개)`, `${owner}'s interest (private)`) : bi(`${owner}의 관심사`, `${owner}'s interest`)
+    : it.redacted ? bi(`${who}의 관심사 (비공개)`, `${who}'s interest (private)`) : bi(`${who}의 관심사`, `${who}'s interest`)
   const other = owner === 'A' ? 'B' : 'A'
   const pl = it?.partner_link ?? null
   // a link to the partner's private interest is not sent to the phone at all (partner_link null)
@@ -240,12 +241,45 @@ const U_REASON: Record<string, [string, string]> = {
 }
 
 /** How a turn's speaker is shown: a participant, or an honest "unknown" with the voice number and reason. */
-export function speakerLabel(t: Turn): { text: string; tone: 'A' | 'B' | 'U'; detail: string } {
+/** How a participant is called on the screens: the name of their profile (the label the person chose), else the letter. */
+export function personName(participants: SharedSession['participants'] | null | undefined, sp: Speaker): string {
+  const p = participants?.[sp]
+  return p && p.kind !== 'none' && p.label ? p.label : sp
+}
+
+/** Names for both letters, e.g. { A: 'AY', B: 'YE' } (the letter where nobody is bound). */
+export function personNames(participants: SharedSession['participants'] | null | undefined): Record<Speaker, string> {
+  return { A: personName(participants, 'A'), B: personName(participants, 'B') }
+}
+
+/** Letter and name, e.g. { A: 'A·AY', B: 'B' }: where text written by the model says "A" / "B" (reasons, cards), the
+ *  screens show both so the link stays visible. */
+export function personTags(participants: SharedSession['participants'] | null | undefined): Record<Speaker, string> {
+  const n = personNames(participants)
+  return { A: n.A === 'A' ? 'A' : `A·${n.A}`, B: n.B === 'B' ? 'B' : `B·${n.B}` }
+}
+
+/** The "새 세션" step's starting pair: the pair used last (the server remembers it); without one, the first two
+ *  analysed profiles (shown in the step before anything starts, never bound silently). */
+export function initialPair(options: SharedOptions | null | undefined): ProfilePair {
+  const last = options?.last_pair
+  if (last && (last.A || last.B)) return { A: last.A, B: last.B }
+  const ready = (options?.profiles ?? []).filter((p) => p.has_model).map((p) => p.id)
+  return { A: ready[0] ?? null, B: ready[1] ?? null }
+}
+
+/** Voices the microphone heard that nobody has been assigned to yet (the dashboard offers "목소리 1은 AY예요"). */
+export function unassignedVoices(v: VoiceLinkState | null | undefined): string[] {
+  const mapped = new Set(Object.keys(v?.enrollment.mapping ?? {}))
+  return (v?.voices ?? []).filter((x) => !mapped.has(x))
+}
+
+export function speakerLabel(t: Turn, names?: Partial<Record<Speaker, string>>): { text: string; tone: 'A' | 'B' | 'U'; detail: string } {
   const conf = t.speaker_confidence != null ? ` · ${Math.round(t.speaker_confidence * 100)}%` : ''
   const provisional = t.speaker_status === 'provisional'
   if (t.speaker === 'A' || t.speaker === 'B') {
     return {
-      text: t.speaker, tone: t.speaker,
+      text: names?.[t.speaker] ?? t.speaker, tone: t.speaker,
       detail: t.source === 'asr'
         ? bi(`자동${provisional ? ' · 잠정' : ''}${conf}${t.revisions ? ' · 수정됨' : ''}`,
           `Auto${provisional ? ' · provisional' : ''}${conf}${t.revisions ? ' · revised' : ''}`)
@@ -276,8 +310,9 @@ export function phoneGuide(o: {
     return o.bound === 0 ? bi('참가자 관심사가 아직 연결되지 않았어요. 대화만으로도 추천해요.', 'No interests linked yet. Suggestions use the talk alone.') : bi('준비됐어요. "대화 시작"을 누르세요.', 'Ready. Tap "Start talking".')
   }
   if (o.diarization === false) return bi('자동 화자 구분을 쓸 수 없어 발화가 "확인 불가"로 표시돼요.', 'Speaker detection is off, so turns show as "Unknown speaker".')
-  if (o.enrolled < 2) return bi('처음 한 번, A와 B가 각자 목소리를 등록해 주세요.', 'First, A and B each enrol their voice once.')
   if (o.generating) return bi('대화를 바탕으로 주제를 고르는 중이에요…', 'Picking topics from your talk…')
+  // enrollment is optional: the talk and the suggestions do not wait for it
+  if (o.enrolled < 2) return bi('듣는 중이에요. 편하게 대화하세요. 목소리를 등록하면 발화에 이름이 붙어요 (선택).', 'Listening. Just talk. Enrol your voices to see names on turns (optional).')
   return bi('듣는 중이에요. 편하게 대화하세요.', 'Listening. Just talk naturally.')
 }
 

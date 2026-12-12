@@ -97,6 +97,15 @@ class VoiceAttachIn(BaseModel):
     voice_session_id: str = Field(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
 
 
+class NewSessionIn(BaseModel):
+    """The two people's profiles for a new session (slot ids). A side left out: the profile used last for that side;
+    null: no profile (talk only)."""
+    model_config = ConfigDict(extra="forbid")
+
+    A: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    B: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+
+
 class EnrollIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -380,13 +389,33 @@ def add_shared_routes(app: FastAPI, service: ConversationService, usermodel: Use
 
     # ---- options, history, active session ----
 
+    LAST_PAIR = "last_pair"  # app_state: {"A": slot id | null, "B": ...}, the profiles bound most recently
+
+    def remembered_pair(known: set[str]) -> dict[str, str | None]:
+        try:
+            pair = json.loads(store.db.get_state(LAST_PAIR) or "{}")
+        except ValueError:
+            pair = {}
+        pair = pair if isinstance(pair, dict) else {}
+        return {s: pair.get(s) if pair.get(s) in known else None for s in ("A", "B")}
+
+    def remember(speaker: str, ref: str | None) -> None:
+        pair = remembered_pair({p["id"] for p in profiles()})
+        store.db.set_state(LAST_PAIR, json.dumps({**pair, speaker: ref}))
+
+    def participant(speaker: str, slot: dict) -> Participant:
+        return Participant(speaker=speaker, kind=slot["kind"], ref=slot["id"], label=slot["name"],  # type: ignore[arg-type]
+                           source=SlotSource(usermodel, slot["id"], slot["name"]))
+
     @app.get("/api/shared/options")
     async def options() -> dict:
+        slots = profiles()
         return {
+            "last_pair": remembered_pair({p["id"] for p in slots}),
             "kinds": {k: {"available": k == "none" or (usermodel.enabled and any(p["kind"] == k for p in profiles())),
                           "note": n} for k, n in AVAILABILITY_NOTES.items()},
             "imported_disabled_reason": None if usermodel.enabled else "프로필 기능이 꺼져 있어요 (TOPICFLOW_ACCESS_TOKEN 미설정).",
-            "profiles": profiles(),
+            "profiles": slots,
         }
 
     @app.get("/api/shared")
@@ -408,13 +437,28 @@ def add_shared_routes(app: FastAPI, service: ConversationService, usermodel: Use
         return {"session_id": sid}
 
     @app.post("/api/shared", response_model=SessionOut, status_code=201)
-    async def create() -> SessionOut:
+    async def create(body: NewSessionIn | None = None) -> SessionOut:
         """The explicit "새 세션": ends (keeps) the previous active session, stops its microphone link, creates and
-        activates a new one."""
+        activates a new one with the two people's profiles bound (the pair used last unless the body says otherwise;
+        user decision 2026-12-12: profile first, then talk). Fewer than two profiles: the missing side is talk only."""
+        slots = {p["id"]: p for p in profiles()}
+        pair = remembered_pair(set(slots))
+        for speaker in (body.model_fields_set if body is not None else ()):
+            ref = getattr(body, speaker)
+            if ref is not None and ref not in slots:
+                return error("unknown_profile" if usermodel.enabled else "profiles_disabled", 404)  # type: ignore[return-value]
+            pair[speaker] = ref
         previous = store.active_id()
         if previous is not None:
             stop_voice(previous)
         session = service.new_session()
+        for speaker, ref in pair.items():
+            if ref is not None:
+                session.participants[speaker] = participant(speaker, slots[ref])  # type: ignore[index]
+                store.db.event(session.id, "participant", f"{speaker}={slots[ref]['kind']}")
+        if slots:
+            store.db.set_state(LAST_PAIR, json.dumps(pair))
+        session.touch()
         return sout(session, "operator")
 
     @app.post("/api/shared/{session_id}/resume", response_model=SessionOut, responses=errors)
@@ -483,9 +527,10 @@ def add_shared_routes(app: FastAPI, service: ConversationService, usermodel: Use
             slot = next((x for x in profiles() if x["id"] == body.ref), None)
             if slot is None:
                 return error("unknown_profile" if usermodel.enabled else "profiles_disabled", 404)  # type: ignore[return-value]
-            p = Participant(speaker=speaker, kind=slot["kind"], ref=slot["id"], label=slot["name"],
-                            source=SlotSource(usermodel, slot["id"], slot["name"]))
+            p = participant(speaker, slot)
         session.participants[speaker] = p  # type: ignore[index]
+        if usermodel.enabled:
+            remember(speaker, p.ref)  # the next "새 세션" starts with this pair
         session.last_link_signature = None
         # cards built on this person's previous data are no longer backed by it: remove them now (a "repeat" round
         # would otherwise keep showing them)
@@ -513,6 +558,17 @@ def add_shared_routes(app: FastAPI, service: ConversationService, usermodel: Use
     async def enroll(body: EnrollIn, session_id: str = SESSION_ID, viewer: Viewer = Query("operator")) -> SessionOut:
         session = service.open(session_id)
         result = bridge.start_enrollment(session.id, body.participant) if bridge is not None else {"error": "voice_not_attached"}
+        if "error" in result:
+            return error(result["error"], 409)  # type: ignore[return-value]
+        return sout(session, viewer)
+
+    @app.post("/api/shared/{session_id}/voices/{voice}", response_model=SessionOut, responses=errors)
+    async def assign_voice(body: EnrollIn, session_id: str = SESSION_ID, voice: Literal["1", "2"] = Path(),
+                           viewer: Viewer = Query("operator")) -> SessionOut:
+        """Later mapping instead of enrollment ("목소리 1은 AY예요"): the operator says which person a voice the
+        microphone has heard is; that voice's unassigned turns so far take the person's letter."""
+        session = service.open(session_id)
+        result = bridge.assign_voice(session.id, voice, body.participant) if bridge is not None else {"error": "voice_not_attached"}
         if "error" in result:
             return error(result["error"], 409)  # type: ignore[return-value]
         return sout(session, viewer)
