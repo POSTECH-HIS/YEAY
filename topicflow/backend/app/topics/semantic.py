@@ -97,6 +97,75 @@ def best_matches(window_vecs, interest_vecs, window_turns: list[list[int]], smal
     return out
 
 
+# ---------- meaning-based common ground between two profiles (chat/participants.pair_connections, 2026-12-12) ----------
+# An interest is embedded as three short first-person sentences (averaged): bare names and "name. related" texts gave
+# unrelated short Korean names very high similarity in this model (축구 하이라이트 vs 한국 드라마 리뷰 0.86); the fine
+# label is left out because "X/Y/Z" labels pulled texts together further (0.97). Chosen on
+# tests/fixtures/semantic_pairs.json (scripts/pair_eval.py).
+PAIR_TEMPLATES = ("저는 {name}을(를) 좋아해요. {related}.", "저는 {name}을(를) 좋아해요.", "요즘 {name}에 관심이 많아요. {related} 같은 거요.")
+PAIR_MIN_SIMILARITY = 0.45  # cosine similarity of the two interests
+PAIR_MIN_SCORE = 0.05       # ... minus their usual closeness to anything (PAIR_POOL baseline): see related_pairs
+PAIR_MIN_GAP = 0.05         # ... above the runner-up on both sides (each is the other's clearly closest interest)
+PAIR_MIN_INTERESTS = 3      # fewer usable interests on a side: no runner-up to compare with, no meaning pairs
+PAIR_POOL_K = 5
+# Generic interests none of the evaluation set uses: an interest's baseline is its mean similarity to the 5 closest of
+# these. Some interests sit close to everything in this model ("메이크업 튜토리얼" reached 0.64 with "파이썬 프로그래밍"
+# in a live check: both "how-to" content); subtracting the baseline of both removes that pull (hubness correction).
+PAIR_POOL = (("요가", ["명상", "스트레칭"]), ("자전거", ["라이딩", "로드바이크"]), ("수영", ["자유형", "수영장"]), ("농구", ["NBA", "슛"]),
+    ("테니스", ["라켓", "윔블던"]), ("골프", ["스윙", "필드"]), ("볼링", ["스트라이크"]), ("클라이밍", ["볼더링", "암벽"]), ("힙합", ["랩", "래퍼"]),
+    ("재즈", ["색소폰", "즉흥 연주"]), ("밴드 음악", ["기타", "드럼"]), ("뮤지컬", ["공연", "넘버"]), ("웹툰", ["만화", "연재"]),
+    ("추리 소설", ["탐정", "미스터리"]), ("시 쓰기", ["시집", "문학"]), ("서예", ["붓글씨", "한자"]), ("인테리어", ["가구", "집 꾸미기"]),
+    ("식물 키우기", ["화분", "다육이"]), ("패션 코디", ["옷", "스타일"]), ("향수", ["향", "니치 향수"]), ("커피 원두", ["로스팅", "드립"]),
+    ("디저트 카페", ["케이크", "마카롱"]), ("비건 요리", ["채식", "레시피"]), ("전통주", ["막걸리", "양조"]), ("주짓수", ["격투기", "도복"]),
+    ("자동차 튜닝", ["엔진", "드라이브"]), ("드론 촬영", ["항공 촬영", "드론"]), ("3D 프린팅", ["모델링", "출력"]), ("스타트업", ["창업", "투자 유치"]),
+    ("스케이트보드", ["보드", "트릭"]), ("세계사", ["고대 문명", "전쟁사"]), ("심리학", ["성격", "마음"]), ("천체 관측", ["망원경", "별자리"]),
+    ("곤충", ["나비", "채집"]), ("공룡", ["화석", "쥬라기"]), ("기차 여행", ["철도", "열차"]))
+
+
+def pair_texts(name: str, related: list[str] | None = None) -> list[str]:
+    rel = ", ".join([r for r in (related or [])[:4] if r and r != name]) or name
+    return [t.format(name=name, related=rel) for t in PAIR_TEMPLATES]
+
+
+def pair_vectors(embedder, interests: list[tuple[str, list[str]]]):
+    """One L2-normalized vector per (name, related topics): the mean of its PAIR_TEMPLATES sentences."""
+    import numpy as np
+
+    k = len(PAIR_TEMPLATES)
+    vecs = embedder.encode([t for name, rel in interests for t in pair_texts(name, rel)])
+    mean = vecs.reshape(len(interests), k, -1).mean(axis=1)
+    return mean / np.maximum(np.linalg.norm(mean, axis=1, keepdims=True), 1e-9)
+
+
+def pool_baseline(embedder, vecs):
+    """Per interest vector: its mean similarity to the PAIR_POOL_K closest generic interests of PAIR_POOL."""
+    import numpy as np
+
+    pool = pair_vectors(embedder, list(PAIR_POOL))
+    return np.sort(vecs @ pool.T, axis=1)[:, -PAIR_POOL_K:].mean(axis=1)
+
+
+def related_pairs(a_vecs, b_vecs, a_base, b_base) -> list[tuple[int, int, float]]:
+    """(i, j, similarity) for A's interest i and B's interest j that are each other's closest interest by a clear gap
+    after the baseline correction (score = similarity - mean of the two baselines), with score and similarity above
+    their floors. Conservative on purpose: a wrong pair makes two people look like they share something they do not."""
+    import numpy as np
+
+    if len(a_vecs) < PAIR_MIN_INTERESTS or len(b_vecs) < PAIR_MIN_INTERESTS:
+        return []
+    sims = a_vecs @ b_vecs.T
+    score = sims - (np.asarray(a_base)[:, None] + np.asarray(b_base)[None, :]) / 2
+    out = []
+    for i in range(score.shape[0]):
+        j = int(score[i].argmax())
+        if int(score[:, j].argmax()) != i:
+            continue
+        runner_up = max(np.partition(score[i], -2)[-2], np.partition(score[:, j], -2)[-2])
+        if sims[i, j] >= PAIR_MIN_SIMILARITY and score[i, j] >= PAIR_MIN_SCORE and score[i, j] - runner_up >= PAIR_MIN_GAP:
+            out.append((i, j, round(float(sims[i, j]), 3)))
+    return out
+
+
 class Embedder:
     """Mean-pooled, L2-normalized sentence vectors from the pinned ONNX model, with an in-memory cache."""
 

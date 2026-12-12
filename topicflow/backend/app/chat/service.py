@@ -5,6 +5,7 @@ Input paths: phone voice turns (chat/voice_bridge.py -> `append_turn` + `backgro
 one LLM call (topics/recommender.py) -> ranking, provenance -> the session's suggestions.
 """
 
+import asyncio
 import json
 import logging
 from dataclasses import dataclass, field
@@ -272,6 +273,8 @@ class ConversationService:
             return
         turn_count = len(session.turns)
         condition = session.condition
+        if session.participants:  # meaning pairs of the two profiles: embedded off the event loop, once per profile version
+            await asyncio.to_thread(PairSource(session.participants).prepare)
         ctx = self._context(session, condition)
         signature = tuple(sorted(link.interest_id for link in ctx.links)) if condition == "context_youtube" else None
         decision = trigger.decide(session.turns, session.last_round_turns, signature, session.last_link_signature, forced)

@@ -10,7 +10,7 @@ Video titles are not included here (they are personal data); the evidence endpoi
 
 from datetime import datetime, timezone
 
-from ..chat.participants import split_id
+from ..chat.participants import COMMON_KINDS, split_id
 from ..usermodel.schemas import UserModel
 from .rank import Candidate
 
@@ -30,7 +30,7 @@ def build(c: Candidate, turns: list, model: UserModel | None, pair_connections: 
         owner, raw = split_id(link.interest_id)
         partner = None
         for pc in pair_connections or []:
-            if pc["kind"] in ("same", "bridge") and link.interest_id in (pc["a"], pc["b"]):
+            if pc["kind"] in COMMON_KINDS and link.interest_id in (pc["a"], pc["b"]):
                 partner = {"kind": pc["kind"], "bridge": pc.get("bridge"),
                            "partner_interest": pc["b_name"] if link.interest_id == pc["a"] else pc["a_name"]}
                 break

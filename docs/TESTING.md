@@ -41,7 +41,7 @@ cd ../frontend && npm test && npx tsc -b && npm run lint && npm run build && npm
 
 | Suite | Count | Covers |
 |---|---|---|
-| Backend unit (`pytest`) | 430 | typed-client contract (`test_client_schemas.py`, 19: `api/client.ts` field names / literal unions = Pydantic models); common ground / flow fit / bare interest names / card answers + study (`test_common_ground.py`, 10); interest profiler engine (55 ported from `feat/interest-profiler`: Takeout parsing KO/EN, period filter, aggregation, consolidation, identity, culture, chunked inference with a fake model; + local Ollama client, cancellation, upload: zip/NFD/English/errors), profile service (Takeout → profile, evidence provenance, minimal storage, cache, answers carried across rebuilds and renames, 숨기기, versions, schema 1→2 migration, cancel (operator cancel keeps the last version), deletion incl. a model call in flight during deletion (no cache / slot recreated), no description call for dropped clusters, unreadable files, size limit, no titles in logs), profile → recommendation end to end (aliases, rejected/hidden never in the prompt incl. roll-up members, revision recorded, no-profile fallback), sessions (active session, explicit new session, resume/end/archive/erase, history, restart restore from the database, monotonic version, read-only ended sessions), QR mobile join (expiry, reuse, invalid, rate limit, restart, schema-1 migration) + roles (every route walked for a mobile token, other session, operator view/stream refused) + revocation (API, event stream, voice socket), access token, limits, CORS, removed endpoints are gone + exact API surface, interest validation (stored, survives restart, rejected never in the prompt, model revision recorded), recommendation pipeline (prompt, retrieval per participant, ranking, provenance, trigger policy, personalization on/off), voice protocol/session/VAD/STT scheduler, diarization attribution + revisions, voice→session bridge (enrollment, U, revisions, slow rounds), profiles, OAuth (mocked Google: PKCE, minimal scope, refresh, quota, empty data, disconnect + erase, slot delete revokes, Google's revocation answer reported separately from local deletion, no tokens in app logs), duplicate handling (containment merges vs broad/narrow, taste nesting, roll-up member links, hidden nested taste), concurrent builds (same profile, exact counts, stop writes nothing), analysis reliability (a whole-list answer that does not fit is split instead of failing, persisted job with real stages and no names, restart reads as interrupted, a live conversation pauses the build between calls, cancel / failure keep the last profile with an error code, duplicate start refused, job endpoint operator-only), streamed model calls (heartbeat, one retry for short answers, cancel mid-stream) |
+| Backend unit (`pytest`) | 441 | common ground by meaning (`test_semantic_pairs.py`, 11: related pairs, usable interests only, unchanged without the model, cached per profile version, no partner name in prompts); typed-client contract (`test_client_schemas.py`, 19: `api/client.ts` field names / literal unions = Pydantic models); common ground / flow fit / bare interest names / card answers + study (`test_common_ground.py`, 10); interest profiler engine (55 ported from `feat/interest-profiler`: Takeout parsing KO/EN, period filter, aggregation, consolidation, identity, culture, chunked inference with a fake model; + local Ollama client, cancellation, upload: zip/NFD/English/errors), profile service (Takeout → profile, evidence provenance, minimal storage, cache, answers carried across rebuilds and renames, 숨기기, versions, schema 1→2 migration, cancel (operator cancel keeps the last version), deletion incl. a model call in flight during deletion (no cache / slot recreated), no description call for dropped clusters, unreadable files, size limit, no titles in logs), profile → recommendation end to end (aliases, rejected/hidden never in the prompt incl. roll-up members, revision recorded, no-profile fallback), sessions (active session, explicit new session, resume/end/archive/erase, history, restart restore from the database, monotonic version, read-only ended sessions), QR mobile join (expiry, reuse, invalid, rate limit, restart, schema-1 migration) + roles (every route walked for a mobile token, other session, operator view/stream refused) + revocation (API, event stream, voice socket), access token, limits, CORS, removed endpoints are gone + exact API surface, interest validation (stored, survives restart, rejected never in the prompt, model revision recorded), recommendation pipeline (prompt, retrieval per participant, ranking, provenance, trigger policy, personalization on/off), voice protocol/session/VAD/STT scheduler, diarization attribution + revisions, voice→session bridge (enrollment, U, revisions, slow rounds), profiles, OAuth (mocked Google: PKCE, minimal scope, refresh, quota, empty data, disconnect + erase, slot delete revokes, Google's revocation answer reported separately from local deletion, no tokens in app logs), duplicate handling (containment merges vs broad/narrow, taste nesting, roll-up member links, hidden nested taste), concurrent builds (same profile, exact counts, stop writes nothing), analysis reliability (a whole-list answer that does not fit is split instead of failing, persisted job with real stages and no names, restart reads as interrupted, a live conversation pauses the build between calls, cancel / failure keep the last profile with an error code, duplicate start refused, job endpoint operator-only), streamed model calls (heartbeat, one retry for short answers, cancel mid-stream) |
 | Backend integration (`-m integration`) | 18 | 9 real Ollama (Korean multi-turn, topic shift, short context, repetition, prompt injection, LLM down, interest profiler build on qwen3:8b, personalization on/off) + 9 GPU (STT fixtures, diarization, a voice session closed before any audio) |
 | Frontend (`npm test`) | 68 | routes (no session in the URL), cards, stable card order, phone guide line, topic radar, progress steps, Interest Universe geometry (fit / zoom / label placement / hit-tests / roll-up links), SSE parsing, reconnect, phone presentation policy, bounded transcript, auth (token gate), user-model view, analysis job wording (reading vs writing vs silent, live-conversation pause), Google revocation notice, mic capture, PCM, voice client |
 | Golden replay | 25 model exchanges, 19 sections (re-recorded 2026-12-12 after rec-v5 / why-v4 on qwen3:8b, system Ollama, fixture personas as profiles) | recommendation path end to end with real model outputs |
@@ -127,6 +127,62 @@ pre-existing warning. Screens at 1440 px and 390 px, light and dark, overview + 
 **not yet** viewed on it.
 
 Backend and golden replay unchanged by this round (no backend file changed).
+
+## 3n. Results of the 2026-12-12 common-ground-by-meaning round (commits `74ec40c`–)
+
+* **Privacy fix** (`74ec40c`): a card built on a shareable interest carried `provenance.partner_link` with the partner's
+  interest name (and the bridge label built from it) even when that interest was private; the phone showed "B의 '여행'와
+  연결돼요". The phone now gets the kind of link only. **automated** (`test_shared.py`, failed before the fix; frontend
+  wording test).
+* **Meaning pairs** (`chat/participants.pair_connections` kind `related`, `topics/semantic.related_pairs`). Rule: each
+  interest is embedded as three short Korean first-person sentences (averaged); the pair score is the cosine similarity
+  minus the mean of both interests' **baseline** (their mean similarity to the 5 closest of 36 generic interests,
+  `semantic.PAIR_POOL`); accepted when the two are each other's best by score with a gap ≥ 0.05 to the runner-up on both
+  sides, score ≥ 0.05 and cosine ≥ 0.45; ≥ 3 usable interests per side. Synthetic, hand-labelled
+  `tests/fixtures/semantic_pairs.json` (`scripts/pair_eval.py`; 18 profile pairs of 3–5 interests, Korean, English and
+  mixed):
+
+  | Half | Accepted | Correct | Precision | Recall | Pairs without common ground made "shared" |
+  |---|---|---|---|---|---|
+  | dev (rule chosen here) | 6 | 6 | 1.00 | 0.75 | 0/2 |
+  | test (held out) | 4 | 4 | 1.00 | 0.50 | 0/3 |
+  | live (the two pairs of the first real-model check, added after it) | 1 | 1 | 1.00 | 1.00 | 0/1 |
+
+  How the rule was found (all automated, real embedding model): bare names / "name. related" texts gave unrelated short
+  Korean names up to 0.86 (축구 하이라이트 / 한국 드라마 리뷰) and "X/Y/Z" fine labels up to 0.97, so neither is used; the
+  sentence template raised the AUC over all pairs from 0.85 to 0.93 (chosen on all 16 cases, so the held-out row is
+  slightly optimistic). A first rule (cosine ≥ 0.50, margin ≥ 0.15 over the medians, gap ≥ 0.10) scored dev 1.00 / 0.88
+  and test 0.80 / 0.50, but in the **first real-model check it paired 메이크업 튜토리얼 with 파이썬 프로그래밍 (0.64)** in a
+  profile pair meant to have nothing in common, which made the pair "shared": an interest that is close to everything
+  (a hub) beat the median and runner-up checks in a 3-interest profile. The baseline correction removes that (score
+  −0.01); the best unrelated pair of the set now scores 0.03, every accepted related pair ≥ 0.055; the same results
+  for baselines over the 3 or 8 closest pool interests. Missed (recall): 고양이 / 강아지 훈련, 홈카페 / 베이킹, 사진 / 영상 편집,
+  e스포츠 / RPG 공략, 영화 리뷰 / 넷플릭스 드라마, 헬스 / 홈트레이닝.
+* Cost: embedding one profile takes ~1.2 s for 41 interests and ~0.35 s for 15 (2 CPU threads, warm model; 3 sentences
+  per interest), matching < 1 ms. Done once per profile version in a worker thread at the start of a round
+  (`PairSource.prepare`), cached by ids, names and related topics; screens and the event stream read only the cache, so
+  nothing waits for the model on the event loop. Added time per later round: one cache lookup. **automated**.
+* Tests: `tests/test_semantic_pairs.py` (11, fake embedder): the rule (hub baseline, runner-up gap, floors, small profiles); a related pair is `shared` and marked `related` with its
+  similarity; unrelated profiles stay `none`; without the model the connections are unchanged; rejected / hidden /
+  low-confidence interests are not paired; profiles with < 3 usable interests get none; listed bridges win; computed once
+  per profile version; screens do not compute; the suggestion prompt says `{"kind": "related"}` without the partner's
+  interest name; the reason prompt says "같은 관심사는 없음; 상대의 다른 관심사와 이어짐" without it; operator provenance
+  names it.
+* Golden replay (with the embedding model on): 0 differing sections, 0 misses: the fixture personas have no related pair
+  (their common ground is already same / bridge).
+* **Real-model check** (qwen3:8b on the system Ollama, `think: false`; reasons why-v4; two synthetic profile pairs of 3
+  interests each; the same 5-turn Korean talk about weekend outdoor plans, rounds as the trigger policy runs them plus
+  one forced refresh): **manually read**.
+  * Related, not in the bridge table (A 캠핑 · K-pop · 경제 뉴스, B 등산 · 파이썬 · 메이크업): pair `캠핑 ↔ 등산` related
+    (0.68), state `shared` (before: `none`). Cards built on B's 등산 with the related partner link: 산행 계획, 산행 장소, 등산
+    장소, 가을 자연 경관, 야간 산행 (first run); none claims that A also likes 등산; reasons cite 등산 and its channel only.
+    The last forced refresh had only repeats left (`repeat` rejections) and showed a conversation card (야간 별 관측).
+  * Unrelated (A K-pop · 메이크업 · 드라마, B 파이썬 · 우주 다큐 · 바다낚시): with the first rule `메이크업 ↔ 파이썬` was
+    paired (0.64) and the pair counted as `shared`: a real error, fixed by the baseline correction above. Rerun: state
+    `none`, no related pair, the no-common-ground rules on; card from the talk (가을 경치 좋은 장소).
+  * Pair computation: 1.9–2.6 s the first time for these profiles in the worker thread (includes the generic pool the
+    first time), 0.1 ms cached; rounds 31–37 s as before.
+* Results: backend 441 passed, frontend 68 passed, `tsc -b` / build OK, lint: the one existing warning.
 
 ## 3m. Results of the 2026-12-12 evaluation-driven round (quality, latency, security; commits `c9f12d2`–)
 
@@ -839,8 +895,11 @@ forwarding; the server is never exposed):
   one replayed dialogue. Flow fit is now a filter (`off_flow`), not a score, with a threshold borrowed from meaning links;
   a bare interest name is no longer shown as a topic, but a topic that builds on a private interest still shows its field
   on the shared phone (by design). Thresholds are tuned on a small synthetic set.
-* No common ground (§3g): handled by prompt rules and an owner cap; the bridge table that creates common ground between
-  different interests is still hand-written, so two people with related but unlisted interests count as "none".
+* No common ground (§3g): handled by prompt rules and an owner cap. Besides the hand-written bridge table, pairs close in
+  meaning now count (§3n), but conservatively: on the held-out synthetic half recall is 0.50 (e.g. 사진 / 영상 편집,
+  헬스 / 홈트레이닝 are still "none"); the rule comes from 18 small synthetic profile pairs, not real profiles (real ones have 14–40 interests, where mutual best is harder to reach). The talk ↔ interest
+  meaning links (§3f) still embed the fine label ("드라마/영화/애니메이션"), which pulled unrelated texts together in this
+  model; not re-measured.
 * Card answers (talked / skip) are collected, but no two-person study has been run yet.
 * Optional Claude (§3h): the running server picks up the key and the SDK only after a restart; the spend ledger uses the
   server's local date and prices from 2026-11 (update `app/llm_router.CHOICES` if prices change); a call that exceeds

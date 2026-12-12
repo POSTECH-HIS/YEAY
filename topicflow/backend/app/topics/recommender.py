@@ -17,6 +17,7 @@ import uuid
 
 from pydantic import BaseModel, Field, ValidationError
 
+from ..chat.participants import COMMON_KINDS
 from ..chat.schemas import Suggestion, SuggestionType, Turn
 from ..chat.service import RecommendationContext, RecommendationOutcome
 from ..ollama_client import LLMError, LLMInvalidOutput, OllamaClient
@@ -188,11 +189,11 @@ def _interest_block(ctx: RecommendationContext) -> str:
                 "related": [sanitize_for_prompt(t) for t in (interest.related_topics[:4] if interest else [])]}
         if link.owner:
             item["owner"] = link.owner
-            partner = next((pc for pc in ctx.pair_connections if pc["kind"] in ("same", "bridge")
+            partner = next((pc for pc in ctx.pair_connections if pc["kind"] in COMMON_KINDS
                             and link.interest_id in (pc["a"], pc["b"])), None)
-            if partner:
+            if partner:  # "related" (close in meaning) names neither the partner's interest nor a label
                 item["partner"] = {"kind": partner["kind"], "bridge": sanitize_for_prompt(partner["bridge"] or "")} \
-                    if partner["kind"] == "bridge" else {"kind": "same"}
+                    if partner["kind"] == "bridge" else {"kind": partner["kind"]}
         conn = {"type": link.connection_type, "words": [sanitize_for_prompt(w) for w in link.matched_terms[:3]],
                 "turns": link.matched_turns[-3:]}
         if link.bridge:

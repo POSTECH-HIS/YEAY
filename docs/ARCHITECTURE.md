@@ -112,8 +112,10 @@ guide line, labels; unit-tested), `usermodel/view.ts` (profile labels, states, e
 3. **Retrieval** (personalization on): for each participant separately, interests whose names / related terms / bridges
    connect to the recent turns, and, when no word does, interests close in meaning to a recent pair of turns (local
    multilingual sentence embeddings on the CPU, `topics/semantic.py`) (`topics/retrieval.py`); ids prefixed with the owner (`A:` / `B:`); A↔B connections
-   (same interest, bridge table, same category) and the **pair state** (`chat/participants.pair_state`): `shared` (a same
-   or bridged pair), `none` (both have profiles, nothing usable in common; a same top category alone does not count),
+   (same interest, bridge table, **close in meaning** (`related`, `topics/semantic.related_pairs`: computed once per
+   profile version in a worker thread at the start of a round and cached; screens read only the cache), same category)
+   and the **pair state** (`chat/participants.pair_state`): `shared` (a same, bridged or related pair), `none` (both
+   have profiles, nothing usable in common; a same top category alone does not count),
    `one_profile`, `no_profiles`; shown on the dashboard and stored with each round.
 4. **Generation** (rec-v5): one Ollama call, JSON schema output, asked for on one line (`analysis` - current / recent topics, entities, expressed
    interests, direction, **open threads, common ground**, opportunities - written before ≤ 4 candidates citing turn
@@ -229,7 +231,8 @@ guide line, labels; unit-tested), `usermodel/view.ts` (profile labels, states, e
   only) do the suggestion and reason prompts go to the Anthropic API. Suggestion prompt: the recent turns (speaker A /
   B / U, text, turn number), interests noted earlier in this conversation, topics already suggested and the last topic
   flow; with personalization on, each offered interest's id (a hash of its name), name, owner (A / B), up to four
-  related words, the words / turn numbers that matched and, for a same or bridged pair, "same" or the bridge phrase.
+  related words, the words / turn numbers that matched and, for a same, bridged or related pair, "same", the bridge
+  phrase or "related" (never the partner's interest name).
   Reason prompt: the shown turns, the cards (topic, type, cited turns, interests used), per interest its name, owner,
   how it matched, whether the partner has the same interest (no bridge wording since why-v4) and up to three channel /
   artist names with their watch-day counts, and the round's notes (open threads, common ground, direction). Never
@@ -289,6 +292,7 @@ guide line, labels; unit-tested), `usermodel/view.ts` (profile labels, states, e
 
 | Decision | Why |
 |---|---|
+| 2026-12-12 (user approved): **common ground by meaning** between the two profiles, in addition to the hand-written bridge table: a pair of A's and B's usable interests (active, not rejected, confidence ≥ 0.35) counts as `related` common ground when, after subtracting each interest's baseline (mean similarity to its 5 closest of 36 generic interests, `semantic.PAIR_POOL`: hubness correction), each is the other's best with a gap ≥ 0.05 on both sides, the corrected score is ≥ 0.05 and the cosine ≥ 0.45; both profiles need ≥ 3 usable interests. Interests are embedded as three short Korean first-person sentences averaged (`semantic.PAIR_TEMPLATES`); the fine label is left out. The prompt gets `partner: {"kind": "related"}` (no partner interest name, no label); the reason prompt says the partner has no same interest but a connected one; the operator's provenance names the partner's interest, the phone does not when it is private. Computed in a worker thread once per profile version (cached by ids, names and related topics); without the embedding model nothing changes | the bridge table counted 캠핑 / 등산 as "nothing in common", which wrongly switched on the no-common-ground rules; plain name texts were unusable with this model (unrelated short Korean names reached 0.86–0.97); without the baseline correction a "how-to" hub paired 메이크업 튜토리얼 with 파이썬 프로그래밍 in the first real-model check. On the synthetic set `tests/fixtures/semantic_pairs.json` (`scripts/pair_eval.py`): precision 1.00 on every half, recall 0.75 (dev, chosen here) / 0.50 (held out), 0/6 pairs without common ground made "shared"; conservative on purpose (a wrong pair invents common ground) |
 | 2026-12-12: suggestion answers are asked for as one-line JSON (rec-v5); the reason prompt's worked example is from another domain and a partner interest is claimed only for a same interest (why-v4); `off_flow` keeps 0.30 | measured (TESTING.md §3m): a suggestion call is ~97 % token generation on this server, and pretty-printed JSON cost ~28 % of its output tokens (median call 34 s -> 25 s, cards unchanged within two runs); the old example was copied into reasons (partner over-claims 5-7 of 13 interest cards -> 0). 0.30 kept 24/24 on-flow topics and dropped 19/24 stale ones on a synthetic set; 0.35 only lost good topics |
 | Everything local (STT, diarization, LLM); only YouTube account data comes from Google. **Amended 2026-11-30**: suggestions and reasons may use Claude when the operator picks it (below); STT, diarization and the profile build stay local | conversation data is sensitive; no external AI API by default |
 | faster-whisper large-v3-turbo on GPU 1 | medium-level accuracy, ~25% faster than medium (measured, TESTING.md) |

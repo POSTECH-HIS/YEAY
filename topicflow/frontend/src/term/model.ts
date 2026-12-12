@@ -135,8 +135,10 @@ export function cardView(s: Suggestion): CardView {
         : bi(`${other}의 관심사와 연결돼요`, `Links to one of ${other}'s interests`)
       : pl.kind === 'same'
         ? bi(`${other}도 '${pl.partner_interest}'에 관심이 있어요`, `${other} is also into '${pl.partner_interest}'`)
-        : bi(`${other}의 '${pl.partner_interest}'와 연결돼요 (${pl.bridge ?? ''})`,
-          `Links to ${other}'s '${pl.partner_interest}' (${pl.bridge ?? ''})`)
+        : pl.kind === 'related'
+          ? bi(`${other}의 '${pl.partner_interest}'와 비슷한 관심사예요`, `Close to ${other}'s '${pl.partner_interest}'`)
+          : bi(`${other}의 '${pl.partner_interest}'와 연결돼요 (${pl.bridge ?? ''})`,
+            `Links to ${other}'s '${pl.partner_interest}' (${pl.bridge ?? ''})`)
   return {
     id: s.id,
     topic: s.topic,

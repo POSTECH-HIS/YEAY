@@ -16,7 +16,7 @@ import re
 
 from pydantic import BaseModel, Field
 
-from ..chat.participants import split_id
+from ..chat.participants import COMMON_KINDS, split_id
 from ..text import sanitize_for_prompt
 from .rank import mostly_english
 
@@ -123,7 +123,7 @@ def build(ctx, suggestions: list, notes: dict | None = None) -> tuple[list[dict[
                                     "source": e.source_type, "days": e.active_days, "plays": e.plays}
                 what = {"watch_history": "시청", "music_history": "청취"}.get(e.source_type, "기록")
                 ev_tokens.append(f"{{E{e_no}}} 채널·아티스트 {sanitize_for_prompt(label or '')[:40]}, {e.active_days or 1}일 {what}")
-            partner = next((pc for pc in ctx.pair_connections if pc["kind"] in ("same", "bridge") and iid in (pc["a"], pc["b"])), None)
+            partner = next((pc for pc in ctx.pair_connections if pc["kind"] in COMMON_KINDS and iid in (pc["a"], pc["b"])), None)
             if link and link.connection_type == "meaning":  # no shared word: point at the turns it is close to
                 near = ", ".join(f"{{T{n}}}" for n in link.matched_turns if f"T{n}" in refs)
                 conn = f"대화 연결: {near} 발화와 뜻이 가까움 (meaning)" if near else "대화 연결: 최근 발화와 뜻이 가까움 (meaning)"

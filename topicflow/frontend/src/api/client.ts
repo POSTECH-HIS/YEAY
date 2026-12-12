@@ -102,7 +102,7 @@ export interface ProvenanceInterest {
   evidence_sources: Record<string, number>
   engagement: string | null
   connection: { type: string; matched_terms: string[]; matched_turns: number[]; mentioned_by: string[]; bridge: string | null }
-  partner_link: { kind: 'same' | 'bridge'; bridge: string | null; partner_interest: string | null; redacted?: boolean } | null // partner_interest null: private on this screen
+  partner_link: { kind: 'same' | 'bridge' | 'related'; bridge: string | null; partner_interest: string | null; redacted?: boolean } | null // partner_interest null: private on this screen
   redacted?: boolean
 }
 
@@ -143,9 +143,10 @@ export interface PairConnection {
   b: string | null
   a_name: string | null
   b_name: string | null
-  kind: 'same' | 'bridge' | 'category'
+  kind: 'same' | 'bridge' | 'related' | 'category' // related: close in meaning (local embedding model)
   bridge: string | null
   strength: number
+  similarity?: number // related only: cosine similarity of the two interests
 }
 
 export interface VoiceLinkState {

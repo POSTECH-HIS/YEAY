@@ -12,12 +12,20 @@ with the owner ("A:" / "B:"), so the existing retrieval → prompt → ranking �
 two profiles can never be confused (the same interest name gives the same raw id in both slots).
 """
 
+import logging
+import threading
+import time
+from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Literal, Protocol
 
+from ..topics import semantic
+from ..usermodel.confidence import MIN_CONFIDENCE_FOR_RECOMMENDATION
 from ..usermodel.schemas import Evidence, Interest, UserModel
 from ..usermodel.taxonomy import BRIDGES, aliases_of, norm_key
+
+log = logging.getLogger("topicflow.participants")
 
 DataSourceKind = Literal["live", "imported", "cached", "none"]
 SPEAKERS = ("A", "B")
@@ -128,7 +136,12 @@ class PairSource:
         return out
 
     def connections(self) -> list[dict]:
-        return pair_connections(self.models.get("A"), self.models.get("B"))
+        """Meaning pairs only as far as prepare() has computed them: this runs on the event loop (screens, rounds)."""
+        return pair_connections(self.models.get("A"), self.models.get("B"), meaning="cached")
+
+    def prepare(self) -> None:
+        """Compute and cache the meaning pairs of the two profiles (seconds for large profiles: call in a thread)."""
+        pair_connections(self.models.get("A"), self.models.get("B"), meaning="compute")
 
     def state(self, connections: list[dict] | None = None) -> str:
         """What the two profiles have in common (pair_state)."""
@@ -179,31 +192,89 @@ def _keys(name: str) -> set[str]:
     return {norm_key(n) for n in [name, *aliases_of(name)] if norm_key(n)}
 
 
-def pair_connections(a: UserModel | None, b: UserModel | None) -> list[dict]:
+COMMON_KINDS = ("same", "bridge", "related")  # connections that are common ground (pair_state, prompt partner, provenance)
+_KIND_WEIGHT = {"same": 1.0, "bridge": 0.6, "related": 0.5, "category": 0.3}
+_PAIR_CACHE: OrderedDict[tuple, list[tuple[str, str, float]]] = OrderedDict()
+_PAIR_CACHE_SIZE = 64
+_pair_lock = threading.Lock()
+
+
+def _usable(i: Interest) -> bool:
+    """An interest that may be common ground by meaning: what retrieval could recommend (active, not rejected, not a
+    capped low-confidence one the person has not confirmed)."""
+    return i.status == "active" and i.validation != "rejected" and i.confidence >= MIN_CONFIDENCE_FOR_RECOMMENDATION
+
+
+def _related_by_meaning(a: list[Interest], b: list[Interest], compute: bool) -> dict[tuple[str, str], float]:
+    """{(A interest id, B interest id): similarity} for pairs close in meaning (topics/semantic.related_pairs), or {}
+    without the embedding model. Cached by the interests' ids, names and related topics, i.e. per profile version;
+    compute=False only reads the cache (not computed yet: {})."""
+    emb = semantic.get_embedder() if compute else (semantic.get_embedder() if semantic.status() == "ready" else None)
+    if emb is None:
+        return {}
+    a, b = [i for i in a if _usable(i)], [i for i in b if _usable(i)]
+    key = (tuple((i.interest_id, i.canonical_name, tuple(i.related_topics[:4])) for i in a),
+           tuple((i.interest_id, i.canonical_name, tuple(i.related_topics[:4])) for i in b))
+    with _pair_lock:
+        hit = _PAIR_CACHE.get(key)
+        if hit is not None:
+            _PAIR_CACHE.move_to_end(key)
+    if hit is None and not compute:
+        return {}
+    if hit is None:
+        t0 = time.perf_counter()
+        try:
+            av = semantic.pair_vectors(emb, [(i.canonical_name, i.related_topics) for i in a]) if a else None
+            bv = semantic.pair_vectors(emb, [(i.canonical_name, i.related_topics) for i in b]) if b else None
+            found = semantic.related_pairs(av, bv, semantic.pool_baseline(emb, av), semantic.pool_baseline(emb, bv)) \
+                if a and b else []
+        except Exception as e:  # noqa: BLE001 - meaning pairs are an addition; without them the pair works as before
+            log.warning("meaning pairs skipped (%s)", type(e).__name__)
+            return {}
+        hit = [(a[i].interest_id, b[j].interest_id, sim) for i, j, sim in found]
+        log.info("meaning pairs: %d of %dx%d interests, %.0f ms", len(hit), len(a), len(b), (time.perf_counter() - t0) * 1000)
+        with _pair_lock:
+            _PAIR_CACHE[key] = hit
+            while len(_PAIR_CACHE) > _PAIR_CACHE_SIZE:
+                _PAIR_CACHE.popitem(last=False)
+    return {(x, y): sim for x, y, sim in hit}
+
+
+def pair_connections(a: UserModel | None, b: UserModel | None, meaning: Literal["compute", "cached"] = "compute") -> list[dict]:
     """Connections between A's and B's active interests, from stored data only:
       same    the same interest (name or a taxonomy alias) in both models
       bridge  the pair is in the bridge table (e.g. 여행 ↔ 러닝 → 여행지 러닝)
+      related close in meaning (local embedding model, topics/semantic.related_pairs; e.g. 캠핑 ↔ 등산); only between
+              usable interests, only when neither is same/bridge with the other; carries the similarity
       category  same primary category only (weak; shown, never used as a recommendation link)
+    Without the embedding model there is no "related" and the result is what it was before meaning pairs.
+    meaning="cached": only pairs already computed (no model call; for the event loop).
     """
     if a is None or b is None:
         return []
     out: list[dict] = []
     act = lambda m: [i for i in m.interests if i.status == "active" and i.validation != "rejected"]  # noqa: E731
+    close = _related_by_meaning(act(a), act(b), compute=meaning == "compute")
     for ia in act(a):
         for ib in act(b):
-            kind, label = None, None
+            kind, label, sim = None, None, None
             if _keys(ia.canonical_name) & _keys(ib.canonical_name):
                 kind = "same"
             else:
                 label = BRIDGES.get((ia.canonical_name, ib.canonical_name)) or BRIDGES.get((ib.canonical_name, ia.canonical_name))
                 if label:
                     kind = "bridge"
+                elif (ia.interest_id, ib.interest_id) in close:
+                    kind, sim = "related", close[(ia.interest_id, ib.interest_id)]
                 elif ia.categories[0] == ib.categories[0]:
                     kind = "category"
             if kind:
-                out.append({"a": prefixed("A", ia.interest_id), "b": prefixed("B", ib.interest_id), "a_name": ia.canonical_name,
-                            "b_name": ib.canonical_name, "kind": kind, "bridge": label,
-                            "strength": round(min(ia.confidence, ib.confidence) * {"same": 1.0, "bridge": 0.6, "category": 0.3}[kind], 3)})
+                c = {"a": prefixed("A", ia.interest_id), "b": prefixed("B", ib.interest_id), "a_name": ia.canonical_name,
+                     "b_name": ib.canonical_name, "kind": kind, "bridge": label,
+                     "strength": round(min(ia.confidence, ib.confidence) * _KIND_WEIGHT[kind], 3)}
+                if sim is not None:
+                    c["similarity"] = sim
+                out.append(c)
     out.sort(key=lambda c: -c["strength"])
     return out
 
@@ -212,7 +283,7 @@ PairState = str  # shared | none | one_profile | no_profiles
 
 
 def pair_state(models: dict[str, UserModel], connections: list[dict]) -> PairState:
-    """shared       A and B have the same interest or a bridged pair (a usable common ground in the profiles)
+    """shared       A and B have the same interest, a bridged pair or a pair close in meaning (a usable common ground)
     none         both have a profile but nothing usable in common (a same top category alone does not count)
     one_profile  only one person has interest data
     no_profiles  nobody has
@@ -223,7 +294,7 @@ def pair_state(models: dict[str, UserModel], connections: list[dict]) -> PairSta
         return "no_profiles"
     if len(have) == 1:
         return "one_profile"
-    return "shared" if any(c["kind"] in ("same", "bridge") for c in connections) else "none"
+    return "shared" if any(c["kind"] in COMMON_KINDS for c in connections) else "none"
 
 
 # ---------- stored bindings (chat/db.py keeps kind / ref / label only; data sources are reattached on load) ----------
