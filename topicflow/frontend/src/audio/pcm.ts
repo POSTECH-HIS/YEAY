@@ -130,13 +130,6 @@ export class PcmChunker {
   }
 }
 
-/** Root-mean-square level of a block, 0..1. */
-export function rms(samples: Float32Array): number {
-  let sum = 0
-  for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i]
-  return samples.length ? Math.sqrt(sum / samples.length) : 0
-}
-
 /** Binary WebSocket frame: [uint32 LE sequence number][PCM16 LE samples] (protocol v1). */
 export function encodeFrame(seq: number, pcm: Int16Array): ArrayBuffer {
   const frame = new ArrayBuffer(4 + pcm.byteLength)

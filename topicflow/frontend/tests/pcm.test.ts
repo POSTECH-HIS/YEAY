@@ -1,7 +1,14 @@
 // Run: npm test  (Node's built-in test runner; TypeScript types are stripped by Node itself)
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { PcmChunker, StreamingResampler, encodeFrame, floatToPcm16, rms } from '../src/audio/pcm.ts'
+import { PcmChunker, StreamingResampler, encodeFrame, floatToPcm16 } from '../src/audio/pcm.ts'
+
+/** Root-mean-square level of a block, 0..1 (measures the resampler's output level). */
+function rms(samples: Float32Array): number {
+  let sum = 0
+  for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i]
+  return samples.length ? Math.sqrt(sum / samples.length) : 0
+}
 
 function sine(rate: number, freq: number, seconds: number, amp = 0.5): Float32Array {
   const out = new Float32Array(Math.round(rate * seconds))

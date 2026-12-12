@@ -19,11 +19,6 @@ export function durationParts(ms: number): { ko: string; en: string } {
   return { ko: `${Math.floor(m / 60)}시간 ${mm}분`, en: `${Math.floor(m / 60)}h ${mm}m` }
 }
 
-export function formatDuration(ms: number): string {
-  const d = durationParts(ms)
-  return bi(d.ko, d.en)
-}
-
 /** The profile is already saved and in use; only the descriptions of its interests are still being written. */
 export function jobExplaining(job: BuildJob | null | undefined): boolean {
   return !!job && (job.status === 'running' || job.status === 'cancelling')

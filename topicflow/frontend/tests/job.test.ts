@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { BuildJob } from '../src/api/client.ts'
 import { bi, koOf, parts } from '../src/i18n.ts'
-import { QUIET_WARN_MS, formatDuration, jobActivity, jobExplaining, jobHeadline } from '../src/usermodel/job.ts'
+import { QUIET_WARN_MS, durationParts, jobActivity, jobExplaining, jobHeadline } from '../src/usermodel/job.ts'
 
 const base: BuildJob = { status: 'running', slot: 's', stage: null, progress: 0, error: null, model_calls: 3, model_tokens: 0 }
 const now = Date.parse('2026-11-19T12:00:00Z')
@@ -24,8 +24,8 @@ test('job: headline and activity come only from what the server reported', () =>
   assert.equal(jobHeadline({ ...base, waiting: 'model_busy' }).tone, 'wait')
   assert.match(jobActivity({ ...base, waiting: 'model_busy' }, now)!.text, /끝나면 바로 시작/)
   assert.equal(jobActivity({ ...base, status: 'done' }, now), null)
-  assert.equal(formatDuration(689_285), bi('11분 29초', '11m 29s'))
-  assert.equal(formatDuration(42_000), bi('42초', '42s'))
+  assert.deepEqual(durationParts(689_285), { ko: '11분 29초', en: '11m 29s' })
+  assert.deepEqual(durationParts(42_000), { ko: '42초', en: '42s' })
   assert.equal(parts(jobHeadline({ ...base, status: 'done' }).title).en, 'Analysis done')
 })
 
