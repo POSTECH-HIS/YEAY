@@ -160,6 +160,14 @@ Backend and golden replay unchanged by this round (no backend file changed).
   on the test server; unit-tested), the model-change round (no Claude used; unit-tested).
 * Results: backend 458 passed, frontend 70 passed, `tsc -b` / build OK, lint: the one existing warning, golden replay
   identical against the re-recorded baseline.
+* **Second review of `af1bcc4..b00b520`** (independent; M1 / M2 / M3, the new routes, the reservation, pruning, debug
+  default and cache clearing confirmed): one more path of M2: the suggestion prompt gave the bridge label of a link to
+  the partner's **private** interest (`"bridge": "여행지 러닝"`), and a topic reaches the phone as written. The prompt now
+  gives the kind of link only (`{"kind": "bridge"}`) and the label only when the partner's interest is shareable
+  (`test_common_ground.py`, fails on the previous commit). Golden: the personas' partner interests are private, so the
+  suggestion prompts with a bridge changed; baseline re-recorded on qwen3:8b (26 exchanges, 590 s), replay identical;
+  the phone view in it has no bridge label. Backend 459 passed. Retries and repeated
+  model changes: recorded in §16 (bounded, not changed).
 * **Unused-code removal** (`bc61b0f`, `b05e956`; ARCHITECTURE §8): tools vulture 2.14 and pyflakes 3.4.0 (scratch venv,
   not in the project venv), an export scan of `frontend/src`, `tsc` with noUnusedLocals / noUnusedParameters, a CSS
   class scan, a route-vs-client scan, a settings / `.env.example` key scan, a fixture and script reference scan. After
@@ -1007,6 +1015,11 @@ forwarding; the server is never exposed):
   early. Answers over the removed list / string limits are cut to them (§3l), not rejected; strings are cut at a word
   boundary (§3m). Profile-build answers have their own cap, `TOPICFLOW_CLAUDE_PROFILE_MAX_TOKENS` (8192; §3o). Checked
   with real Claude Haiku calls (§3l, §3m); the reservation and the profile cap only with fakes.
+  The SDK retries a failed attempt itself (suggestions 1 retry, profile build 2) and only the final answer is charged:
+  an attempt that timed out after Anthropic finished it may be billed without reaching the ledger, so the real spend can
+  exceed the ledger by at most one (suggestions) or two (profile build) attempts per call (5xx / overload failures are
+  not billed). A model change (`PUT /api/llm`) starts one round each time the choice changes (operator only, like
+  "새로고침"); repeated toggles run rounds in parallel, all under the same reservation cap.
 * The reason call runs before the next suggestion round can start (cards first, reasons ~15–20 s later). Measured
   (§3o): starting the next suggestion call while the reason call runs gives no gain on the shared Ollama, which serves
   one request at a time (cycle 39.9 s serial vs 38.8 s overlapped, the suggestion then waits behind the reason); kept

@@ -2,6 +2,7 @@
 name, and the two-person study answers (card feedback, study summary). LLM mocked (FakeOllama)."""
 
 import asyncio
+import json
 
 from app.access import mobile_decision
 from app.chat.devices import Principal
@@ -211,3 +212,21 @@ def test_phone_may_answer_only_for_its_own_session_and_cannot_read_the_study():
     assert mobile_decision(phone, "POST", "/api/shared/sess_00000001/suggestions/0123456789/feedback") == "allow"
     assert mobile_decision(phone, "POST", "/api/shared/sess_00000002/suggestions/0123456789/feedback") == "other_session"
     assert mobile_decision(phone, "GET", "/api/shared/sess_00000001/study") == "forbidden"
+
+
+def test_bridge_label_from_the_partners_private_interest_is_not_offered():
+    # a bridge label ("여행지 러닝") is built from the partner's interest, and a topic reaches the phone as written:
+    # the prompt carries it only when that interest is shareable; the kind of link is offered either way
+    travel = interest("i_00000009", "여행", ["lifestyle"], ["t1", "t2", "t3"], ["항공권", "숙소"])
+
+    def partner(visibility):
+        b = model(travel.model_copy(update={"visibility": visibility}))
+        svc, session, fake = pair_service(model(RUN), b, llm([("가장 기대되는 일정", "deepening", [3], "")]))
+        run(svc, session, TRIP)
+        user = next(r for r in fake.requests if "<user_interests>" in r["messages"][1]["content"])["messages"][1]["content"]
+        block = user[user.index("<user_interests>"): user.index("</user_interests>")]
+        item = next(json.loads(x) for x in block.splitlines() if x.startswith("{") and '"A:i_00000001"' in x)
+        return item.get("partner")
+
+    assert partner("private") == {"kind": "bridge"}
+    assert partner("shareable") == {"kind": "bridge", "bridge": "여행지에서 달리기"}

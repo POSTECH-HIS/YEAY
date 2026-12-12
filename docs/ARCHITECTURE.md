@@ -244,8 +244,9 @@ guide line, labels; unit-tested), `usermodel/view.ts` (profile labels, states, e
   only) do the suggestion and reason prompts go to the Anthropic API. Suggestion prompt: the recent turns (speaker A /
   B / U, text, turn number), interests noted earlier in this conversation, topics already suggested and the last topic
   flow; with personalization on, each offered interest's id (a hash of its name), name, owner (A / B), up to four
-  related words, the words / turn numbers that matched and, for a same, bridged or related pair, "same", the bridge
-  phrase or "related" (never the partner's interest name).
+  related words, the words / turn numbers that matched and, for a same, bridged or related pair, its kind ("same",
+  "bridge" or "related"; never the partner's interest name), with the bridge phrase only when the partner's interest
+  is shareable (a topic reaches the phone as written).
   Reason prompt: the shown turns, the cards (topic, type, cited turns, interests used), per interest its name, owner,
   how it matched, whether the partner has the same interest (no bridge wording since why-v4) and up to three channel /
   artist names with their watch-day counts, and the round's notes (open threads, common ground, direction). Never

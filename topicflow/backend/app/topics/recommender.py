@@ -192,8 +192,13 @@ def _interest_block(ctx: RecommendationContext) -> str:
             partner = next((pc for pc in ctx.pair_connections if pc["kind"] in COMMON_KINDS
                             and link.interest_id in (pc["a"], pc["b"])), None)
             if partner:  # "related" (close in meaning) names neither the partner's interest nor a label
-                item["partner"] = {"kind": partner["kind"], "bridge": sanitize_for_prompt(partner["bridge"] or "")} \
-                    if partner["kind"] == "bridge" else {"kind": partner["kind"]}
+                item["partner"] = {"kind": partner["kind"]}
+                other = partner["b"] if link.interest_id == partner["a"] else partner["a"]
+                other_i = next((i for i in (ctx.user_model.interests if ctx.user_model else []) if i.interest_id == other), None)
+                # a bridge label is built from the partner's interest and a topic reaches the phone as written: offered
+                # only when that interest is shareable (rationale.py follows the same rule)
+                if partner["kind"] == "bridge" and getattr(other_i, "visibility", None) == "shareable":
+                    item["partner"]["bridge"] = sanitize_for_prompt(partner["bridge"] or "")
         conn = {"type": link.connection_type, "words": [sanitize_for_prompt(w) for w in link.matched_terms[:3]],
                 "turns": link.matched_turns[-3:]}
         if link.bridge:
