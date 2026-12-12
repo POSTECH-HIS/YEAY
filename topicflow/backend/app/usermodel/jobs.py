@@ -34,7 +34,6 @@ STAGES = [
     # after the save the profile is already in use; the descriptions are written last (2026-11-20)
     ("explain", "관심사 설명 쓰기"),
 ]
-LABEL = dict(STAGES)
 ORDER = [k for k, _ in STAGES]
 
 

@@ -76,8 +76,6 @@ export const VALIDATION_LABEL: Record<Validation, string> = {
 
 export const PHONE_TABS = ['live', 'history'] as const // no profile / operator screens on a phone (QR join)
 export const OPERATOR_TABS = ['profile', 'live', 'history', 'devices'] as const // display order; #operator opens 'live'
-export type PhoneTab = (typeof PHONE_TABS)[number]
-export type OperatorTab = (typeof OPERATOR_TABS)[number]
 
 export interface TermRoute {
   view: 'phone' | 'operator'

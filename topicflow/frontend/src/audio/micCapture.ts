@@ -173,6 +173,3 @@ export class MicCapture {
     this.callbacks?.onChunk(msg.pcm)
   }
 }
-
-export type PermissionStatus = 'granted' | 'denied' | 'prompt' | 'unknown'
-
