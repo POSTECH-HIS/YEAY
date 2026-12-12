@@ -26,6 +26,7 @@ at most one suggestion per interest per round.
 import re
 from dataclasses import dataclass, field
 
+from .. import text
 from ..text import HANGUL
 from ..usermodel.schemas import Evidence, UserModel
 from ..usermodel.taxonomy import ENGAGEMENT_LABELS, aliases_of, norm_key, sensitive_reason
@@ -77,7 +78,6 @@ DIVERSITY_PENALTY = 0.2
 NATURALNESS = {"deepening": 0.9, "bridging": 0.75, "transition": 0.65}
 WEAK_LINK_PENALTY = 0.15  # thematic bridge to a weakly supported interest
 _FOREIGN = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u0e00-\u0e7f]")  # + Thai (seen in output)
-_STRIP = re.compile(r"^(?:[\s\"'“”‘’`#*\-•]|\d+[.)]\s)+|[\s\"'“”‘’`.,!?~。…]+$")
 DISCLOSURE_WORDS = ["유튜브", "youtube", "시청", "구독", "검색 기록", "검색기록", "좋아요", "알고리즘", "재생목록", "플레이리스트", "본 영상"]
 FIRST_PERSON = {"내", "나의", "제", "저의", "내가", "제가", "나", "저"}  # whole words only ("주제" is not "제")
 EXPERIENCE_VERBS = ["다녀온", "했던", "해본", "완주한", "참가했던", "가본", "타본", "먹어본"]  # matched without spaces
@@ -102,9 +102,8 @@ class Candidate:
 
 
 def clean_topic(topic: str) -> str:
-    if _FOREIGN.search(topic):
-        return ""
-    return re.sub(r"\s+", " ", _STRIP.sub("", topic)).strip()
+    """text.clean_topic, also rejecting Thai (seen in card topics)."""
+    return text.clean_topic(topic, _FOREIGN)
 
 
 def _private_strings(evidence: list[Evidence]) -> list[str]:

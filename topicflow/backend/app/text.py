@@ -18,9 +18,9 @@ def sanitize_for_prompt(text: str) -> str:
     return text.replace("<", "＜").replace(">", "＞")
 
 
-def clean_topic(topic: str) -> str:
-    """Strips list markers/quotes/punctuation; returns "" for text in a foreign script."""
-    if FOREIGN_SCRIPT.search(topic):
+def clean_topic(topic: str, foreign: re.Pattern = FOREIGN_SCRIPT) -> str:
+    """Strips list markers/quotes/punctuation; returns "" for text in a foreign script (`foreign`)."""
+    if foreign.search(topic):
         return ""
     return re.sub(r"\s+", " ", _TOPIC_STRIP.sub("", topic)).strip()
 
