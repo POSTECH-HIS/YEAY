@@ -238,3 +238,41 @@ def test_reason_answer_is_fitted_too():
     long = {"reasons": [{"card": k, "conversation": "가" * 300, "interests": "", "why_now": "나" * 250} for k in (1, 2, 3, 3)]}
     out = twhy.LLMReasons.model_validate(fit_to_schema(long, twhy.LLMReasons.model_json_schema()))
     assert len(out.reasons) == 3 and len(out.reasons[0].conversation) == 260 and len(out.reasons[0].why_now) == 200
+
+
+def test_spend_ledger_counts_every_charge_from_parallel_threads():
+    """The Claude profile build charges from several worker threads: add() must not lose a charge (read-modify-write)."""
+    import threading
+    import time
+
+    class SlowDB:
+        def __init__(self):
+            self.state = {}
+
+        def get_state(self, key):
+            v = self.state.get(key)
+            time.sleep(0.001)  # widen the read -> write gap
+            return v
+
+        def set_state(self, key, value):
+            self.state[key] = value
+
+    ledger = SpendLedger(SlowDB())
+    threads = [threading.Thread(target=lambda: [ledger.add(0.01, {"input_tokens": 1, "output_tokens": 1}) for _ in range(20)])
+               for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    row = ledger.spent()
+    assert row["calls"] == 80 and row["usd"] == pytest.approx(0.8) and row["input_tokens"] == 80
+
+
+def test_non_finite_numbers_in_settings_are_refused(monkeypatch):
+    from app.config import Settings
+
+    monkeypatch.setenv("TOPICFLOW_CLAUDE_DAILY_BUDGET_USD", "nan")
+    with pytest.raises(ValueError, match="TOPICFLOW_CLAUDE_DAILY_BUDGET_USD"):
+        Settings.from_env()
+    monkeypatch.setenv("TOPICFLOW_CLAUDE_DAILY_BUDGET_USD", "0.5")
+    assert Settings.from_env().claude_daily_budget_usd == 0.5

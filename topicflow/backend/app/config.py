@@ -1,5 +1,6 @@
 """Runtime settings, read from environment variables (and backend/.env if present)."""
 
+import math
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,7 +34,10 @@ def _int(name: str, default: int) -> int:
 
 
 def _float(name: str, default: float) -> float:
-    return float(os.environ.get(name, default))
+    value = float(os.environ.get(name, default))
+    if not math.isfinite(value):  # e.g. a "nan" budget would make every "spent >= budget" check false
+        raise ValueError(f"{name} must be a finite number")
+    return value
 
 
 def _path(name: str, default: Path) -> Path:

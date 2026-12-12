@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import threading
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Callable
@@ -105,6 +106,8 @@ class SpendLedger:
     def __init__(self, db, today: Callable[[], date] = date.today):
         self.db = db
         self.today = today
+        # add() is a read-modify-write; the Claude profile build charges from several threads at once
+        self._lock = threading.Lock()
 
     def _load(self) -> dict:
         try:
@@ -119,12 +122,13 @@ class SpendLedger:
         return self._load()
 
     def add(self, usd: float, usage: dict[str, int]) -> None:
-        row = self._load()
-        row["usd"] = round(row["usd"] + usd, 6)
-        row["calls"] += 1
-        row["input_tokens"] += usage.get("input_tokens", 0)
-        row["output_tokens"] += usage.get("output_tokens", 0)
-        self.db.set_state(STATE_SPEND, json.dumps(row))
+        with self._lock:
+            row = self._load()
+            row["usd"] = round(row["usd"] + usd, 6)
+            row["calls"] += 1
+            row["input_tokens"] += usage.get("input_tokens", 0)
+            row["output_tokens"] += usage.get("output_tokens", 0)
+            self.db.set_state(STATE_SPEND, json.dumps(row))
 
 
 class ClaudeClient:
