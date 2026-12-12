@@ -19,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .chat.db import SessionDB
 from .chat.devices import OPERATOR, DeviceRegistry
-from .chat.participants import restore_bindings
+from .chat.participants import forget_pairs, restore_bindings
 from .chat.routes import add_shared_routes
 from .chat.schemas import HealthOut, Limits, LoginIn
 from .chat.service import ConversationService
@@ -275,9 +275,15 @@ def create_app(
     add_usermodel_routes(app, usermodel)
     if oauth is None:
         oauth = OAuthService(_oauth_client(settings), settings.youtube_oauth_redirect_uri)
+    def forget_interest_caches() -> None:  # in-memory copies of interest names: gone with the profile's data
+        forget_pairs()
+        semantic.forget()
+
+    usermodel.after_delete = forget_interest_caches
     if profiles.before_delete is None:
         async def before_delete(slot: str) -> str:  # a deleted slot: stop its build, revoke its YouTube token
             await usermodel.cancel_slot(slot)
+            forget_interest_caches()
             result = await oauth.revoke(TokenStore(profiles.library.store(slot).dir))
             logger.info("profile deleted: google revocation=%s", result)
             return result

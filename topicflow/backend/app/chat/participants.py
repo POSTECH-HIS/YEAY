@@ -199,6 +199,12 @@ _PAIR_CACHE_SIZE = 64
 _pair_lock = threading.Lock()
 
 
+def forget_pairs() -> None:
+    """Drops the cached meaning pairs (they hold interest names), e.g. after a profile was deleted."""
+    with _pair_lock:
+        _PAIR_CACHE.clear()
+
+
 def _usable(i: Interest) -> bool:
     """An interest that may be common ground by meaning: what retrieval could recommend (active, not rejected, not a
     capped low-confidence one the person has not confirmed)."""

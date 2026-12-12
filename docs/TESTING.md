@@ -972,6 +972,13 @@ forwarding; the server is never exposed):
   (§3o): starting the next suggestion call while the reason call runs gives no gain on the shared Ollama, which serves
   one request at a time (cycle 39.9 s serial vs 38.8 s overlapped, the suggestion then waits behind the reason); kept
   serial. Revisit with a private Ollama that serves requests in parallel (`OLLAMA_NUM_PARALLEL`) or with Claude.
+* The wrong-code and wrong-login limits (`chat/devices.py`: 20 wrong join codes / tokens and 10 wrong logins per window,
+  all clients together) also work as a lockout: anyone who can reach the port can keep the operator from logging in
+  or a phone from joining for the rest of the window. Not changed: the server is reached only through an SSH tunnel,
+  and a per-client limit cannot tell clients apart behind it (review finding L3, 2026-12-12).
+* In-memory copies of interest names (cached meaning pairs, embedded texts) are dropped when a profile or its data is
+  deleted (review note, 2026-12-12; test `test_deleting_profile_data_drops_the_in_memory_caches_of_interest_names`);
+  the running sessions' own copies of profiles stay until the session is erased or the server restarts.
 * `GET /api/usermodel/interests/{id}/evidence` answers 422 for the test personas' interest ids (`s_<persona>_<n>`,
   `tests/persona_support.py`): the route accepts only real ids (`i_` + 8 hex). Not changed: widening the pattern
   loosens input validation, and renaming the fixture ids changes the golden recording's prompts.

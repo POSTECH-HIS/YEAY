@@ -256,6 +256,13 @@ def get_embedder() -> Embedder | None:
     return _embedder if _state == "ready" else None
 
 
+def forget() -> None:
+    """Drops cached text vectors (interest names among them), e.g. after a profile was deleted."""
+    if _embedder is not None and hasattr(_embedder, "_cache"):
+        with _embedder._lock:
+            _embedder._cache.clear()
+
+
 def status() -> str:
     return _state
 

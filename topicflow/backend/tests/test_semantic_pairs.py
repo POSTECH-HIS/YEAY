@@ -168,3 +168,19 @@ def test_pair_source_state_uses_meaning_pairs(emb):
     assert src.state() == "none"  # not computed yet: screens never wait for the model
     src.prepare()
     assert src.state() == "shared"
+
+
+
+def test_deleting_profile_data_drops_the_in_memory_caches_of_interest_names(emb, tmp_path):
+    # cached meaning pairs and text vectors hold interest names: they go with the profile's data (the data, or the slot)
+    from tests.test_recommendation import GOOD, FakeOllama
+    from tests.test_shared import AUTH, app_with
+
+    client, lib = app_with(FakeOllama(GOOD), tmp_path, "t" * 32)
+    a, b = lib.create("A")["id"], lib.create("B")["id"]
+    lib.activate(a)
+    for delete in (lambda: client.delete("/api/usermodel", headers=AUTH), lambda: client.delete(f"/api/profiles/{b}", headers=AUTH)):
+        parts._PAIR_CACHE[("A:i_0000000a", "캠핑")] = []  # as a computed pair would leave it
+        r = delete()
+        assert r.status_code in (200, 204), r.text
+        assert not parts._PAIR_CACHE

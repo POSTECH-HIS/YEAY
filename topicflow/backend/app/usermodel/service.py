@@ -230,6 +230,7 @@ class UserModelService:
         self._task: asyncio.Task | None = None
         self._guard: WriteGuard | None = None  # the running build's cancel event + cache-write lock
         self._cache: dict[str, tuple[float, UserModel | None]] = {}  # slot -> (mtime, model)
+        self.after_delete: Callable[[], None] | None = None  # e.g. drop in-memory caches that hold interest names
         self.live_conversation: Callable[[], bool] = lambda: False  # main.py: is any microphone streaming now?
         for slot in library.slots():  # a job file left "running" by a stopped server is shown as interrupted
             recover_interrupted(library.store(slot["id"]).dir)
@@ -706,6 +707,8 @@ class UserModelService:
         self.library.store(slot).delete_all()
         self._drop_cache(slot)
         self._cache.pop(slot, None)
+        if self.after_delete is not None:
+            self.after_delete()
 
 
 __all__ = ["Busy", "Job", "LiveConversation", "NoEvidence", "NoModel", "NotFound", "ProfileEngine", "Rejected", "UploadError",
