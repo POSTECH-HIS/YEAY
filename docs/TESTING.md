@@ -768,8 +768,7 @@ forwarding; the server is never exposed):
 * Remaining technical debt (2026-11-19 cleanup, ARCHITECTURE.md §8): `api/client.ts` mirrors the backend schemas by
   hand (a schema change needs both sides; the API-surface test catches routes, not field names); the retired-pipeline
   confidence formula stays for old models and the test personas; `profile/` · `usermodel/` · `profiler/` have similar
-  names for different jobs (slots · profile contract and service · inference engine); `UserModelView.tsx` (500 lines)
-  still holds the workspace, the detail panel and the upload card; this file keeps every round's results, so it is long.
+  names for different jobs (slots · profile contract and service · inference engine); this file keeps every round's results, so it is long.
 * An untracked, git-ignored virtualenv `topicflow/frontend/backend/.venv` (17 MB, dated 2026-10-14, origin unknown) is not
   used by anything; it can be deleted by hand (not deleted here: deleting needs the user's approval).
 
