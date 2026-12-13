@@ -269,18 +269,8 @@ select { height: 32px; padding: 0 28px 0 10px; border: 1px solid var(--border-st
 
 .viz figcaption { font-weight: 600; margin-bottom: 6px; }
 .viz-sub { font-weight: 400; color: var(--muted); font-size: 0.8rem; margin-left: 6px; }
-.viz svg { width: 100%; height: auto; display: block; }
-.viz svg text { fill: var(--text); font-size: 13.5px; }
 .viz-empty { color: var(--muted); margin: 8px 0; }
 .viz-foot { margin: 4px 0 0; color: var(--muted); font-size: 0.85rem; }
-.viz-band rect { fill: var(--surface-2); stroke: var(--border); }
-.viz-band.is-current rect { fill: var(--a-bg); stroke: var(--a); }
-.viz-turn { stroke: none; }
-circle.viz-turn--A, line.viz-turn--A { fill: var(--a); stroke: var(--a); }
-circle.viz-turn--B, line.viz-turn--B { fill: var(--b); stroke: var(--b); }
-.viz svg text.viz-turn--A { fill: var(--a); }
-.viz svg text.viz-turn--B { fill: var(--b); }
-.viz svg .viz-tick { fill: var(--muted); font-size: 11.5px; }
 
 /* automatic speaker labels (term app) */
 .ph-spk { display: inline-block; min-width: 2.2em; padding: 1px 6px; border-radius: 6px; font-size: 0.8rem; font-weight: 600; text-align: center; background: var(--surface-2); color: var(--muted); }
@@ -712,7 +702,19 @@ button.ph-card__why { grid-column: 2; grid-row: 1 / span 2; min-width: 56px; min
   .now__topic { font-size: 1.4rem; }
 }
 .flow .viz figcaption { font-size: var(--t-sm); font-weight: 600; color: var(--muted); }
-.flow .viz svg { max-height: 150px; }
+/* conversation flow as a readable list (Visuals.tsx) */
+.flowlist { list-style: none; margin: var(--s2) 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.flowlist__row { display: grid; grid-template-columns: 9.5rem 1fr; gap: 2px var(--s3); align-items: baseline; padding: 6px 10px;
+  border-left: 3px solid var(--border); }
+.flowlist__row.is-current { border-left-color: var(--a); background: var(--a-bg); }
+.flowlist__turns { color: var(--muted); font-size: var(--t-sm); white-space: nowrap; }
+.flowlist__topic { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.flowlist__now { margin-left: 8px; padding: 0 6px; border-radius: 4px; background: var(--a); color: #fff; font-size: 0.75rem; font-weight: 600; }
+.flowlist__links { grid-column: 2; display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: var(--t-sm); }
+.flowlist__link--A { color: var(--a); }
+.flowlist__link--B { color: var(--b); }
+.flowlist__older { color: var(--muted); font-size: var(--t-sm); padding: 4px 10px; overflow-wrap: anywhere; }
+@media (max-width: 560px) { .flowlist__row { grid-template-columns: 1fr; } .flowlist__links { grid-column: 1; } }
 
 /* plain pages (기기) and tables */
 .page-title { margin: var(--s2) 0 0; font-size: var(--t-xl); font-weight: 650; }
@@ -1015,7 +1017,12 @@ code, .tbl td, .pf-stat__v, .tr__meta, .rec__owner, .sbar__meta, .uv__chip b, .p
 .llm-spend { margin: 0; font-size: var(--t-md); font-weight: 600; color: var(--text); }
 .llm-spend--over { color: var(--danger); }
 .pt__name { font-size: var(--t-md); }
+/* the voices row holds a sentence and buttons: stacked, not side by side (.kv dd is a row, which squeezed the sentence
+   to one character per line next to the buttons) */
+.kv dd.kv__stack { display: block; }
 .voicemap { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.voicemap .btn { max-width: 100%; white-space: normal; text-align: left; }
+.kv dd.kv__stack > .btn { margin-top: 6px; }
 .newpair { display: flex; flex-direction: column; gap: var(--s2); color: var(--text); }
 .newpair p { margin: 0; }
 .newpair__row { display: flex; align-items: center; gap: var(--s2); }
@@ -1024,3 +1031,4 @@ code, .tbl td, .pf-stat__v, .tr__meta, .rec__owner, .sbar__meta, .uv__chip b, .p
 .seg button { flex: 1 1 auto; min-height: 34px; padding: 4px 10px; border: 1px solid var(--border); background: var(--surface-2); color: var(--muted); font-size: var(--t-xs); border-radius: 6px; }
 .seg button.is-on { border-color: var(--primary); color: var(--primary); font-weight: 700; background: color-mix(in srgb, var(--primary) 10%, var(--surface)); }
 .seg button:disabled { opacity: .5; }
+.flowlist__now .bi__en { color: inherit; opacity: 0.85; }

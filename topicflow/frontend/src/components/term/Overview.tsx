@@ -109,7 +109,7 @@ export function SystemStatus({ s, sh, health, phones }: { s: SharedSession; sh: 
       <h3 id="sys-title"><B ko="상태" en="Status" /></h3>
       <dl className="kv">
         <dt><B ko="음성" en="Voice" /></dt><dd><span className={`sdot sdot--${voice[0]}`} aria-hidden /><Tx>{voice[1]}</Tx></dd>
-        {v?.attached && <><dt><B ko="목소리" en="Voices" /></dt><dd>
+        {v?.attached && <><dt><B ko="목소리" en="Voices" /></dt><dd className="kv__stack">
           {Object.keys(mapping).length
             ? <Tx>{bi(Object.entries(mapping).map(([vc, sp]) => `목소리 ${vc} = ${names[sp]}`).join(', '), Object.entries(mapping).map(([vc, sp]) => `Voice ${vc} = ${names[sp]}`).join(', '))}</Tx>
             : <Tx>{bi('아직 모름 (발화는 화자 1·2로 표시, 추천은 두 프로필 모두 사용)', 'Not known yet (turns show as Voice 1·2; suggestions use both profiles)')}</Tx>}

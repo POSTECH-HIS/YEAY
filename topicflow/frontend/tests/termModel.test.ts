@@ -4,7 +4,7 @@ import type { SharedSession, Suggestion } from '../src/api/client.ts'
 import { bi, parts } from '../src/i18n.ts'
 import { LIVE_STATUS_LABEL, oauthResultMessage, SOURCE_LABEL, sourceLabel, VALIDATION_LABEL } from '../src/term/model.ts'
 import { FLOW_LABEL } from '../src/term/presentation.ts'
-import { initialPair, personNames, personTags, speakerLabel, unassignedVoices } from '../src/term/model.ts'
+import { flowRows, initialPair, personNames, personTags, speakerLabel, unassignedVoices } from '../src/term/model.ts'
 import { cardView, progressSteps, newer, parseSse, parseTermHash, phoneGuide, reconnectDelay, stableCards, termHash, topicBands } from '../src/term/model.ts'
 
 function session(extra: Partial<SharedSession> = {}): SharedSession {
@@ -204,4 +204,18 @@ test('people are called by their profile names; voices nobody was assigned to ar
   const v = { attached: true, enrollment: { mapping: { 1: 'A' }, enrolling: null, status: 'done', message: null, heard: {} }, voices: ['1', '2'] } as never
   assert.deepEqual(unassignedVoices(v), ['2'])
   assert.deepEqual(unassignedVoices(null), [])
+})
+
+test('flowRows: one readable row per stretch of a topic, the last one current, interest links on their own row', () => {
+  const ctx = (h: [string, number, number][]) => ({ current_topic: h[h.length - 1][0], recent_topics: [], topic_transition: 'shift' as const,
+    mentioned_entities: [], expressed_interests: [], topic_history: h.map(([topic, from_turn, to_turn]) => ({ topic, from_turn, to_turn })) })
+  const s = session({ context: ctx([['숫자 덧셈', 1, 3], ['숫자 덧셈', 4, 4], ['알파벳 모양', 5, 6]]) } as never)
+  const rows = flowRows(s)
+  assert.deepEqual(rows.map((r) => [r.topic, r.from, r.to, r.current]), [['숫자 덧셈', 1, 4, false], ['알파벳 모양', 5, 6, true]])
+  assert.deepEqual(flowRows(null), [])
+})
+
+test('the diarizer\'s own reasons get a readable label, not the code', () => {
+  const t = { speaker: 'U', speaker_reason: 'no_speaker_activity', speaker_confidence: null, voice: null } as unknown as Parameters<typeof speakerLabel>[0]
+  assert.ok(!JSON.stringify(speakerLabel(t)).includes('no_speaker_activity'))
 })

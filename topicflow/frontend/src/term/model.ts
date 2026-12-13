@@ -217,6 +217,41 @@ export function topicBands(s: SharedSession | null): TopicBand[] {
   return hist.map((h, i) => ({ topic: h.topic, from: h.from_turn, to: h.to_turn, current: i === hist.length - 1 }))
 }
 
+export interface FlowRow {
+  topic: string
+  from: number
+  to: number
+  current: boolean
+  links: { owner: Speaker; name: string; turn: number }[] // interest links matched on turns of this stretch
+}
+
+/** The conversation flow as a list a person can read: one row per stretch of one topic (a topic that comes right back
+ * is one row), oldest first, the current one last, each with the interest links found on its turns. */
+export function flowRows(s: SharedSession | null): FlowRow[] {
+  const rows: FlowRow[] = []
+  for (const b of topicBands(s)) {
+    const last = rows[rows.length - 1]
+    if (last && last.topic === b.topic && b.from <= last.to + 1) last.to = Math.max(last.to, b.to)
+    else rows.push({ topic: b.topic, from: b.from, to: b.to, current: false, links: [] })
+  }
+  if (rows.length) rows[rows.length - 1].current = true
+  const seen = new Set<string>()
+  for (const m of linkMarks(s)) {
+    const row = rows.find((r) => m.turn >= r.from && m.turn <= r.to)
+    const key = `${m.owner}|${m.name}|${m.turn}`
+    if (row && !seen.has(key)) { seen.add(key); row.links.push({ owner: m.owner, name: m.name, turn: m.turn }) }
+  }
+  return rows
+}
+
+/** The model's topic_transition in words (it was shown as the raw code, e.g. "shift"). */
+export const TRANSITION_LABEL: Record<string, [string, string]> = {
+  start: ['대화 시작', 'Conversation started'],
+  continue: ['같은 주제 계속', 'Same topic continues'],
+  shift: ['새 주제로 넘어감', 'Moved to a new topic'],
+  return: ['이전 주제로 돌아옴', 'Back to an earlier topic'],
+}
+
 /** Turns where an interest link matched (from the verified provenance of the shown cards), by owner. */
 export function linkMarks(s: SharedSession | null): { turn: number; owner: Speaker; name: string }[] {
   const out: { turn: number; owner: Speaker; name: string }[] = []
@@ -237,6 +272,8 @@ const U_REASON: Record<string, [string, string]> = {
   unconfirmed_speaker: ['화자 확인 중', 'Checking speaker'],
   extra_speaker: ['세 번째 목소리', 'Third voice'],
   no_diarization: ['화자 구분 꺼짐', 'Diarization off'],
+  no_speaker_activity: ['목소리 감지 안 됨', 'No voice detected'],
+  pending: ['화자 확인 중', 'Checking speaker'],
   unknown: ['확인 불가', 'Unknown speaker'],
 }
 
