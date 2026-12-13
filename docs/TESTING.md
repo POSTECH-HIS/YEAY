@@ -147,8 +147,8 @@ Backend and golden replay unchanged by this round (no backend file changed).
     both causes and points to "다시 등록"; a heard voice can be named later (`POST …/voices/{1|2}`), which relabels its
     earlier `not_enrolled` turns; voice 1 is never assumed to be A; without diarization naming is refused.
   * All-`U` turns (nobody enrolled) still give a round with both profiles in the prompt (`pair_state` shared).
-  * Changing the suggestion model (`PUT /api/llm`) starts one round with the new model when the active session has
-    turns (fake Claude answered without a refresh); the same choice again starts nothing.
+  * (Superseded 2026-12-13, see the model-per-session item in §16.) Changing the suggestion model mid-session used to
+    start one round with the new model.
   * Frontend tests (70): starting pair (remembered, else first two analysed, one profile), names and "A·AY" tags,
     unassigned voices, the phone guide no longer asks for enrollment first.
 * **Browser check** (headless Chromium 1440×900 and 390×844, test server `:8001` with its own `PROFILE_DIR` /
@@ -1018,8 +1018,11 @@ forwarding; the server is never exposed):
   The SDK retries a failed attempt itself (suggestions 1 retry, profile build 2) and only the final answer is charged:
   an attempt that timed out after Anthropic finished it may be billed without reaching the ledger, so the real spend can
   exceed the ledger by at most one (suggestions) or two (profile build) attempts per call (5xx / overload failures are
-  not billed). A model change (`PUT /api/llm`) starts one round each time the choice changes (operator only, like
-  "새로고침"); repeated toggles run rounds in parallel, all under the same reservation cap.
+  not billed). The suggestion model is chosen in the "새 세션" step and kept for the session (user decision
+  2026-12-13; tests in `test_session_flow.py`: chosen with the session and remembered for the next, unknown / unconfigured
+  choice refused before anything changes, "이어가기" restores the session's model, a mid-session API change starts no round).
+  Golden: a baseline recorded at `6decd47` (system Ollama qwen3:8b, 26 exchanges) replays identically with this change
+  (0 misses); the older scratch baseline predates `8b79ef6`, which changed prompts with a bridge.
 * The reason call runs before the next suggestion round can start (cards first, reasons ~15–20 s later). Measured
   (§3o): starting the next suggestion call while the reason call runs gives no gain on the shared Ollama, which serves
   one request at a time (cycle 39.9 s serial vs 38.8 s overlapped, the suggestion then waits behind the reason); kept

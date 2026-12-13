@@ -169,8 +169,11 @@ guide line, labels; unit-tested), `usermodel/view.ts` (profile labels, states, e
   dashboard can name a heard voice later (`POST …/voices/{1|2}`), which also relabels that voice's earlier
   `not_enrolled` turns of the current voice session; "다시 등록" clears the mapping. The duplicate-voice message names
   both causes (same person again / two voices heard as one).
-* **Model change**: `PUT /api/llm` with a different suggestion choice starts one round with the new model when the
-  active session has turns (background task; the daily budget and per-call caps apply as for every round).
+* **Model per session** (user decision 2026-12-13, replaces the 2026-12-12 "model change starts a round"): the suggestion
+  model is picked in the "새 세션" step (`POST /api/shared` `llm`; left out = the one used last, kept in `app_state`) and
+  logged as the session's `llm` event; "이어가기" brings that model back; the dashboard only shows it while talking. At or
+  over the daily Claude budget the local model answers by itself (unchanged). `PUT /api/llm {choice}` still sets it
+  (API), without starting a round.
 * **What survives** a reload, a reconnect, a lock screen, closing the browser, a backend restart: the session, its
   transcript (segments upserted by `"<voice session>:<utterance>"` with start/end ms and revision), suggestions,
   recommendation history with evidence and the User Model revisions used, the event `version` (monotonic), paired
@@ -306,6 +309,7 @@ guide line, labels; unit-tested), `usermodel/view.ts` (profile labels, states, e
 
 | Decision | Why |
 |---|---|
+| 2026-12-13 (user decision): **the suggestion model is chosen with the session** — the "새 세션" dialog shows the choices with today's Claude spend / budget and starts with the model used last; the session keeps it (its `llm` event, restored on "이어가기"); the live tab shows it read-only; over the budget the local model answers. The mid-session switch and its automatic round (2026-12-12) are removed | switching while talking meant pressing it during the conversation; choosing it with the session keeps one model per session, which the analysis needs |
 | 2026-12-13 (user feedback): **conversation flow is a list, not a chart** — one row per stretch of a topic (turn range, topic, "지금" on the current one, ◆ interest links of that stretch with the owner's name), older stretches folded into one line, the last transition in words; the dashboard's voices row stacks its sentence and naming buttons; the diarizer's `no_speaker_activity` / `pending` reasons get labels | the box-and-dot chart cut labels into overlapping boxes, all dots looked alike with unknown speakers, and showed `shift` as a raw code; the voices row was a flex row that squeezed its sentence to one character per line next to the buttons |
 | 2026-12-13 (user decision, review finding L2): **a Claude key needs authentication** — `python -m app` refuses to start when a Claude API key is set without `TOPICFLOW_ACCESS_TOKEN` (`config.startup_refusal`); CLAUDE.md's "no user authentication" line replaced by what exists (access token, operator login on top of it, paired phones) | without the token anyone reaching the port could spend the daily Claude budget and, with the profile build on Claude, send watch history to Anthropic; loopback binding and SSH forwarding stay the access rule either way |
 | 2026-12-12 (user request): **unused code removed** (`bc61b0f`, `b05e956`) — backend: `RoutingClient.last_model`, `profiler.schema.CULTURES`, the `consolidate()` wrapper, `PreparedInput.fingerprint`, `UserModelService.active_name()`, the never-read `last_usage` / `client_info` attributes; `voice.bus.text_utterance` moved into its test. Frontend: `formatDuration`; `rms` moved into its test. Lines (py/ts/tsx/css, tracked): backend app 15,264 → 15,234, backend tests 8,506 → 8,516, frontend src 7,463 → 7,451, frontend tests 1,027 → 1,034. Kept on purpose: `GET /api/usermodel/edits` and `GET …/versions/{revision}` (documented API, no screen calls them), `semantic.set_embedder` (test seam), the `python -m app.voice.*` evaluation tools, response fields the typed client declares | found with vulture / pyflakes (backend) and an export scan + `tsc` noUnused* (frontend), each item searched in app, tests, scripts, frontend and docs before removal; no dependency, config key, script, fixture or CSS class was unused |

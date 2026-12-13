@@ -8,7 +8,7 @@
 // It follows the server's active session: a reload never changes the session; only "새 세션" does.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { accessToken, api, errorMessage, logout, type Health, type ProfilePair, type SharedOptions } from '../../api/client'
+import { accessToken, api, errorMessage, logout, type Health, type NewSessionSetup, type SharedOptions } from '../../api/client'
 import { useActiveSession } from '../../hooks/useActiveSession'
 import { useSharedSession } from '../../hooks/useSharedSession'
 import { initialPair, oauthResultMessage, termHash, type TermRoute } from '../../term/model'
@@ -48,16 +48,16 @@ export function Dashboard({ route, go, health }: { route: TermRoute; go: (h: str
       body: bi('그 휴대폰은 바로 접근이 끊기고, 다시 쓰려면 QR을 스캔해야 해요.', 'That phone loses access at once and must scan the QR again.') })) return
     try { await api.deviceRevoke(d.id) } catch (err) { setNote(errorMessage(err)) }
   }
-  const pairChoice = useRef<ProfilePair>({ A: null, B: null })
+  const pairChoice = useRef<NewSessionSetup>({ A: null, B: null })
   const newSession = async () => {
     const recording = s?.live_status === 'recording'
-    const opts = await api.sharedOptions().catch(() => options)
+    const [opts, llm] = await Promise.all([api.sharedOptions().catch(() => options), api.llmStatus().catch(() => null)])
     pairChoice.current = initialPair(opts)
     if (!await ask({
       title: bi('새 세션을 시작할까요?', 'Start a new session?'), confirm: bi('새 세션 시작', 'Start new session'),
       body: (
         <>
-          <NewSessionPair options={opts} initial={pairChoice.current} onChange={(p) => { pairChoice.current = p }} />
+          <NewSessionPair options={opts} llm={llm} initial={pairChoice.current} onChange={(p) => { pairChoice.current = p }} />
           {recording && <p><Tx>{bi('휴대폰이 지금 듣는 중이에요. 이 세션을 끝내고 새로 시작해요.', 'The phone is listening now. This ends the session and starts a new one.')}</Tx></p>}
         </>
       ),

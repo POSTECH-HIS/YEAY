@@ -250,10 +250,19 @@ class RoutingClient:
         c = self.db.get_state(STATE_CHOICE) or DEFAULT_CHOICE
         return c if c in CHOICES else DEFAULT_CHOICE
 
-    def set_choice(self, choice: str) -> None:
+    def choice_problem(self, choice: str) -> str | None:
+        """Why `choice` cannot be used now ("unknown_choice", "claude_not_configured"), or None."""
         if choice not in CHOICES:
-            raise ValueError(choice)
+            return "unknown_choice"
         if CHOICES[choice].model and self.claude is None:
+            return "claude_not_configured"
+        return None
+
+    def set_choice(self, choice: str) -> None:
+        problem = self.choice_problem(choice)
+        if problem == "unknown_choice":
+            raise ValueError(choice)
+        if problem:
             raise ClaudeNotConfigured()
         self.db.set_state(STATE_CHOICE, choice)
 

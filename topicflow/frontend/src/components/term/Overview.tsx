@@ -2,11 +2,10 @@
 // model), the two-person study counts.
 
 import { useEffect, useState } from 'react'
-import { api, errorMessage, type Health, type SharedOptions, type LlmStatus, type SharedSession, type Speaker, type StudySummary } from '../../api/client'
+import { api, type Health, type SharedOptions, type LlmStatus, type SharedSession, type Speaker, type StudySummary } from '../../api/client'
 import { useSharedSession } from '../../hooks/useSharedSession'
 import { LIVE_STATUS_LABEL, personName, personNames, unassignedVoices } from '../../term/model'
 import { B, Tx } from '../Tx'
-import { ModelChoiceButtons } from '../ModelChoiceButtons'
 import { bi, parts, plain, serverText, usd } from '../../i18n'
 import { YouTubeConnect } from '../profile/YouTubeConnect'
 
@@ -157,40 +156,34 @@ const FALLBACK_LABEL: Record<string, string> = {
   llm_invalid_output: bi('Claude 답을 쓸 수 없어 로컬 모델로 답했어요', 'Claude’s answer unusable — answered by the local model'),
 }
 
-/** Which model writes suggestions and reasons (backend app/llm_router.py): local by default, Claude only when chosen. */
+/** Which model writes this session's suggestions and reasons (backend app/llm_router.py). Chosen in the "새 세션" step and
+ * kept while talking (user decision 2026-12-13), so it is shown here, not switched; over the daily budget the local model
+ * answers by itself. */
 function ModelChoice({ version }: { version: number }) {
   const [st, setSt] = useState<LlmStatus | null>(null)
-  const [err, setErr] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
   useEffect(() => {
     let live = true
     api.llmStatus().then((x) => { if (live) setSt(x) }).catch(() => undefined)
     return () => { live = false }
   }, [version])
   if (!st?.routed) return null
-  const pick = async (choice: string) => {
-    setBusy(true)
-    setErr(null)
-    try { setSt(await api.setLlm(choice)) } catch (e) { setErr(errorMessage(e)) } finally { setBusy(false) }
-  }
   const current = st.choices.find((c) => c.id === st.choice)
   const spent = usd(st.spent_today_usd, 3)
   const budget = usd(st.budget_usd, 2)
   const calls = st.calls_today ?? 0
   return (
     <div className="llm-choice">
-      <p className="tr__hint"><B ko="추천·근거를 쓰는 모델" en="Model for suggestions and reasons" inline /></p>
-      <ModelChoiceButtons choices={st.choices} chosen={st.choice} disabled={busy}
-        label={bi('추천 모델 선택', 'Suggestion model')} onPick={(id) => void pick(id)} />
-      {current?.external && <p className="tr__hint"><B ko="이 모델을 고르면 최근 대화 발화와 쓰인 관심사·채널 이름이 Anthropic으로 전송돼요. 관심사 프로필 분석 모델은 프로필 화면에서 따로 골라요." en="With this model, recent turns and the interest / channel names used are sent to Anthropic. The profile analysis model is chosen separately on the Profile screen." /></p>}
+      <p className="tr__hint"><B ko="이 세션의 추천·근거 모델" en="This session's model for suggestions and reasons" inline /></p>
+      <p className="llm-current"><Tx>{current ? current.label : st.choice}</Tx></p>
+      <p className="tr__hint"><B ko="바꾸려면 새 세션에서 고르세요." en="To change it, pick another one when starting a new session." /></p>
+      {current?.external && <p className="tr__hint"><B ko="최근 발화와 쓰인 관심사·채널 이름이 Anthropic으로 전송돼요." en="Recent turns and the interest / channel names used are sent to Anthropic." /></p>}
       {st.claude_configured
         ? <p className={`llm-spend${st.over_budget ? ' llm-spend--over' : ''}`}><Tx>{bi(
           `오늘 Claude 사용 ${spent} / 한도 ${budget} · ${calls}회${st.over_budget ? ' · 한도 도달: 로컬로 답해요' : ''}`,
           `Claude today ${spent} of ${budget} · ${calls} calls${st.over_budget ? ' · limit reached: local answers' : ''}`,
         )}</Tx></p>
-        : <p className="tr__hint"><B ko="Claude를 쓰려면 서버 backend/.env에 TOPICFLOW_CLAUDE_API_KEY를 넣고 재시작하세요." en="To use Claude, set TOPICFLOW_CLAUDE_API_KEY in backend/.env and restart." /></p>}
+        : null}
       {st.last?.fallback && <p className="tr__hint"><Tx>{FALLBACK_LABEL[st.last.fallback] ?? bi('로컬 모델로 답했어요', 'Answered by the local model')}</Tx></p>}
-      {err && <p className="tr__hint" role="alert"><Tx>{serverText(err)}</Tx></p>}
     </div>
   )
 }

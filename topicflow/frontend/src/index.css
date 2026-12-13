@@ -1032,3 +1032,6 @@ code, .tbl td, .pf-stat__v, .tr__meta, .rec__owner, .sbar__meta, .uv__chip b, .p
 .seg button.is-on { border-color: var(--primary); color: var(--primary); font-weight: 700; background: color-mix(in srgb, var(--primary) 10%, var(--surface)); }
 .seg button:disabled { opacity: .5; }
 .flowlist__now .bi__en { color: inherit; opacity: 0.85; }
+.llm-current { margin: 4px 0 0; font-weight: 600; }
+.newpair__model { margin-top: var(--s3); padding-top: var(--s3); border-top: 1px solid var(--border); }
+.newpair__model > p { margin: 0 0 6px; }

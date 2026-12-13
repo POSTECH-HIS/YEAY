@@ -174,6 +174,8 @@ export interface SharedSession extends Session {
 }
 
 export type ProfilePair = { A: string | null; B: string | null }
+/** What the "새 세션" step sends: the two profiles and the suggestion model for this session (left out: the one used last). */
+export type NewSessionSetup = ProfilePair & { llm?: string }
 
 export interface SharedOptions {
   last_pair?: ProfilePair // the profiles bound most recently: the next "새 세션" starts with them
@@ -637,7 +639,7 @@ export const api = {
   sharedOptions: () => request<SharedOptions>('GET', '/shared/options'),
   sharedActive: () => request<{ session_id: string | null }>('GET', '/shared/active'),
   sharedList: (includeArchived = false) => request<{ active_session_id: string | null; sessions: SessionSummary[] }>('GET', `/shared?include_archived=${includeArchived}`),
-  sharedCreate: (pair?: ProfilePair) => request<SharedSession>('POST', '/shared', pair),
+  sharedCreate: (setup?: NewSessionSetup) => request<SharedSession>('POST', '/shared', setup),
   sharedResume: (id: string) => request<SharedSession>('POST', `/shared/${encodeURIComponent(id)}/resume`),
   sharedEnd: (id: string) => request<SharedSession>('POST', `/shared/${encodeURIComponent(id)}/end`),
   sharedArchive: (id: string) => request<SharedSession>('POST', `/shared/${encodeURIComponent(id)}/archive`),
@@ -667,7 +669,6 @@ export const api = {
     request<SharedSession>('POST', `/shared/${encodeURIComponent(id)}/suggestions/${encodeURIComponent(suggestionId)}/feedback?viewer=${viewer}`, { value }),
   sharedStudy: (id: string) => request<StudySummary>('GET', `/shared/${encodeURIComponent(id)}/study`),
   llmStatus: () => request<LlmStatus>('GET', '/llm'),
-  setLlm: (choice: string) => request<LlmStatus>('PUT', '/llm', { choice }),
   setProfileLlm: (profile_choice: string) => request<LlmStatus>('PUT', '/llm', { profile_choice }),
 
   // YouTube account connection (OAuth, youtube.readonly); secrets and tokens stay on the server
@@ -736,6 +737,8 @@ const ERROR_MESSAGES: Record<string, string> = {
   too_many_profiles: bi('프로필은 최대 10개까지 만들 수 있어요.', 'You can create up to 10 profiles.'),
   interest_not_found: bi('관심사를 찾을 수 없어요. 새로고침해 주세요.', 'Interest not found. Please refresh.'),
   unknown_profile: bi('프로필을 찾을 수 없어요. 새로고침해 주세요.', 'Profile not found. Please refresh.'),
+  unknown_choice: bi('그 모델은 고를 수 없어요. 새로고침해 주세요.', 'That model is not available. Please refresh.'),
+  llm_not_routed: bi('이 서버에서는 추천 모델을 고를 수 없어요.', 'This server has no model choice.'),
   profiles_disabled: bi('서버에서 프로필 기능이 꺼져 있어요. (TOPICFLOW_ACCESS_TOKEN 설정 필요)', 'Profiles are turned off on the server (TOPICFLOW_ACCESS_TOKEN needed).'),
   too_many_streams: bi('연결된 화면이 너무 많아요.', 'Too many screens are connected.'),
   oauth_not_configured: bi('Google OAuth 클라이언트가 설정되어 있지 않아요 (topicflow/data/client_secret_*.json).', 'The Google OAuth client is not set up (topicflow/data/client_secret_*.json).'),

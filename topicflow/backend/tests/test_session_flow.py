@@ -1,6 +1,6 @@
 """Profile first, then talk (user decision 2026-12-12): "새 세션" binds the two people's profiles (the pair used last,
 remembered across restarts, or the pair chosen in the same step); voice enrollment is optional and uses the people's
-names; a voice can be named later on the dashboard; changing the suggestion model starts a round with it."""
+names; a voice can be named later on the dashboard; the suggestion model is chosen with the session (2026-12-13)."""
 
 import json
 import time
@@ -129,23 +129,52 @@ def test_unenrolled_turns_still_get_recommendations_from_both_profiles(tmp_path)
     assert {i["owner"] for i in items} == {"A", "B"}
 
 
-def test_changing_the_suggestion_model_starts_a_round_with_it(tmp_path):
-    r, sdk, local = router(reply(GOOD), reply(GOOD), choice="local")
+def flow_app(tmp_path, configured=True):
+    r, sdk, local = router(reply(GOOD), reply(GOOD), choice="local", configured=configured)
     settings = make_settings(profile_dir=tmp_path, max_turns_per_session=50, max_turn_chars=200)
-    service = ConversationService(SessionStore(5, 600), settings, TopicRecommendationService(r, 12, 0))
-    with TestClient(create_app(settings, service, local.health)) as client:
-        sid = client.post("/api/shared").json()["session_id"]
+    service = ConversationService(SessionStore(5, 600, db=r.db), settings, TopicRecommendationService(r, 12, 0))
+    return TestClient(create_app(settings, service, local.health)), r, service, sdk, local
+
+
+def test_the_suggestion_model_is_chosen_with_the_new_session_and_kept_for_the_next(tmp_path):
+    # user decision 2026-12-13: chosen in the "새 세션" step (default: the one used last), not switched while talking
+    client, r, service, _, _ = flow_app(tmp_path)
+    first = client.post("/api/shared", json={"llm": "claude-haiku"}).json()["session_id"]
+    assert r.choice() == "claude-haiku"
+    assert [e["detail"] for e in service.store.db.events(first) if e["kind"] == "llm"] == ["claude-haiku"]
+    second = client.post("/api/shared").json()["session_id"]  # left out: the model used last
+    assert r.choice() == "claude-haiku" and [e["detail"] for e in service.store.db.events(second) if e["kind"] == "llm"] == ["claude-haiku"]
+    # refused before anything changes: no new session, the model untouched
+    assert client.post("/api/shared", json={"llm": "gpt-x"}).json()["detail"] == "unknown_choice"
+    assert client.post("/api/shared", json={"llm": "BAD MODEL"}).status_code == 422
+    assert service.store.active_id() == second and r.choice() == "claude-haiku"
+
+
+def test_without_a_claude_key_only_the_local_model_can_start_a_session(tmp_path):
+    client, r, service, _, _ = flow_app(tmp_path, configured=False)
+    res = client.post("/api/shared", json={"llm": "claude-sonnet"})
+    assert res.status_code == 409 and res.json()["detail"] == "claude_not_configured"
+    assert service.store.active_id() is None and r.choice() == "local"
+    assert client.post("/api/shared", json={"llm": "local"}).status_code == 201
+
+
+def test_resuming_a_session_brings_back_its_own_model(tmp_path):
+    client, r, _, _, _ = flow_app(tmp_path)
+    sid = client.post("/api/shared", json={"llm": "local"}).json()["session_id"]
+    r.set_choice("claude-sonnet")  # changed meanwhile (e.g. through the API)
+    assert client.post(f"/api/shared/{sid}/resume").status_code == 200  # "이어가기" on an open session
+    assert r.choice() == "local"
+
+
+def test_changing_the_model_mid_conversation_starts_no_extra_round(tmp_path):
+    # the dashboard no longer offers the switch while talking; the API call still only sets the model
+    client, r, service, sdk, local = flow_app(tmp_path)
+    with client:
+        sid = client.post("/api/shared", json={"llm": "local"}).json()["session_id"]
         for speaker, text in CONVERSATION:
             service.append_turn(sid, speaker, text, "text")
-        before = len(sdk.messages.calls)
-        assert client.put("/api/llm", json={"choice": "claude-haiku"}).status_code == 200
-        deadline = time.monotonic() + 5
-        while len(sdk.messages.calls) == before and time.monotonic() < deadline:
-            client.get("/api/health")  # lets the app's event loop run the round
-            time.sleep(0.02)
-        assert len(sdk.messages.calls) > before  # the new model answered without a refresh press
         calls = len(sdk.messages.calls) + len(local.requests)
-        assert client.put("/api/llm", json={"choice": "claude-haiku"}).status_code == 200  # same choice: no round
-        time.sleep(0.1)
+        assert client.put("/api/llm", json={"choice": "claude-haiku"}).status_code == 200
+        time.sleep(0.2)
         client.get("/api/health")
         assert len(sdk.messages.calls) + len(local.requests) == calls

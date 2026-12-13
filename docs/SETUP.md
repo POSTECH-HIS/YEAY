@@ -55,8 +55,10 @@ cp .env.example backend/.env
 
 ## 3-1. (선택) Claude로 추천·근거 쓰기
 
-`backend/.env`에 `TOPICFLOW_CLAUDE_API_KEY=...`(또는 `claude_api=...`)를 넣고 서버를 재시작하면, 대시보드 **진행 → 상태**의
-"추천·근거를 쓰는 모델"에서 고를 수 있습니다. 기본은 **로컬 qwen3:8b**이고, 바꾸기 전에는 외부로 아무것도 나가지 않습니다.
+`backend/.env`에 `TOPICFLOW_CLAUDE_API_KEY=...`(또는 `claude_api=...`)를 넣고 서버를 재시작하면, 대시보드 **새 세션** 창의
+"추천·근거를 쓸 모델"에서 고를 수 있습니다. 고른 모델은 그 세션 동안 그대로 쓰이고 다음 새 세션의 기본값이 됩니다. 오늘 쓴
+금액과 하루 한도가 같은 창에 보이고, 한도를 다 쓰면 그날 남은 추천은 자동으로 로컬 모델이 답합니다. 기본은 **로컬
+qwen3:8b**이고, Claude를 고르기 전에는 외부로 아무것도 나가지 않습니다.
 키가 있으면 `TOPICFLOW_ACCESS_TOKEN`도 반드시 있어야 합니다. 토큰 없이 키만 있으면 서버가 시작하지 않고 로그에
 `Not starting: A Claude API key is set but TOPICFLOW_ACCESS_TOKEN is not`이 남습니다 (아무나 Claude 예산을 쓰지 못하게).
 

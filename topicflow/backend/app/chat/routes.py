@@ -99,11 +99,13 @@ class VoiceAttachIn(BaseModel):
 
 class NewSessionIn(BaseModel):
     """The two people's profiles for a new session (slot ids). A side left out: the profile used last for that side;
-    null: no profile (talk only)."""
+    null: no profile (talk only). llm: the suggestion model for this session (llm_router CHOICES); left out: the one
+    used last (user decision 2026-12-13: the model is chosen with the session, not switched while talking)."""
     model_config = ConfigDict(extra="forbid")
 
     A: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
     B: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    llm: str | None = Field(default=None, max_length=32, pattern=r"^[a-z0-9-]+$")
 
 
 class EnrollIn(BaseModel):
@@ -336,9 +338,9 @@ def add_mobile_routes(app: FastAPI, service: ConversationService, settings: Sett
 
 
 def add_shared_routes(app: FastAPI, service: ConversationService, usermodel: UserModelService, settings: Settings,
-                      bridge=None, voice=None, devices: DeviceRegistry | None = None) -> None:
+                      bridge=None, voice=None, devices: DeviceRegistry | None = None, llm=None) -> None:
     """bridge: chat/voice_bridge.VoiceBridge (None when Live Voice is off); voice: LiveVoiceService;
-    devices: chat/devices.DeviceRegistry."""
+    devices: chat/devices.DeviceRegistry; llm: the llm_router.RoutingClient (None when suggestions are not routed)."""
     store = service.store
     add_error_handlers(app)
     streams = {"open": 0}
@@ -443,7 +445,14 @@ def add_shared_routes(app: FastAPI, service: ConversationService, usermodel: Use
         user decision 2026-12-12: profile first, then talk). Fewer than two profiles: the missing side is talk only."""
         slots = {p["id"]: p for p in profiles()}
         pair = remembered_pair(set(slots))
-        for speaker in (body.model_fields_set if body is not None else ()):
+        chosen = body.llm if body is not None else None
+        if chosen is not None:  # checked before anything changes
+            if llm is None:
+                return error("llm_not_routed", 409)  # type: ignore[return-value]
+            problem = llm.choice_problem(chosen)
+            if problem:
+                return error(problem, 409 if problem == "claude_not_configured" else 422)  # type: ignore[return-value]
+        for speaker in (body.model_fields_set - {"llm"} if body is not None else ()):
             ref = getattr(body, speaker)
             if ref is not None and ref not in slots:
                 return error("unknown_profile" if usermodel.enabled else "profiles_disabled", 404)  # type: ignore[return-value]
@@ -458,6 +467,10 @@ def add_shared_routes(app: FastAPI, service: ConversationService, usermodel: Use
                 store.db.event(session.id, "participant", f"{speaker}={slots[ref]['kind']}")
         if slots:
             store.db.set_state(LAST_PAIR, json.dumps(pair))
+        if llm is not None:
+            if chosen is not None:
+                llm.set_choice(chosen)
+            store.db.event(session.id, "llm", llm.choice())  # resuming the session brings its model back
         session.touch()
         return sout(session, "operator")
 
@@ -470,6 +483,10 @@ def add_shared_routes(app: FastAPI, service: ConversationService, usermodel: Use
             stop_voice(current)
         store.set_active(session_id)
         store.db.event(session_id, "resumed")
+        if llm is not None:  # the model this session was started with (if it can still be used)
+            kept = [e["detail"] for e in store.db.events(session_id) if e["kind"] == "llm"]
+            if kept and not llm.choice_problem(kept[-1]):
+                llm.set_choice(kept[-1])
         session.touch()
         return sout(session, "operator")
 
