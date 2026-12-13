@@ -1028,6 +1028,9 @@ forwarding; the server is never exposed):
   all clients together) also work as a lockout: anyone who can reach the port can keep the operator from logging in
   or a phone from joining for the rest of the window. Not changed: the server is reached only through an SSH tunnel,
   and a per-client limit cannot tell clients apart behind it (review finding L3, 2026-12-12).
+* A Claude key without `TOPICFLOW_ACCESS_TOKEN` stops `python -m app` before it binds (exit code 2, one log line):
+  review finding L2, user decision 2026-12-13; test `test_a_claude_key_without_authentication_refuses_to_start`
+  (fails on the previous commit). CLAUDE.md's security section now says what authentication exists.
 * In-memory copies of interest names (cached meaning pairs, embedded texts) are dropped when a profile or its data is
   deleted (review note, 2026-12-12; test `test_deleting_profile_data_drops_the_in_memory_caches_of_interest_names`);
   the running sessions' own copies of profiles stay until the session is erased or the server restarts.

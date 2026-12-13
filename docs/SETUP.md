@@ -57,6 +57,8 @@ cp .env.example backend/.env
 
 `backend/.env`에 `TOPICFLOW_CLAUDE_API_KEY=...`(또는 `claude_api=...`)를 넣고 서버를 재시작하면, 대시보드 **진행 → 상태**의
 "추천·근거를 쓰는 모델"에서 고를 수 있습니다. 기본은 **로컬 qwen3:8b**이고, 바꾸기 전에는 외부로 아무것도 나가지 않습니다.
+키가 있으면 `TOPICFLOW_ACCESS_TOKEN`도 반드시 있어야 합니다. 토큰 없이 키만 있으면 서버가 시작하지 않고 로그에
+`Not starting: A Claude API key is set but TOPICFLOW_ACCESS_TOKEN is not`이 남습니다 (아무나 Claude 예산을 쓰지 못하게).
 
 **프로필 분석**도 따로 고를 수 있습니다: **프로필 → 데이터·분석 → 분석 모델**. Claude를 고르면 다음 분석부터 시청 기록의
 영상 제목·채널 이름·계정 기록이 Anthropic으로 전송되므로 두 사람의 동의를 받은 뒤 쓰세요. 비용은 같은 하루 한도
@@ -259,6 +261,7 @@ HTTPS 리버스 프록시나 터널을 쓰려면 먼저 보안 검토와 승인�
 | 증상 | 원인과 해결 |
 |---|---|
 | 휴대폰에서 페이지가 안 열리고 서버 로그에 `Invalid HTTP request received` | 브라우저가 `https://`로 접속함. `http://localhost:8000/#phone`을 직접 입력. 안드로이드 Chrome "항상 보안 연결 사용", Safari "HTTPS 우선" 설정을 끔 |
+| 서버가 바로 꺼지고 로그에 `Not starting: A Claude API key is set but TOPICFLOW_ACCESS_TOKEN is not` | `.env`에 Claude 키만 있고 접근 토큰이 없음. `TOPICFLOW_ACCESS_TOKEN`을 넣거나(§3-1) 키를 지움 |
 | 노트북에 "접근 토큰 필요"가 반복됨 | 6자리 코드가 아니라 `.env`의 `TOPICFLOW_ACCESS_TOKEN` 값을 넣어야 함 |
 | QR을 스캔했는데 페이지가 안 열림 | 휴대폰의 `adb reverse tcp:8000 tcp:8000`(또는 SSH 앱 포워딩)이 꺼져 있음. 켠 뒤 다시 스캔 |
 | 선을 뽑았더니 휴대폰 화면이 끊김 | `adb reverse`를 USB 연결 위에서 걸었음. `adb connect <휴대폰 IP>:5555` 후 선을 뺀 상태에서 `adb reverse tcp:8000 tcp:8000`을 다시 |

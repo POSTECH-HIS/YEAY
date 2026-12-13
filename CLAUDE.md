@@ -54,9 +54,13 @@ unless the user asks.
 
 - Never commit or print secrets (`.env`, API keys, tokens, passwords, SSH keys, cookies). Document config in
   `topicflow/.env.example`. If a secret is exposed: stop, report, ask for rotation.
-- No user authentication exists: services bind to `127.0.0.1`; access is via SSH local port forwarding only.
+- Authentication is minimal, not a reason to expose anything: without `TOPICFLOW_ACCESS_TOKEN` the API has none (and
+  personal-data features are off); with it, every request needs the token, an operator login (on top of the token)
+  or a paired phone. Either way services bind to `127.0.0.1` and access is via SSH local port forwarding only.
   No `0.0.0.0`, no public tunnels, no exposing Vite/FastAPI/Ollama/WebSocket without explicit approval.
   Origin checks are not authentication. Keep WebSocket/audio resource limits.
+- A Claude API key requires authentication on: `python -m app` refuses to start with a key but no access token
+  (`config.startup_refusal`, user decision 2026-12-13); do not weaken this.
 - Phones are paired once with a short-lived 6-digit code (`chat/devices.py`): only a hash of the device token is
   stored, tokens are revocable, wrong codes are rate-limited; the laptop logs in with an ID + password (`app/login.py`, operator session tokens) or uses the access token.
 - Conversation data is sensitive: STT, diarization and the profile build stay local (no external AI APIs for audio);

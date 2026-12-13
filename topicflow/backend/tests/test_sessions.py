@@ -216,3 +216,21 @@ def test_debug_is_off_unless_asked_for():
     assert Settings().debug is False
     client = make_client(make_settings(debug=False))
     assert client.get("/api/docs").status_code == 404 and client.get("/api/openapi.json").status_code == 404
+
+
+def test_a_claude_key_without_authentication_refuses_to_start(monkeypatch):
+    # security review L2: with a Claude key, anyone reaching the port could spend the budget (and, with the profile
+    # build on Claude, send watch history out) unless the access token is set
+    import app.__main__ as entry
+    from app.config import startup_refusal
+    key, token = "k" * 40, "t" * 32
+    assert "TOPICFLOW_ACCESS_TOKEN" in startup_refusal(make_settings(claude_api_key=key, access_token=None))
+    assert startup_refusal(make_settings(claude_api_key=key, access_token=token)) is None
+    assert startup_refusal(make_settings(claude_api_key=None, access_token=None)) is None  # local models only
+
+    started = []
+    monkeypatch.setattr(entry.uvicorn, "run", lambda *a, **k: started.append(a))
+    monkeypatch.setattr(entry.Settings, "from_env", classmethod(lambda cls: make_settings(claude_api_key=key, access_token=None)))
+    with pytest.raises(SystemExit) as stop:
+        entry.main()
+    assert stop.value.code == 2 and started == []

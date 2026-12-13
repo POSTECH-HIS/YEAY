@@ -264,3 +264,15 @@ class Settings:
             mobile_access_ttl_s=_int("MOBILE_ACCESS_TTL_S", d.mobile_access_ttl_s),
             device_retention_days=_bounded("DEVICE_RETENTION_DAYS", d.device_retention_days, 1, 3650),
         )
+
+
+def startup_refusal(settings: Settings) -> str | None:
+    """Why the server must not start with these settings, or None.
+
+    A Claude key without the access token would let anyone who reaches the port spend the Claude budget and, with the
+    profile build on Claude, send watch history to Anthropic: the key needs authentication on (the access token; the
+    ID + password login works only on top of it)."""
+    if settings.claude_api_key and not settings.access_token:
+        return ("A Claude API key is set but TOPICFLOW_ACCESS_TOKEN is not: set an access token "
+                "(and optionally the ID + password login) or remove the key.")
+    return None
