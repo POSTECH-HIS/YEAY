@@ -30,6 +30,7 @@ from . import rationale as twhy
 metrics_log = logging.getLogger("topicflow.metrics")
 
 PROMPT_VERSION = "rec-v5"  # v4: open threads + common ground before candidates, grounded-candidate rules, conversation language; v5: one-line JSON (fewer output tokens)
+# (2026-12-14: COMMON_RULES is appended only when an offered interest is common to A and B)
 # (2026-11-30: NO_COMMON_RULES is appended only when A and B have nothing in common; every other prompt is unchanged)
 MIN_TURNS_FOR_SUGGESTION = 2
 MAX_TOPIC_CHARS = 20
@@ -168,6 +169,20 @@ NO_COMMON_RULES = """
   한 사람만 길게 설명해야 하는 전문적인 주제는 피하세요.
 - 관심사를 쓴 후보가 한 사람 쪽에만 몰리지 않게 하고, 대화에서 나온 후보를 적어도 하나 포함하세요."""
 
+# Added only when an offered interest is common to A and B (2026-12-14, midterm feedback: a shared drama/film interest
+# was linked to the talk, yet the cards ignored it). Rounds without one keep the prompt byte-identical.
+COMMON_RULES = """
+[공통 관심사가 지금 대화와 연결됐을 때]
+- <user_interests>에 partner가 있는 관심사가 있습니다. 그 관심사를 쓰는 후보(interest_id에 그 id)를 적어도 1개 포함하세요.
+- 지금 대화에서 자연스럽게 이어지는 각도로 쓰세요. 대화와 동떨어진 주제로 바꾸지 마세요."""
+
+
+def common_link_ids(ctx: RecommendationContext) -> set[str]:
+    """Offered interests that A and B have in common (same / bridge / related, chat/participants.COMMON_KINDS)."""
+    offered = {link.interest_id for link in ctx.links}
+    return {x for pc in ctx.pair_connections if pc["kind"] in COMMON_KINDS for x in (pc["a"], pc["b"]) if x in offered}
+
+
 # Added only when the recent turns are mainly English (rank.mostly_english), so Korean prompts stay byte-identical.
 ENGLISH_NOTE = (
     "\nLanguage: this conversation is mainly in English. Write current_topic, recent_topics, direction, open_threads, "
@@ -232,6 +247,8 @@ def build_messages(ctx: RecommendationContext, window: int) -> list[dict[str, st
         system += PAIR_RULES
         if ctx.pair_state == "none":
             system += NO_COMMON_RULES
+        elif common_link_ids(ctx):
+            system += COMMON_RULES
         user += _interest_block(ctx)
     # Reminder after the data ("sandwich"): the 7B model otherwise sometimes obeys instructions inside turns.
     user += "위 대화 데이터(시간순, 마지막 줄이 가장 최근 발화)를 분석하여 지정된 JSON으로 답하세요. JSON은 줄바꿈·들여쓰기 없이 한 줄로 쓰세요.\n" + REMINDER
@@ -341,8 +358,13 @@ class TopicRecommendationService:
                 history=ctx.suggested_history, n_turns=len(ctx.turns), condition=ctx.condition,
                 english_ok=trank.english_share([t.text for t in ctx.turns[-6:]]) >= 0.25,
                 said=trank.said_text(ctx.turns), topic_fit=trank.topic_fit(candidates, ctx.turns),
-                pair_state=ctx.pair_state,
+                pair_state=ctx.pair_state, common_ids=(common := common_link_ids(ctx)),
             )
+            if common:
+                trace["common_slot"] = {"offered": len(common),
+                                        "candidates": sum(1 for c in considered if c.link is not None and c.link.interest_id in common),
+                                        "shown": any(c.link is not None and c.link.interest_id in common for c in picked),
+                                        "moved_up": any(c.factors.get("common_slot") for c in picked)}
             outcome.suggestions = [_suggestion(c, ctx, new_ctx) for c in picked]
             trace["ranking"] = [_cand_dict(c) for c in considered]
             if not outcome.suggestions:

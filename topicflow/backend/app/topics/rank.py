@@ -15,12 +15,17 @@ Hard filters (a candidate failing one is removed, the reason is recorded):
   off_flow          the evidence is old (the interest link / cited turns are more than 3 turns back) and the topic is not
                     close in meaning to the last turns: the card would pull the talk back to where it was
   owner_limit       A and B have nothing in common (pair_state "none") and this person's interest already has a card
+  common_slot       taken off to make room for a common-interest card (below)
 Ranking (weights are unvalidated design values; personal support is a bonus that only applies to a linked
 interest with enough evidence, so personalization does not always win):
   base  = 0.40*relevance + 0.25*naturalness + 0.20*novelty + 0.15*potential
   score = base + 0.15*support*reliability   (support = interest confidence x connection strength)
 Diversity: greedy selection; a candidate sharing an interest or most words with a picked one is penalized 0.2;
 at most one suggestion per interest per round.
+Common-interest slot (2026-12-14, midterm feedback: a drama/film link both people share was in the round, yet only an
+unrelated conversation card showed): when an offered interest is common to A and B (common_ids) and a candidate built on
+it passed every filter but lost on score, it gets a place: it replaces the lowest interest card when the personal limit
+is full, else the lowest card when three are picked, else it is added.
 """
 
 import re
@@ -261,10 +266,11 @@ def score(f: dict[str, float]) -> float:
 def rank(candidates: list[Candidate], *, links: list[InterestLink], model: UserModel | None, evidence: list[Evidence],
          ctx: ConversationContext | None, history: list[str], n_turns: int, condition: str,
          english_ok: bool = False, said: str | None = None, topic_fit: dict[str, float] | None = None,
-         pair_state: str | None = None) -> tuple[list[Candidate], list[Candidate]]:
+         pair_state: str | None = None, common_ids: set[str] | None = None) -> tuple[list[Candidate], list[Candidate]]:
     """Returns (selected <= 3, all candidates with factors / rejection reasons). english_ok: the recent conversation is
     partly English, so English topics are allowed. said: said_text() of the conversation (names_interest); topic_fit:
-    topic_fit() (off_flow); pair_state: chat/participants.pair_state (owner_limit)."""
+    topic_fit() (off_flow); pair_state: chat/participants.pair_state (owner_limit); common_ids: offered interests A and
+    B have in common (common-interest slot)."""
     by_id = {link.interest_id: link for link in links}
     private = _private_strings(evidence)
     recent = history[-REPEAT_WINDOW:]
@@ -316,7 +322,35 @@ def rank(candidates: list[Candidate], *, links: list[InterestLink], model: UserM
     for c in alive:
         if not c.rejected:
             c.rejected = "lower_rank"
+    if common_ids and condition == "context_youtube":
+        _common_slot(picked, candidates, common_ids)
     return picked, candidates
+
+
+COMMON_SLOT_SPARE = ("lower_rank", "personal_limit")
+
+
+def _common_slot(picked: list[Candidate], candidates: list[Candidate], common_ids: set[str]) -> None:
+    is_common = lambda c: c.link is not None and c.link.interest_id in common_ids  # noqa: E731
+    if any(is_common(p) for p in picked):
+        return
+    personal = [p for p in picked if p.link is not None]
+    out = (min(personal, key=lambda p: p.score) if len(personal) >= MAX_PERSONAL
+           else min(picked, key=lambda p: p.score) if len(picked) >= MAX_RESULTS else None)
+    rest = [p for p in picked if p is not out]
+    spare = sorted((c for c in candidates if is_common(c) and c.rejected in COMMON_SLOT_SPARE
+                    and not any(similar(c.topic, p.topic, 0.6) for p in rest)), key=lambda c: c.score, reverse=True)
+    if not spare:
+        return
+    best = spare[0]
+    if out is not None:
+        i = picked.index(out)
+        picked[i] = best
+        out.rejected = "common_slot"
+    else:
+        picked.append(best)
+    best.rejected = None
+    best.factors["common_slot"] = 1.0
 
 
 def explanation(c: Candidate, ctx: ConversationContext | None, model: UserModel | None) -> str:

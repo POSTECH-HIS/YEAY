@@ -51,7 +51,7 @@ class Suggestion(BaseModel):
     interest: str | None = None  # profile interest used (debug only)
     # Pipeline fields (rec-v2). id/source/type/explanation are user-facing; the rest is debug only.
     id: str | None = None
-    source: Literal["context", "youtube"] = "context"
+    source: Literal["context", "youtube", "fallback"] = "context"  # fallback: topics/fallback.py (no model call)
     explanation: str | None = None  # deterministic, from stored data (no video titles)
     connection_type: str | None = None
     related_interest_ids: list[str] = Field(default_factory=list)
@@ -110,6 +110,8 @@ class SessionOut(BaseModel):
     ended_at: datetime | None = None
     active: bool = False  # the session every device shows
     generating: bool = False  # a recommendation round is running in the background (live voice)
+    display: str = "cards"  # how the phone shows suggestions: cards | keywords | notify (chosen with the session)
+    progress: dict | None = None  # the latest round's stages and timings (ConversationService; demo screen)
     version: int = 0  # change counter (event stream)
     voice: dict | None = None  # shared session: attached voice session + speaker enrollment (chat/voice_bridge.py)
     mobile: list[dict] | None = None  # operator view: phones connected to this session (chat/devices.py)

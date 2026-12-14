@@ -8,12 +8,13 @@ one LLM call (topics/recommender.py) -> ranking, provenance -> the session's sug
 import asyncio
 import json
 import logging
+import time
 from dataclasses import dataclass, field
 from typing import Protocol
 
 from ..config import Settings
 from ..text import normalize_text
-from ..topics import retrieval, trigger
+from ..topics import fallback, flow, retrieval, trigger
 from .participants import PairSource, default_participants, prefixed
 from ..topics.context import ConversationContext
 from ..usermodel.schemas import Evidence, UserModel
@@ -279,9 +280,17 @@ class ConversationService:
         signature = tuple(sorted(link.interest_id for link in ctx.links)) if condition == "context_youtube" else None
         decision = trigger.decide(session.turns, session.last_round_turns, signature, session.last_link_signature, forced)
         if not decision.run:
+            fell_back = self._lull_fallback(session, condition)
+            session.progress = {"stage": "held", "reason": decision.reason, "turn_count": turn_count, "at": utcnow().isoformat(),
+                                "fallback": fell_back, "cards": len(session.suggestions)}
             self._hold(session, decision.reason, turn_count)
             return
         ctx = RecommendationContext(**{**ctx.__dict__, "trigger": decision.reason})
+        last = session.turns[-1] if session.turns else None
+        session.progress = {"stage": "generating", "turn_count": turn_count, "trigger": decision.reason,
+                            "started_at": utcnow().isoformat(), "turn_at": last.timestamp.isoformat() if last else None,
+                            "turn_source": last.source if last else None}
+        session.touch()
         outcome = await self.recommender.recommend(ctx)
 
         # The session may have been deleted/reset, or received newer turns, while the LLM ran. Live voice
@@ -290,14 +299,30 @@ class ConversationService:
         newer = len(session.turns) != turn_count
         if (not self.store.contains(session) or session.condition != condition or len(session.turns) < turn_count
                 or (newer and not keep_if_newer_turns)):
+            if self.store.contains(session) and (session.progress or {}).get("turn_count") == turn_count:
+                session.progress = {**session.progress, "stage": "done", "status": "dropped", "generation_ms": outcome.latency_ms}
+                session.touch()  # the result no longer fits (newer turns / switched condition): not shown
             return
         session.last_round_turns = turn_count
         session.last_link_signature = signature
         outcome.model_versions = ctx.model_versions
         previous = {s.topic: s.rationale for s in session.suggestions if s.rationale and s.rationale.get("status") == "ready"}
+        explaining = outcome.status != "error" and bool(outcome.suggestions)
+        session.progress = {**(session.progress or {}), "stage": "explaining" if explaining else "done",
+                            "status": outcome.status, "error_type": outcome.error_type, "generation_ms": outcome.latency_ms,
+                            "shown_at": utcnow().isoformat()}
         self._apply(session, outcome, turn_count)
+        session.progress["cards"] = len(session.suggestions)
+        session.progress["fallback"] = any(s.source == "fallback" for s in session.suggestions)
         if session.suggestions is outcome.suggestions and outcome.suggestions:
+            t0 = time.perf_counter()
             await self._explain(session, ctx, outcome.suggestions, previous, (outcome.trace or {}).get("notes"))
+            if session.progress is not None and session.progress.get("turn_count") == turn_count:
+                session.progress.update(stage="done", explain_ms=round((time.perf_counter() - t0) * 1000))
+                session.touch()
+        elif session.progress.get("stage") == "explaining":
+            session.progress["stage"] = "done"
+            session.touch()
 
     async def _explain(self, session: Session, ctx: RecommendationContext, suggestions: list, previous: dict,
                        notes: dict | None = None) -> None:
@@ -383,8 +408,28 @@ class ConversationService:
         for s in outcome.suggestions:
             s.condition = outcome.condition
         session.suggestions = outcome.suggestions
-        session.suggested_history.extend(s.topic for s in outcome.suggestions)
+        session.suggested_history.extend(s.topic for s in session.suggestions)
         del session.suggested_history[:-30]
+        if not outcome.suggestions and ConversationService._lull_fallback(session, outcome.condition):
+            trace["fallback"] = {"basis": session.suggestions[0].basis}
+
+    @staticmethod
+    def _lull_fallback(session: Session, condition: str) -> bool:
+        """A lull (topics/flow needs_help) and nothing on screen: one broad topic, no model call (topics/fallback.py)."""
+        if session.suggestions or flow.assess(session.turns).state != "needs_help":
+            return False
+        source = PairSource(session.participants or default_participants())
+        card = fallback.pick(source.models, source.connections(), session.suggested_history, session.turns,
+                             personalized=condition == "context_youtube", data_source=source.owner_kind)
+        if card is None:
+            return False
+        card.condition = condition  # type: ignore[assignment]
+        session.suggestions = [card]
+        session.suggested_history.append(card.topic)
+        del session.suggested_history[:-30]
+        if session.recommendation is not None:
+            session.recommendation = session.recommendation.model_copy(update={"message": None})
+        return True
 
 
 def outcome_info(outcome: RecommendationOutcome, turn_count: int) -> RecommendationInfo:

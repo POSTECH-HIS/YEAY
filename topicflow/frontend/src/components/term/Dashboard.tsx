@@ -52,7 +52,7 @@ export function Dashboard({ route, go, health }: { route: TermRoute; go: (h: str
   const newSession = async () => {
     const recording = s?.live_status === 'recording'
     const [opts, llm] = await Promise.all([api.sharedOptions().catch(() => options), api.llmStatus().catch(() => null)])
-    pairChoice.current = initialPair(opts)
+    pairChoice.current = { ...initialPair(opts), display: opts?.last_display ?? 'cards' }
     if (!await ask({
       title: bi('새 세션을 시작할까요?', 'Start a new session?'), confirm: bi('새 세션 시작', 'Start new session'),
       body: (

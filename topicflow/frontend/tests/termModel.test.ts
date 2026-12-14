@@ -4,14 +4,14 @@ import type { SharedSession, Suggestion } from '../src/api/client.ts'
 import { bi, parts } from '../src/i18n.ts'
 import { LIVE_STATUS_LABEL, oauthResultMessage, SOURCE_LABEL, sourceLabel, VALIDATION_LABEL } from '../src/term/model.ts'
 import { FLOW_LABEL } from '../src/term/presentation.ts'
-import { flowRows, initialPair, personNames, personTags, speakerLabel, unassignedVoices } from '../src/term/model.ts'
+import { flowRows, HELD_REASON, initialPair, roundPipeline, personNames, personTags, speakerLabel, unassignedVoices } from '../src/term/model.ts'
 import { cardView, progressSteps, newer, parseSse, parseTermHash, phoneGuide, reconnectDelay, stableCards, termHash, topicBands } from '../src/term/model.ts'
 
 function session(extra: Partial<SharedSession> = {}): SharedSession {
   return {
     session_id: 'abcdefgh12', created_at: '', updated_at: '', turns: [], current_topic: null, suggestions: [], recommendation: null,
     condition: 'context_youtube', context: null, traces: null, participants: null, pair: [], version: 1, status: 'active',
-    live_status: 'created', ended_at: null, active: true, generating: false, voice: null, ...extra,
+    live_status: 'created', ended_at: null, active: true, generating: false, display: 'cards', progress: null, voice: null, ...extra,
   }
 }
 
@@ -218,4 +218,46 @@ test('flowRows: one readable row per stretch of a topic, the last one current, i
 test('the diarizer\'s own reasons get a readable label, not the code', () => {
   const t = { speaker: 'U', speaker_reason: 'no_speaker_activity', speaker_confidence: null, voice: null } as unknown as Parameters<typeof speakerLabel>[0]
   assert.ok(!JSON.stringify(speakerLabel(t)).includes('no_speaker_activity'))
+})
+
+test('card source label: the talk, one person, an interest both share, or a lull topic (midterm feedback)', () => {
+  const same = cardView(card('여행 사진', interest('A', '여행', { partner_link: { kind: 'same', bridge: null, partner_interest: '여행' } })))
+  assert.equal(same.ownerLabel, bi('두 사람 공통 관심사', 'Interest you both share'))
+  assert.ok(same.common && !same.fallback)
+  const near = cardView(card('캠핑 준비물', interest('A', '캠핑', { partner_link: { kind: 'related', bridge: null, partner_interest: '등산' } })))
+  assert.equal(near.ownerLabel, bi('두 사람이 이어지는 관심사', 'Interests of both that connect'))
+  assert.ok(!cardView(card('여행지 러닝', interest('A', '러닝'))).common)
+  const lull = cardView({ ...card('어릴 때 꿈', null), source: 'fallback' })
+  assert.equal(lull.ownerLabel, bi('대화가 멈췄을 때 가벼운 주제', 'Light topic for a lull'))
+  assert.ok(lull.fallback && !lull.common)
+  const lullOwn = cardView({ ...card('사진의 매력', interest('B', '사진')), source: 'fallback' })
+  assert.equal(lullOwn.ownerLabel, bi('대화가 멈췄을 때 · B의 관심사', "For a lull · B's interest"))
+})
+
+test('round pipeline: running timers, measured times, held turns and the lull fallback', () => {
+  const t0 = Date.parse('2026-12-14T10:00:00Z')
+  const iso = (ms: number) => new Date(t0 + ms).toISOString()
+  const none = roundPipeline(null, t0)
+  assert.deepEqual(none.steps.map((x) => x.state), ['waiting', 'waiting', 'waiting', 'waiting'])
+  const running = roundPipeline({ stage: 'generating', turn_count: 4, started_at: iso(0), turn_at: iso(-300) }, t0 + 2500)
+  assert.deepEqual(running.steps.map((x) => x.state), ['done', 'active', 'waiting', 'waiting'])
+  assert.equal(running.steps[1].detail, bi('2.5초 경과', '2.5 s so far'))
+  const explaining = roundPipeline({ stage: 'explaining', turn_count: 4, started_at: iso(0), turn_at: iso(-500), shown_at: iso(4000),
+    generation_ms: 4000, status: 'ok', cards: 3 }, t0 + 5000)
+  assert.deepEqual(explaining.steps.map((x) => x.state), ['done', 'done', 'done', 'active'])
+  assert.equal(explaining.totalMs, 4500)
+  assert.equal(explaining.steps[2].detail, bi('카드 3장', '3 cards'))
+  const done = roundPipeline({ stage: 'done', turn_count: 4, started_at: iso(0), turn_at: iso(0), shown_at: iso(31000),
+    generation_ms: 31000, explain_ms: 14000, status: 'ok', cards: 2 }, t0)
+  assert.equal(done.steps[3].detail, bi('14초', '14 s'))
+  assert.equal(done.totalMs, 31000)
+  const held = roundPipeline({ stage: 'held', turn_count: 5, reason: 'no_new_content', fallback: true }, t0)
+  assert.deepEqual(held.steps.map((x) => x.state), ['done', 'skipped', 'done', 'skipped'])
+  assert.equal(held.steps[1].detail, HELD_REASON.no_new_content)
+  assert.match(held.steps[2].detail, /모델 호출 없음/)
+  const failed = roundPipeline({ stage: 'done', turn_count: 5, generation_ms: 900, status: 'error', cards: 2 }, t0)
+  assert.equal(failed.steps[2].state, 'skipped')
+  const dropped = roundPipeline({ stage: 'done', turn_count: 5, generation_ms: 900, status: 'dropped' }, t0)
+  assert.equal(dropped.steps[2].state, 'skipped')
+  assert.match(dropped.steps[2].detail, /대화가 바뀌어/)
 })

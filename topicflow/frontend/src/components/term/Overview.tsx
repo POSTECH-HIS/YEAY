@@ -136,6 +136,8 @@ export function SystemStatus({ s, sh, health, phones }: { s: SharedSession; sh: 
               `from ${rec.based_on_turn_count} turns${rec.latency_ms ? ` · ${(rec.latency_ms / 1000).toFixed(1)} s` : ''}`,
             )}</Tx>
             : <Tx>{bi('아직 없음', 'None yet')}</Tx>}</dd>
+        <dt><B ko="휴대폰 표시" en="Phone display" /></dt>
+        <dd><Tx>{DISPLAY_LABEL[s.display] ?? s.display}</Tx></dd>
       </dl>
       <ModelChoice version={s.version} />
       <label className="switch">
@@ -159,6 +161,11 @@ const FALLBACK_LABEL: Record<string, string> = {
 /** Which model writes this session's suggestions and reasons (backend app/llm_router.py). Chosen in the "새 세션" step and
  * kept while talking (user decision 2026-12-13), so it is shown here, not switched; over the daily budget the local model
  * answers by itself. */
+// chosen with the session (새 세션 step), like the model
+const DISPLAY_LABEL: Record<string, string> = {
+  cards: bi('주제 카드', 'Topic cards'), keywords: bi('키워드만', 'Keywords only'), notify: bi('알림만 (공통 관심사·대화 멈춤)', 'Notice only (common interest / lull)'),
+}
+
 function ModelChoice({ version }: { version: number }) {
   const [st, setSt] = useState<LlmStatus | null>(null)
   useEffect(() => {

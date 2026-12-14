@@ -39,7 +39,7 @@ export interface Suggestion {
   basis: SuggestionBasis
   interest: string | null // debug only
   id: string | null
-  source: 'context' | 'youtube'
+  source: 'context' | 'youtube' | 'fallback' // fallback: a lull got no card (backend topics/fallback.py, no model call)
   explanation: string | null // deterministic, built from stored data (no video titles)
   connection_type: string | null // debug only
   related_interest_ids: string[]
@@ -169,16 +169,40 @@ export interface SharedSession extends Session {
   ended_at: string | null
   active: boolean // the session every device shows
   generating: boolean // a recommendation round is running
+  display: CardDisplay // how the phone shows suggestions, chosen with the session
+  progress: RoundProgress | null // the latest round's stages and timings (demo screen)
   mobile?: DeviceInfo[] | null // operator view: phones connected to this session (QR join)
   version: number
 }
 
 export type ProfilePair = { A: string | null; B: string | null }
 /** What the "새 세션" step sends: the two profiles and the suggestion model for this session (left out: the one used last). */
-export type NewSessionSetup = ProfilePair & { llm?: string }
+export type NewSessionSetup = ProfilePair & { llm?: string; display?: CardDisplay }
+/** How the phone shows suggestions (midterm feedback 2026-12-14): full cards, topic words only, or only a notice when a
+ *  common interest turns up or the talk stalls. */
+export type CardDisplay = 'cards' | 'keywords' | 'notify'
+/** The latest round (backend ConversationService): held by the trigger policy, generating, writing reasons, done. */
+export interface RoundProgress {
+  stage: 'held' | 'generating' | 'explaining' | 'done'
+  turn_count: number
+  reason?: string // held: why (trigger policy)
+  trigger?: string // why the round ran
+  started_at?: string
+  turn_at?: string | null // when the turn that started it was committed
+  turn_source?: string | null
+  shown_at?: string // cards on screen
+  generation_ms?: number | null
+  explain_ms?: number
+  status?: 'ok' | 'skipped' | 'error' | 'dropped' // dropped: the talk moved on while the model ran; not shown
+  error_type?: string | null
+  cards?: number
+  fallback?: boolean
+  at?: string
+}
 
 export interface SharedOptions {
   last_pair?: ProfilePair // the profiles bound most recently: the next "새 세션" starts with them
+  last_display?: CardDisplay // the card display style chosen last
   kinds: Record<DataSourceKind, { available: boolean; note: string }>
   imported_disabled_reason: string | null
   profiles: { id: string; name: string; kind: 'live' | 'cached' | 'imported'; has_model: boolean; interest_count: number; validated_count: number; revision: number | null; engine?: string | null; legacy?: boolean; building?: boolean }[]

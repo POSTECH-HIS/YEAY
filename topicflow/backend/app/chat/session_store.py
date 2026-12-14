@@ -59,6 +59,10 @@ class Session:
     # Change counter for the event stream: every visible change bumps it and wakes the waiting streams.
     version: int = 0
     round_running: bool = False  # a background recommendation runner is active (ConversationService.background_round)
+    # How the phone shows suggestions, chosen with the session (2026-12-14, midterm feedback): cards | keywords | notify
+    display: str = "cards"
+    # The latest round's stages for the demo screen (ConversationService.progress): memory only, never persisted
+    progress: dict | None = None
     _changed: asyncio.Event | None = field(default=None, repr=False)
     _persist: Callable[["Session"], None] | None = field(default=None, repr=False)
 
@@ -208,6 +212,7 @@ class SessionStore:
             "interest_memory": session.interest_memory, "suggested_history": session.suggested_history,
             "context": ctx.model_dump(mode="json") if ctx is not None else None,  # type: ignore[attr-defined]
             "last_round_turns": session.last_round_turns,
+            "display": session.display,
             "last_link_signature": list(session.last_link_signature) if session.last_link_signature is not None else None,
         }
         now = utcnow().isoformat()
@@ -244,6 +249,7 @@ class SessionStore:
             condition=row["condition"],
             context=ConversationContext.model_validate(state["context"]) if state.get("context") else None,
             last_round_turns=state.get("last_round_turns", 0),
+            display=state.get("display", "cards"),
             last_link_signature=tuple(state["last_link_signature"]) if state.get("last_link_signature") is not None else None,
             participants=self.restore_participants(json.loads(row["participants"])),
             status=row["status"], ended_at=datetime.fromisoformat(row["ended_at"]) if row["ended_at"] else None,

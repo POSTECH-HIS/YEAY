@@ -106,6 +106,8 @@ class NewSessionIn(BaseModel):
     A: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
     B: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
     llm: str | None = Field(default=None, max_length=32, pattern=r"^[a-z0-9-]+$")
+    # how the phone shows suggestions (2026-12-14, midterm feedback); left out: the one used last
+    display: Literal["cards", "keywords", "notify"] | None = None
 
 
 class EnrollIn(BaseModel):
@@ -240,7 +242,7 @@ def shared_out(session: Session, debug: bool, viewer: str, voice: dict | None = 
         "participants": {s: {**p.public(), "interests": _interests(session, viewer, s)} for s, p in (session.participants or {}).items()},
         "pair": connections, "version": session.version, "voice": voice, "status": session.status,
         "live_status": live_status(session, recording), "ended_at": session.ended_at,
-        "active": active, "generating": session.round_running,
+        "active": active, "generating": session.round_running, "display": session.display, "progress": session.progress,
         "mobile": mobile if viewer == "operator" else None,  # connected phones: dashboard only
     })
 
@@ -392,6 +394,8 @@ def add_shared_routes(app: FastAPI, service: ConversationService, usermodel: Use
     # ---- options, history, active session ----
 
     LAST_PAIR = "last_pair"  # app_state: {"A": slot id | null, "B": ...}, the profiles bound most recently
+    LAST_DISPLAY = "last_display"  # app_state: the card display style chosen last (cards | keywords | notify)
+    DISPLAYS = ("cards", "keywords", "notify")
 
     def remembered_pair(known: set[str]) -> dict[str, str | None]:
         try:
@@ -414,6 +418,7 @@ def add_shared_routes(app: FastAPI, service: ConversationService, usermodel: Use
         slots = profiles()
         return {
             "last_pair": remembered_pair({p["id"] for p in slots}),
+            "last_display": store.db.get_state(LAST_DISPLAY) or "cards",
             "kinds": {k: {"available": k == "none" or (usermodel.enabled and any(p["kind"] == k for p in profiles())),
                           "note": n} for k, n in AVAILABILITY_NOTES.items()},
             "imported_disabled_reason": None if usermodel.enabled else "프로필 기능이 꺼져 있어요 (TOPICFLOW_ACCESS_TOKEN 미설정).",
@@ -452,7 +457,7 @@ def add_shared_routes(app: FastAPI, service: ConversationService, usermodel: Use
             problem = llm.choice_problem(chosen)
             if problem:
                 return error(problem, 409 if problem == "claude_not_configured" else 422)  # type: ignore[return-value]
-        for speaker in (body.model_fields_set - {"llm"} if body is not None else ()):
+        for speaker in (body.model_fields_set - {"llm", "display"} if body is not None else ()):
             ref = getattr(body, speaker)
             if ref is not None and ref not in slots:
                 return error("unknown_profile" if usermodel.enabled else "profiles_disabled", 404)  # type: ignore[return-value]
@@ -461,6 +466,10 @@ def add_shared_routes(app: FastAPI, service: ConversationService, usermodel: Use
         if previous is not None:
             stop_voice(previous)
         session = service.new_session()
+        display = (body.display if body is not None else None) or store.db.get_state(LAST_DISPLAY) or "cards"
+        session.display = display if display in DISPLAYS else "cards"
+        store.db.set_state(LAST_DISPLAY, session.display)
+        store.db.event(session.id, "display", session.display)
         for speaker, ref in pair.items():
             if ref is not None:
                 session.participants[speaker] = participant(speaker, slots[ref])  # type: ignore[index]

@@ -1035,3 +1035,26 @@ code, .tbl td, .pf-stat__v, .tr__meta, .rec__owner, .sbar__meta, .uv__chip b, .p
 .llm-current { margin: 4px 0 0; font-weight: 600; }
 .newpair__model { margin-top: var(--s3); padding-top: var(--s3); border-top: 1px solid var(--border); }
 .newpair__model > p { margin: 0 0 6px; }
+
+/* ---- display style per session (midterm feedback 2026-12-14): common-interest cards, keywords only, notice only ---- */
+.ph-card--common { border-left-color: var(--signal) !important; }
+.ph-cards--keywords .ph-card__topic { font-size: 1.7rem; line-height: 1.2; }
+.ph-cards--keywords .ph-card { padding: 18px 14px; }
+.ph-notice { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: 100%; padding: 18px 16px; text-align: left;
+  border: 1.5px solid var(--text); border-left: 6px solid var(--signal); box-shadow: 4px 4px 0 var(--text); background: var(--surface); color: var(--text);
+  font-size: 1.1rem; animation: card-in .45s ease-out; }
+.ph-notice--lull { border-left-color: var(--primary); }
+.rec--common { border-left-color: var(--signal); }
+/* the latest round, step by step (dashboard 진행) */
+.pipe { margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--border); background: var(--surface-2); }
+.pipe__steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.pipe__step { display: grid; grid-template-columns: auto 1fr; gap: 2px 6px; align-items: baseline; min-width: 0; }
+.pipe__mark { grid-row: 1 / span 2; font-weight: 800; color: var(--muted); }
+.pipe__label { font-weight: 700; overflow-wrap: anywhere; }
+.pipe__detail { grid-column: 2; color: var(--muted); font-size: 0.85rem; overflow-wrap: anywhere; }
+.pipe__step.is-done .pipe__mark { color: var(--ok); }
+.pipe__step.is-active .pipe__mark { color: var(--signal); animation: pipe-pulse 1s ease-in-out infinite; }
+.pipe__step.is-active .pipe__detail { color: var(--text); }
+.pipe__step.is-waiting, .pipe__step.is-skipped { opacity: 0.6; }
+@keyframes pipe-pulse { 50% { opacity: 0.3; } }
+.pipe__total { margin: 8px 0 0; font-weight: 700; }

@@ -1,13 +1,26 @@
 // "새 세션" step: whose profiles this conversation uses (profile first, then talk; user decision 2026-12-12) and which
 // model writes its suggestions (chosen here, not switched while talking; user decision 2026-12-13). Starts with the pair
-// and the model used last (the server remembers both); without a pair, the first two analysed profiles. Each side can be
+// and the model used last (the server remembers both, and how the phone shows suggestions: cards, keywords or a notice;
+// midterm feedback 2026-12-14); without a pair, the first two analysed profiles. Each side can be
 // changed, or set to "talk only". Fewer than two profiles: said, and the session still starts.
 
 import { useState } from 'react'
-import type { LlmStatus, NewSessionSetup, SharedOptions, Speaker } from '../../api/client'
+import type { CardDisplay, LlmStatus, NewSessionSetup, SharedOptions, Speaker } from '../../api/client'
 import { B, Tx } from '../Tx'
 import { ModelChoiceButtons } from '../ModelChoiceButtons'
 import { bi, plain, usd } from '../../i18n'
+
+const DISPLAY_CHOICES: [CardDisplay, string][] = [
+  ['cards', bi('주제 카드', 'Topic cards')],
+  ['keywords', bi('키워드만', 'Keywords only')],
+  ['notify', bi('알림만', 'Notice only')],
+]
+const DISPLAY_HINT: Record<CardDisplay, string> = {
+  cards: bi('주제와 누구 관심사인지 함께 보여요. "왜?"를 누르면 이유가 나와요.', 'Topic and whose interest it is; "Why?" shows the reason.'),
+  keywords: bi('주제 단어만 크게 보여요. 화면을 잠깐 봐도 알 수 있게요.', 'Only the topic words, large, readable at a glance.'),
+  notify: bi('평소엔 숨겨 두고, 공통 관심사가 대화에 나오거나 대화가 멈추면 진동과 알림으로 알려요 (아이폰은 진동 없음).',
+    'Hidden until a common interest comes up or the talk stalls; then a vibration and a notice (no vibration on iPhone).'),
+}
 
 export function NewSessionPair({ options, llm, initial, onChange }: {
   options: SharedOptions | null; llm: LlmStatus | null; initial: NewSessionSetup; onChange: (p: NewSessionSetup) => void
@@ -24,6 +37,12 @@ export function NewSessionPair({ options, llm, initial, onChange }: {
     setPair(next)
     onChange(next)
   }
+  const pickDisplay = (display: CardDisplay) => {
+    const next = { ...pair, display }
+    setPair(next)
+    onChange(next)
+  }
+  const display = pair.display ?? 'cards'
   const model = llm?.routed ? llm.choices.find((c) => c.id === (pair.llm ?? llm.choice)) : undefined
   const usable = profiles.filter((p) => p.has_model).length
   return (
@@ -48,6 +67,16 @@ export function NewSessionPair({ options, llm, initial, onChange }: {
           ? bi('분석된 프로필이 없어요. 대화만으로 추천해요. 프로필 탭에서 만들 수 있어요.', 'No analysed profile: suggestions use the talk alone. Create one in Profile.')
           : bi('분석된 프로필이 하나뿐이에요. 다른 사람은 대화만으로 추천해요.', 'Only one analysed profile: the other person is talk only.')}</Tx></p>
       )}
+      <div className="newpair__model">
+        <p><B ko="휴대폰에 추천을 보여 주는 방식" en="How the phone shows suggestions" /></p>
+        <div className="seg" role="radiogroup" aria-label={plain(bi('추천 표시 방식', 'Suggestion display'))}>
+          {DISPLAY_CHOICES.map(([id, label]) => (
+            <button key={id} type="button" role="radio" aria-checked={id === display} className={id === display ? 'is-on' : ''}
+              onClick={() => pickDisplay(id)}><Tx inline>{label}</Tx></button>
+          ))}
+        </div>
+        <p className="tr__hint"><Tx>{DISPLAY_HINT[display]}</Tx></p>
+      </div>
       {llm?.routed && (
         <div className="newpair__model">
           <p><B ko="추천·근거를 쓸 모델 (이 세션 동안 그대로, 다음 세션도 이 모델로 시작)" en="Model for suggestions and reasons (kept for this session; the next one starts with it)" /></p>

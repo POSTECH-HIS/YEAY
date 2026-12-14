@@ -2,7 +2,7 @@
 // state the server sent; nothing is invented or animated without data.
 
 import { bi, koOf, parts as biParts } from '../i18n.ts'
-import type { CardFeedback, Rationale, DataSourceKind, LiveStatus, ProfilePair, SharedOptions, SharedSession, Speaker, Suggestion, Turn, Validation, VoiceLinkState } from '../api/client'
+import type { CardFeedback, Rationale, DataSourceKind, LiveStatus, ProfilePair, RoundProgress, SharedOptions, SharedSession, Speaker, Suggestion, Turn, Validation, VoiceLinkState } from '../api/client'
 
 // ---- event stream (text/event-stream read with fetch) ----
 
@@ -112,6 +112,8 @@ export interface CardView {
   explanation: string
   turns: { n: number; speaker: Speaker; text: string }[]
   partner: string | null // "B에게도 '여행'" when both people connect
+  common: boolean // built on an interest both people share (shown as "공통 관심사"; the phone's notice mode alerts on it)
+  fallback: boolean // a lull got no card: a broad topic picked without a model call
   redacted: boolean
   unverified: string[]
   why: Rationale | null // the detailed reason (pending until the second model call returns)
@@ -123,11 +125,16 @@ export function cardView(s: Suggestion, tags?: Partial<Record<Speaker, string>>)
   const it = p?.verified.interest ?? null
   const owner = (it?.participant ?? null) as Speaker | null
   const who = owner ? tags?.[owner] ?? owner : owner // "A·YE": the reasons name people by letter
-  const ownerLabel = !it
-    ? bi('대화에서', 'From the conversation')
-    : it.redacted ? bi(`${who}의 관심사 (비공개)`, `${who}'s interest (private)`) : bi(`${who}의 관심사`, `${who}'s interest`)
   const other = owner === 'A' ? 'B' : 'A'
   const pl = it?.partner_link ?? null
+  const fallback = s.source === 'fallback'
+  // the source of every card says what it was built on: the talk, one person's interest, or one both share
+  const ownerLabel = !it
+    ? fallback ? bi('대화가 멈췄을 때 가벼운 주제', 'Light topic for a lull') : bi('대화에서', 'From the conversation')
+    : it.redacted ? bi(`${who}의 관심사 (비공개)`, `${who}'s interest (private)`)
+      : fallback ? (pl ? bi('대화가 멈췄을 때 · 두 사람 공통 관심사', 'For a lull · an interest you both share') : bi(`대화가 멈췄을 때 · ${who}의 관심사`, `For a lull · ${who}'s interest`))
+        : pl ? (pl.kind === 'same' ? bi('두 사람 공통 관심사', 'Interest you both share') : bi('두 사람이 이어지는 관심사', 'Interests of both that connect'))
+          : bi(`${who}의 관심사`, `${who}'s interest`)
   // a link to the partner's private interest is not sent to the phone at all (partner_link null)
   const partner = !pl || pl.partner_interest === null
     ? null
@@ -146,6 +153,8 @@ export function cardView(s: Suggestion, tags?: Partial<Record<Speaker, string>>)
     explanation: s.explanation ?? bi('지금 대화에서 이어지는 주제예요.', 'Follows from the current conversation.'),
     turns: p?.verified.conversation ?? [],
     partner,
+    common: !!pl,
+    fallback,
     redacted: !!it?.redacted,
     unverified: p?.unverified_claims ?? [],
     why: s.rationale ?? null,
@@ -408,4 +417,67 @@ export function deviceLabel(userAgent: string): string {
   if (/iPad/.test(userAgent)) return 'iPad'
   if (/Android/.test(userAgent)) return 'Android 휴대폰'
   return '휴대폰'
+}
+
+// ---- the latest round, step by step (demo screen; midterm feedback 2026-12-14: "hard to see what happens") ----
+
+export type StepState = 'done' | 'active' | 'waiting' | 'skipped'
+export interface PipelineStep { key: 'heard' | 'pick' | 'show' | 'why'; label: string; state: StepState; detail: string }
+
+/** Why a turn started no round (backend topics/trigger.py), in words. */
+export const HELD_REASON: Record<string, string> = {
+  too_short: bi('대화가 조금 더 필요해요', 'Needs a little more talk'),
+  no_new_turns: bi('새 발화 없음', 'No new turn'),
+  no_new_content: bi('새 내용이 없어 지금 추천을 유지해요', 'Nothing new: the current suggestions stay'),
+}
+
+export const num = (ms: number) => (ms / 1000).toFixed(ms < 10000 ? 1 : 0)
+const sec = (ms: number) => bi(`${num(ms)}초`, `${num(ms)} s`)
+
+/** heard → pick topics (the model) → cards on the phone → reasons (second model call). `now` = Date.now() for running
+ *  timers. Every time is measured on the server, so what is shown is what the people waited. */
+export function roundPipeline(p: RoundProgress | null | undefined, now: number): { steps: PipelineStep[]; totalMs: number | null } {
+  const at = (x?: string | null) => (x ? Date.parse(x) : NaN)
+  const heard: PipelineStep = { key: 'heard', label: bi('말 듣고 받아쓰기', 'Hear & transcribe'), state: p ? 'done' : 'waiting',
+    detail: p ? bi(`발화 ${p.turn_count}개`, `${p.turn_count} turns`) : bi('발화를 기다리는 중', 'Waiting for speech') }
+  const pick: PipelineStep = { key: 'pick', label: bi('대화 분석·주제 고르기', 'Read the talk & pick topics'), state: 'waiting', detail: '' }
+  const show: PipelineStep = { key: 'show', label: bi('휴대폰에 카드 표시', 'Cards on the phone'), state: 'waiting', detail: '' }
+  const why: PipelineStep = { key: 'why', label: bi('추천 이유 쓰기', 'Write the reasons'), state: 'waiting', detail: '' }
+  let totalMs: number | null = null // end of the turn -> cards on screen
+  if (p?.stage === 'held') {
+    pick.state = 'skipped'
+    pick.detail = HELD_REASON[p.reason ?? ''] ?? bi('이번 발화는 건너뜀', 'Skipped this turn')
+    show.state = p.fallback ? 'done' : 'skipped'
+    show.detail = p.fallback ? bi('대화가 멈춰서 가벼운 주제 1개 (모델 호출 없음)', 'Lull: one light topic (no model call)') : bi('지금 카드 유지', 'Current cards stay')
+    why.state = 'skipped'
+  } else if (p) {
+    const started = at(p.started_at)
+    if (p.stage === 'generating') {
+      pick.state = 'active'
+      pick.detail = Number.isFinite(started) ? bi(`${num(Math.max(0, now - started))}초 경과`, `${num(Math.max(0, now - started))} s so far`) : ''
+    } else {
+      pick.state = 'done'
+      pick.detail = p.generation_ms != null ? sec(p.generation_ms) : ''
+      const n = p.cards ?? 0
+      show.state = p.status === 'error' || p.status === 'dropped' ? 'skipped' : 'done'
+      show.detail = p.status === 'error' ? bi('실패: 이전 카드 유지', 'Failed: previous cards stay')
+        : p.status === 'dropped' ? bi('그사이 대화가 바뀌어 이번 결과는 쓰지 않음', 'The talk moved on meanwhile: result not used')
+        : p.fallback ? bi('대화가 멈춰서 가벼운 주제 1개 (모델 호출 없음)', 'Lull: one light topic (no model call)')
+          : n ? bi(`카드 ${n}장`, `${n} cards`) : bi('추천할 주제 없음', 'Nothing to suggest')
+      const turnAt = at(p.turn_at)
+      const shownAt = at(p.shown_at)
+      if (Number.isFinite(turnAt) && Number.isFinite(shownAt)) totalMs = Math.max(0, shownAt - turnAt)
+      if (p.stage === 'explaining') {
+        why.state = 'active'
+        why.detail = Number.isFinite(shownAt) ? bi(`${num(Math.max(0, now - shownAt))}초 경과 (카드는 이미 보임)`, `${num(Math.max(0, now - shownAt))} s so far (cards already shown)`) : ''
+      } else if (p.explain_ms != null) {
+        why.state = 'done'
+        why.detail = sec(p.explain_ms)
+      } else {
+        why.state = 'skipped'
+        why.detail = bi('새 카드 없음', 'No new card')
+      }
+    }
+  }
+  return { steps: [heard, pick, show, why], totalMs }
 }

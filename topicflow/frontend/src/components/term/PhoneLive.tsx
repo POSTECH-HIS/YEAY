@@ -6,7 +6,7 @@ import { api, deviceToken, type CardFeedback, type Health, type Speaker } from '
 import { useLiveVoice } from '../../hooks/useLiveVoice'
 import { useSharedSession, type Connection } from '../../hooks/useSharedSession'
 import { cardView, enrollmentDone, LIVE_STATUS_LABEL, personNames, personTags, phoneGuide, speakerLabel, stableCards, type CardView } from '../../term/model'
-import { FLOW_LABEL, presentation } from '../../term/presentation'
+import { FLOW_LABEL, NOTICE_TEXT, noticeReason, presentation } from '../../term/presentation'
 import { B, Tx } from '../Tx'
 import { Why } from './Why'
 import { bi, koOf, parts, plain, serverText } from '../../i18n'
@@ -98,6 +98,14 @@ export function LiveConversation({ sessionId, health, label }: { sessionId: stri
   const speaking = !!partial?.text
   const silenceMs = !listening || lastSpeechAt === null ? null : speaking ? 0 : now - lastSpeechAt
   const mode = presentation(s?.flow?.state, cards.length, silenceMs)
+  // display style chosen with the session: full cards, topic words only, or hidden until a notice (common interest / lull)
+  const display = s?.display ?? 'cards'
+  const notice = display === 'notify' ? noticeReason(cards, mode) : null
+  const [opened, setOpened] = useState<string | null>(null) // the card set the people opened from the notice
+  const hidden = display === 'notify' && opened !== key
+  useEffect(() => {
+    if (notice && opened !== key && typeof navigator !== 'undefined' && 'vibrate' in navigator) navigator.vibrate([150, 80, 150])
+  }, [notice, key, opened])
   const voice = s?.voice
   const enrolled = enrollmentDone(voice)
   const names = personNames(s?.participants) // the names the people gave their profiles (no interest data)
@@ -173,19 +181,28 @@ export function LiveConversation({ sessionId, health, label }: { sessionId: stri
 
       {listening && <p className={`ph-partial ${partial?.text ? '' : 'is-empty'}`} aria-live="off">{partial?.text || (lastTurns.length ? '' : <Tx>{bi('말하면 여기에 글자로 보여요', 'Speech shows here as text')}</Tx>)}</p>}
 
-      <section className={`ph-cards ph-cards--${mode}`} aria-label={plain(bi('추천 주제', 'Suggested topics'))}>
-        {cards.length === 0 ? (
+      <section className={`ph-cards ph-cards--${mode} ph-cards--${display}`} aria-label={plain(bi('추천 주제', 'Suggested topics'))}>
+        {hidden && cards.length > 0 ? (
+          notice
+            ? <button type="button" className={`ph-notice ph-notice--${notice}`} onClick={() => setOpened(key)}>
+              <strong><Tx inline>{NOTICE_TEXT[notice]}</Tx></strong> <span className="ph-small"><B ko="눌러서 보기" en="Tap to see" inline /></span>
+            </button>
+            : <p className="ph-hint"><B ko="추천은 필요할 때 알려 드려요. 편하게 이야기하세요." en="We'll let you know when a topic helps. Just talk." /></p>
+        ) : cards.length === 0 ? (
           <p className="ph-hint"><Tx>{s.recommendation?.message ? serverText(s.recommendation.message) : bi('대화가 이어지면 이야깃거리가 여기에 떠요.', 'Topics appear here as you talk.')}</Tx></p>
         ) : (
           <>
-            {mode === 'highlight' && <p className="ph-nudge"><B ko="이런 이야기는 어때요?" en="How about these?" /></p>}
+            {mode === 'highlight' && display !== 'keywords' && <p className="ph-nudge"><B ko="이런 이야기는 어때요?" en="How about these?" /></p>}
+            {display === 'notify' && <button type="button" className="ph-link" onClick={() => setOpened(null)}><B ko="다시 숨기기" en="Hide again" inline /></button>}
             <ul>
               {cards.map((c) => (
-                <li key={c.id ?? c.topic} className={`ph-card ${c.owner ? `ph-card--${c.owner}` : 'ph-card--conv'} ${fresh.has(c.id ?? c.topic) ? 'is-new' : ''}`}>
+                <li key={c.id ?? c.topic} className={`ph-card ${c.common ? 'ph-card--common' : c.owner ? `ph-card--${c.owner}` : 'ph-card--conv'} ${fresh.has(c.id ?? c.topic) ? 'is-new' : ''}`}>
                   <span className="ph-card__topic">{c.topic}</span>
-                  <span className="ph-card__meta">
-                    <span className="chip"><Tx inline>{c.ownerLabel}</Tx></span>
-                  </span>
+                  {display !== 'keywords' && (
+                    <span className="ph-card__meta">
+                      <span className="chip"><Tx inline>{c.ownerLabel}</Tx></span>
+                    </span>
+                  )}
                   <button type="button" className="ph-card__why" onClick={() => setWhy(c)} aria-label={plain(bi(`'${c.topic}'를 추천한 이유`, `Why '${c.topic}'`))}><B ko="왜?" en="Why?" /></button>
                   {c.id && s.status === 'active' && (
                     <span className="ph-card__answer" role="group" aria-label={plain(bi(`'${c.topic}'에 대한 답`, `Answer for '${c.topic}'`))}>

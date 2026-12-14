@@ -1,12 +1,40 @@
 // Dashboard 진행 → live conversation: automatic transcript, topic flow, current suggestions.
 
-import { useEffect, useRef } from 'react'
-import type { SharedSession } from '../../api/client'
-import { cardView, personTags, progressSteps, speakerLabel } from '../../term/model'
+import { useEffect, useRef, useState } from 'react'
+import type { RoundProgress, SharedSession } from '../../api/client'
+import { cardView, num, personTags, progressSteps, roundPipeline, speakerLabel } from '../../term/model'
 import { TopicRadar } from './Visuals'
 import { B, Tx } from '../Tx'
 import { Why } from './Why'
 import { bi, plain, serverText } from '../../i18n'
+
+const STEP_MARK = { done: '✓', active: '●', waiting: '○', skipped: '–' } as const
+
+/** The latest round step by step with the measured times, so a demo shows what happens and how long it takes. */
+function RoundPipeline({ p }: { p: RoundProgress | null }) {
+  const [now, setNow] = useState(() => Date.now())
+  const running = p?.stage === 'generating' || p?.stage === 'explaining'
+  useEffect(() => {
+    if (!running) return
+    const id = window.setInterval(() => setNow(Date.now()), 500)
+    return () => window.clearInterval(id)
+  }, [running])
+  const { steps, totalMs } = roundPipeline(p, now) // now only matters while a step runs (the timer above)
+  return (
+    <div className="pipe" aria-label={plain(bi('이번 추천 진행 단계', 'This round, step by step'))}>
+      <ol className="pipe__steps">
+        {steps.map((st) => (
+          <li key={st.key} className={`pipe__step is-${st.state}`}>
+            <span className="pipe__mark" aria-hidden>{STEP_MARK[st.state]}</span>
+            <span className="pipe__label"><Tx inline>{st.label}</Tx></span>
+            {st.detail && <span className="pipe__detail"><Tx inline>{st.detail}</Tx></span>}
+          </li>
+        ))}
+      </ol>
+      {totalMs != null && <p className="pipe__total"><Tx inline>{bi(`발화가 끝나고 카드가 뜨기까지 ${num(totalMs)}초`, `From the end of the turn to the cards: ${num(totalMs)} s`)}</Tx></p>}
+    </div>
+  )
+}
 
 export function Live({ s }: { s: SharedSession }) {
   const bottom = useRef<HTMLLIElement | null>(null)
@@ -22,12 +50,13 @@ export function Live({ s }: { s: SharedSession }) {
       </section>
       <section className="recs" aria-labelledby="recs-title">
         <h3 id="recs-title"><B ko="추천 주제" en="Suggested topics" /> {s.generating && <span className="chip chip--live"><B ko="고르는 중" en="Picking" inline /></span>}</h3>
+        <RoundPipeline p={s.progress ?? null} />
         {s.suggestions.length ? (
           <ol className="recs__list">
             {s.suggestions.map((x) => {
               const c = cardView(x, personTags(s.participants))
               return (
-                <li key={c.id ?? c.topic} className={`rec rec--${c.owner ?? 'conv'}`}>
+                <li key={c.id ?? c.topic} className={`rec rec--${c.common ? 'common' : c.owner ?? 'conv'}`}>
                   <div className="rec__top"><b>{c.topic}</b><span className="rec__owner"><Tx inline>{c.ownerLabel}</Tx></span>
                     {c.feedback && <span className="chip"><Tx inline>{c.feedback === 'talked' ? bi('얘기함', 'Talked') : bi('넘김', 'Skipped')}</Tx></span>}</div>
                   <p><Tx>{c.explanation}</Tx></p>
