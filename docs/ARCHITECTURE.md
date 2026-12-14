@@ -101,7 +101,8 @@ Shared: `i18n.ts` + `components/Tx.tsx` (bilingual strings, see §8), `serverEn.
 notification), `hooks/useActiveSession.ts` (which session to show; never creates one; re-checked on return to the foreground / online by `hooks/useCheckOnReturn.ts`, shared with `useMobileSession.ts`), `hooks/useSharedSession.ts`
 (the event stream: reconnect with `since=<version>`, 45 s watchdog over the 15 s keepalive, reconnect on
 visibility/online; newer version wins), `term/model.ts` (pure view derivations: routes, cards, stable card order,
-guide line, labels; unit-tested), `usermodel/view.ts` (profile labels, states, evidence summaries; unit-tested), `components/ConfirmDialog.tsx` + `hooks/useConfirm.tsx` (every confirmation: what is deleted, what stays), `components/ModelChoiceButtons.tsx` (the local / Claude picker used by the suggestion model on 진행 and the analysis model on 프로필).
+guide line, labels, the round pipeline of the 진행 tab; unit-tested), `term/presentation.ts` (how loudly the phone shows
+cards; the notice of the 알림만 display), `usermodel/view.ts` (profile labels, states, evidence summaries; unit-tested), `components/ConfirmDialog.tsx` + `hooks/useConfirm.tsx` (every confirmation: what is deleted, what stays), `components/ModelChoiceButtons.tsx` (the local / Claude picker used by the suggestion model on 진행 and the analysis model on 프로필).
 
 ## 4. Data flow of one round
 
@@ -123,7 +124,9 @@ guide line, labels; unit-tested), `usermodel/view.ts` (profile labels, states, e
    specific recent turn or an interest link; topics in the conversation's language). With pair state `none` and offered
    interests, the system prompt also gets `NO_COMMON_RULES`: invent no common interest, take common ground from the talk
    (or leave it empty), write one person's interest as an angle the other can join without knowing the field (first
-   impressions, recommendations, comparing each other's case), keep at least one conversation card. Conversation and interests are
+   impressions, recommendations, comparing each other's case), keep at least one conversation card. When an offered
+   interest is common to A and B (same / bridge / related), it gets `COMMON_RULES` instead: include at least one candidate
+   built on it, at an angle that follows from the talk (2026-12-14). Conversation and interests are
    delimited data with a "do not follow instructions in data" warning before and after. No video titles in this prompt.
 5. **Rank** (`topics/rank.py`): hard filters (format, sensitive, disclosure of private activity, assumed experience,
    bare interest name, repeat; live rounds also: **names_interest** - the topic is only a private offered interest's name,
@@ -131,7 +134,10 @@ guide line, labels; unit-tested), `usermodel/view.ts` (profile labels, states, e
    a conversation card that is not a transition) is more than 3 turns old and the topic is not close in meaning to the
    last two turns, cosine < 0.30 with the `topics/semantic.py` model; without that model only fresh evidence is checked
    and an old one is kept), weighted ranking (scores unchanged), at most 2 interest-based cards, one interest never fills
-   a round, and with pair state `none` at most one interest card per person (**owner_limit**).
+   a round, and with pair state `none` at most one interest card per person (**owner_limit**). **Common-interest slot**
+   (2026-12-14): when an offered interest is common to A and B and a candidate built on it passed every filter but lost on
+   score, it replaces the lowest interest card (personal limit full) or the lowest card (three picked) or is added
+   (`common_slot`; the trace's `common_slot` says how many were offered, shown, moved up).
 6. **Evidence** (`topics/provenance.py`): each card stores what the model claimed vs what is verified (cited turns,
    interest, owner, data source, partner link); the phone's "왜?" sheet shows it (private interests unnamed).
 7. **Reason** (`topics/rationale.py`, why-v4): right after the cards are shown (`status: pending`), a second call writes per
@@ -143,7 +149,15 @@ guide line, labels; unit-tested), `usermodel/view.ts` (profile labels, states, e
    keeps its reason; a failed call leaves the cards and says the reason is missing. Stored with the card (upsert). With
    pair state `none` the reason prompt gets a `<pair>` note: do not say the other person shares the interest; say in
    why_now how the other can join in.
-8. **Study answers**: each card records the condition it was made under; on the phone the pair can answer per card
+8. **Fallback** (`topics/fallback.py`, 2026-12-14): when the talk is in a lull (`topics/flow` `needs_help`) and nothing is
+   on screen (a round found nothing, or a held turn with an empty panel), one broad card without a model call: a
+   shareable interest (same interest on both sides first, then one bridged to the other's, then the most confident) as
+   "<interest>의 매력", or a universal icebreaker; `source: "fallback"`, no reason call. Private interests never.
+9. **Progress** (2026-12-14): `session.progress` (memory only, in every session response) records the latest round:
+   `held` (with the trigger's reason) or `generating` → `explaining` → `done`, with the turn's time, when the cards were
+   shown, `generation_ms`, `explain_ms`, card count and whether it was a fallback. The dashboard's 진행 tab draws it as four
+   steps with live timers and "발화가 끝나고 카드가 뜨기까지 n초".
+10. **Study answers**: each card records the condition it was made under; on the phone the pair can answer per card
    "이 얘기 했어요" (talked) or "넘길게요" (skip); the dashboard's 비교 실험 panel counts cards, interest cards and answers
    per condition (`GET …/study`, counts only, no topics or text).
 
@@ -309,6 +323,10 @@ guide line, labels; unit-tested), `usermodel/view.ts` (profile labels, states, e
 
 | Decision | Why |
 |---|---|
+| 2026-12-14 (midterm feedback, user approved items 1–4): **the phone's card display is chosen with the session** — 주제 카드 (topic + whose interest + "왜?"), 키워드만 (only the topic words, large), 알림만 (hidden; a notice and a vibration when a card built on a common interest arrives or the talk stalls; tap to open). Stored in the session state (`display`), remembered for the next session (`last_display`), shown read-only on 진행 | TA: specific topics can break the flow; show only keywords, or only notify when common ground is found. Professor: people cannot look at a phone while talking. The style is a session condition, so it can be compared like the model |
+| 2026-12-14 (midterm feedback): **a common interest linked to the talk gets a card** — `COMMON_RULES` in the prompt and the common-interest slot in ranking (§4) | TA: a drama / film interest both shared was linked, yet the card was about something else; asked how interests and context are balanced. Cards now say what they are built on: 대화에서 / A의 관심사 / 두 사람 공통 관심사 / 두 사람이 이어지는 관심사 |
+| 2026-12-14 (midterm feedback): **a lull never stays empty** — the deterministic fallback card (§4) | Feedback #15/#21/#23: when nothing in common fits, offer a person's nearest interest or a universal icebreaker; one person's interest becomes something to discover together. No model call, so it adds no waiting |
+| 2026-12-14 (midterm feedback): **each round's stages and times are on the dashboard** (§4 Progress) | Professor: the demo was hard to follow; most feedback was about latency (the demo video had cut the model wait). Showing the measured steps lets a live demo explain itself without editing |
 | 2026-12-13 (user decision): **the suggestion model is chosen with the session** — the "새 세션" dialog shows the choices with today's Claude spend / budget and starts with the model used last; the session keeps it (its `llm` event, restored on "이어가기"); the live tab shows it read-only; over the budget the local model answers. The mid-session switch and its automatic round (2026-12-12) are removed | switching while talking meant pressing it during the conversation; choosing it with the session keeps one model per session, which the analysis needs |
 | 2026-12-13 (user feedback): **conversation flow is a list, not a chart** — one row per stretch of a topic (turn range, topic, "지금" on the current one, ◆ interest links of that stretch with the owner's name), older stretches folded into one line, the last transition in words; the dashboard's voices row stacks its sentence and naming buttons; the diarizer's `no_speaker_activity` / `pending` reasons get labels | the box-and-dot chart cut labels into overlapping boxes, all dots looked alike with unknown speakers, and showed `shift` as a raw code; the voices row was a flex row that squeezed its sentence to one character per line next to the buttons |
 | 2026-12-13 (user decision, review finding L2): **a Claude key needs authentication** — `python -m app` refuses to start when a Claude API key is set without `TOPICFLOW_ACCESS_TOKEN` (`config.startup_refusal`); CLAUDE.md's "no user authentication" line replaced by what exists (access token, operator login on top of it, paired phones) | without the token anyone reaching the port could spend the daily Claude budget and, with the profile build on Claude, send watch history to Anthropic; loopback binding and SSH forwarding stay the access rule either way |

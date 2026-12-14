@@ -128,6 +128,23 @@ pre-existing warning. Screens at 1440 px and 390 px, light and dark, overview + 
 
 Backend and golden replay unchanged by this round (no backend file changed).
 
+## 3q. Results of the 2026-12-14 midterm-feedback round (items 1–4 the user approved)
+
+What changed (ARCHITECTURE §4 steps 4, 5, 8, 9 and §8): the phone's card display chosen with the session (주제 카드 /
+키워드만 / 알림만), a common interest linked to the talk gets a card (`COMMON_RULES` + ranking slot), a lull with an empty
+screen gets one fallback card without a model call (`topics/fallback.py`), and each round's stages and times are on the
+진행 tab (`session.progress`).
+
+| Check | Result | Label |
+|---|---|---|
+| Unit tests (`tests/test_midterm_feedback.py`, 7): slot moves a common card in only when it lost on score and passed every filter; `COMMON_RULES` only with a common interest offered; fallback order (same interest on both sides > bridged > most confident), never a private interest, icebreaker without personalization, no repeats; a lull with no card gets one card and no extra model call; progress stages and times, held turns, a dropped result ends as `dropped`; display chosen, remembered, stored, invalid value 422 | backend 470 passed (18 integration deselected) | automated |
+| Frontend (`termModel.test.ts`, `presentation.test.ts`): source labels (대화에서 / A의 관심사 / 두 사람 공통 관심사 / 이어지는 관심사 / lull topic), round pipeline states and timers, notice rule of 알림만 | 75 passed; tsc, lint (1 existing warning in `useUserModel.ts`), build | automated |
+| Golden, recommendation path: the old baseline (`6decd47`, golden6) replayed with `COMMON_RULES` switched off in-process | 0 misses; every card, state and phone / operator view identical; only the new debug trace key `common_slot` and the new response fields `display` / `progress` differ. So the ranking slot and the fallback changed nothing in that run | real data replay |
+| Golden with the prompt change: re-recorded on system Ollama qwen3:8b (24 exchanges, 557 s), then replayed on the final tree | 0 misses, identical when `progress` (wall-clock timings) is ignored | real stack |
+| Before / after on the real model (same synthetic personas and conversation; one recording each) | personalization-on rounds with a common interest offered: a common-interest card shown in 6 of 7 after (the 7th kept its shown cards: every candidate was a repeat); before, the same personas also got one in each of those rounds. Cards 20 → 19, interest cards 12 → 10: within run-to-run spread (noise). The slot never had to move a card up here. Not measured: a pair where the model ignores the common interest (the TA's case) | real stack, one run |
+| Screens: headless Chromium on a `:8001` test server (synthetic personas with shareable interests, a stand-in model answering after 4 s, `VOICE_ENABLED=false`) | new-session dialog picker; 진행 tab pipeline while running ("2.5초 경과") and done (4.0 s / 4.0 s, "발화가 끝나고 카드가 뜨기까지 4.1초"); phone 알림만: notice "두 사람의 공통 관심사가 대화에 나왔어요", cards after a tap; 키워드만: topic words only; a lull with an empty screen: "여행의 매력" labelled "대화가 멈췄을 때 · 두 사람 공통 관심사", pipeline "모델 호출 없음"; 390 px: no overflow; no page errors; the server log has no Korean text. Test server, its DB, profiles and token deleted afterwards | manual (headless, synthetic) |
+| Vibration of 알림만 on a real phone; the display styles with real people | not verified (no phone here; iOS Safari has no vibration API) | not verified |
+
 ## 3p. Results of the 2026-12-12 profile-first and review-fix round (commits `30bd894`–)
 
 * **Review fixes** (independent review of `e06b269..feat/term-refactor`):
@@ -1008,6 +1025,11 @@ forwarding; the server is never exposed):
   meaning links (§3f) still embed the fine label ("드라마/영화/애니메이션"), which pulled unrelated texts together in this
   model; not re-measured.
 * Card answers (talked / skip) are collected, but no two-person study has been run yet.
+* Midterm-feedback round (§3q): the common-interest slot only helps when the model wrote a candidate on the common
+  interest; when it writes none, `COMMON_RULES` asks for one but nothing forces it. The fallback card appears only when
+  the screen is empty in a lull (old cards stay otherwise). Topics in the context-only condition can still carry stray
+  foreign letters inside a Hangul topic ("여행지에서 러ня", seen in both golden recordings; `rank.format_ok` checks Hangul
+  presence and length only): not changed in this round.
 * Optional Claude (§3h): the running server picks up the key and the SDK only after a restart; the spend ledger uses the
   server's local date and prices from 2026-11 (update `app/llm_router.CHOICES` if prices change). Every call reserves the
   most it can cost before it starts (§3o), so parallel calls cannot pass the daily cap; the reservation is pessimistic
