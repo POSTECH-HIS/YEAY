@@ -342,6 +342,19 @@ def test_filter_drops_foreign_script_reordered_duplicates_and_long_phrases():
     assert topics == []
 
 
+def test_any_script_other_than_hangul_or_latin_is_rejected():
+    # 2026-12-17: Cyrillic slipped through the old blocklist ("여행지에서 러ня" was shown as a card)
+    from app import text
+    from app.topics import rank
+
+    for bad in ("여행지에서 러ня", "헬스器材", "캠핑ไทย", "ゲーム 이야기", "αβ 테스트"):
+        assert text.foreign_letters(bad) and rank.clean_topic(bad) == "" and not rank.format_ok(bad), bad
+    for ok in ("여행지 아침 러닝", "K-pop 콘서트", "Café 투어", "2024 올림픽", "ㅋㅋ 밈 이야기"):
+        assert not text.foreign_letters(ok) and rank.clean_topic(ok) == ok, ok
+    topics, _ = topics_for([("여행지에서 러ня", "deepening", [4]), ("여행지 러닝 코스", "bridging", [4])], current="여행")
+    assert topics == ["여행지 러닝 코스"]
+
+
 def test_filter_requires_korean_topics():
     topics, _ = topics_for([("HACKED", "transition", [4]), ("AI 드라마", "deepening", [4])], current="캠핑")
     assert topics == ["AI 드라마"]  # a Korean conversation: an English-only topic is still rejected

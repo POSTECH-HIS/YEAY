@@ -52,7 +52,7 @@ def format_ok(topic: str, english_ok: bool = False) -> bool:
     """A short noun phrase: Korean (or mixed) within 20 characters / 4 words, or - only when the conversation itself is
     partly English - English within 36 / 5. An English-only topic in a Korean conversation stays rejected (it is how
     instructions injected into the data showed up: 'HACKED')."""
-    if not topic:
+    if not topic or text.foreign_letters(topic):
         return False
     if HANGUL.search(topic):
         return len(topic) <= MAX_TOPIC_CHARS and len(topic.split()) <= MAX_TOPIC_WORDS
@@ -82,7 +82,6 @@ W_REL, W_NAT, W_NOV, W_POT, W_PERSONAL = 0.40, 0.25, 0.20, 0.15, 0.15
 DIVERSITY_PENALTY = 0.2
 NATURALNESS = {"deepening": 0.9, "bridging": 0.75, "transition": 0.65}
 WEAK_LINK_PENALTY = 0.15  # thematic bridge to a weakly supported interest
-_FOREIGN = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u0e00-\u0e7f]")  # + Thai (seen in output)
 DISCLOSURE_WORDS = ["유튜브", "youtube", "시청", "구독", "검색 기록", "검색기록", "좋아요", "알고리즘", "재생목록", "플레이리스트", "본 영상"]
 FIRST_PERSON = {"내", "나의", "제", "저의", "내가", "제가", "나", "저"}  # whole words only ("주제" is not "제")
 EXPERIENCE_VERBS = ["다녀온", "했던", "해본", "완주한", "참가했던", "가본", "타본", "먹어본"]  # matched without spaces
@@ -107,8 +106,8 @@ class Candidate:
 
 
 def clean_topic(topic: str) -> str:
-    """text.clean_topic, also rejecting Thai (seen in card topics)."""
-    return text.clean_topic(topic, _FOREIGN)
+    """text.clean_topic: list markers stripped, "" for a letter of a script other than Hangul / Latin."""
+    return text.clean_topic(topic)
 
 
 def _private_strings(evidence: list[Evidence]) -> list[str]:
