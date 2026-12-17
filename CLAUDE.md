@@ -1,8 +1,8 @@
-# TopicFlow — instructions for Claude Code
+# CueTube — instructions for Claude Code
 
 CSED404 term project "YEAY": YouTube-derived interests of two people + their live face-to-face conversation (one phone
 microphone, Korean first) → personalized topic suggestions, with a laptop operator/demo screen. Code lives in
-`topicflow/`; this file is at the git root (`~/projects/termproj`). The earlier research prototype (cue engine,
+`cuetube/`; this file is at the git root (`~/projects/termproj`). The earlier research prototype (cue engine,
 explorers, labs) and its `archive/*` tags were deleted on 2026-11-20 (user decision); do not bring its features back
 unless the user asks.
 
@@ -53,8 +53,8 @@ unless the user asks.
 ## Security and privacy (non-negotiable)
 
 - Never commit or print secrets (`.env`, API keys, tokens, passwords, SSH keys, cookies). Document config in
-  `topicflow/.env.example`. If a secret is exposed: stop, report, ask for rotation.
-- Authentication is minimal, not a reason to expose anything: without `TOPICFLOW_ACCESS_TOKEN` the API has none (and
+  `cuetube/.env.example`. If a secret is exposed: stop, report, ask for rotation.
+- Authentication is minimal, not a reason to expose anything: without `CUETUBE_ACCESS_TOKEN` the API has none (and
   personal-data features are off); with it, every request needs the token, an operator login (on top of the token)
   or a paired phone. Either way services bind to `127.0.0.1` and access is via SSH local port forwarding only.
   No `0.0.0.0`, no public tunnels, no exposing Vite/FastAPI/Ollama/WebSocket without explicit approval.
@@ -68,7 +68,7 @@ unless the user asks.
   suggestions and reasons (user decision 2026-11-30, `app/llm_router.py`) and the interest-profile build (user decision
   2026-12-02, `profile_choice`, `profiler/claude_llm.py`: watch-history titles / channel names go to Anthropic);
   never widen it without the user; no raw audio stored; committed transcripts and recommendations live only in the private session
-  database (`backend/data/topicflow.db`, 0600; erasable per session); never log transcript text; speaker embeddings stay in memory,
+  database (`backend/data/cuetube.db`, 0600; erasable per session); never log transcript text; speaker embeddings stay in memory,
   per session, never persisted or used across sessions; microphone starts only by explicit user action.
 - Sessions are durable and created only by the explicit "새 세션"; never create a session implicitly (page load,
   reconnect, retry). Test servers use their own `SESSION_DB_PATH` so evaluation runs do not enter the real history.
@@ -81,21 +81,21 @@ unless the user asks.
 
 ## Practical notes for this server
 
-- Backend venv `topicflow/backend/.venv`; diarization worker venv `topicflow/backend/.venv-diar` (NeMo/PyTorch
+- Backend venv `cuetube/backend/.venv`; diarization worker venv `cuetube/backend/.venv-diar` (NeMo/PyTorch
   must never be installed into `.venv`).
 - GPUs (3 visible): 0 nearly full (other jobs, also the system Ollama service — leave it alone), 1 = STT
   (`STT_DEVICE_INDEX=1`), 2 = diarization (`DIAR_DEVICE_INDEX=2`) + optionally a private Ollama for the recommender
-  (`topicflow/scripts/run_llm.sh`, 127.0.0.1:11435, `OLLAMA_BASE_URL`). Check `nvidia-smi` first. A second full
+  (`cuetube/scripts/run_llm.sh`, 127.0.0.1:11435, `OLLAMA_BASE_URL`). Check `nvidia-smi` first. A second full
   stack (test server) does not fit next to a running one on GPU 1/2; recommendation-only checks can use
   `VOICE_ENABLED=false`.
 - A backend on `:8000` is usually the user's own running instance — do not kill or restart it; run test servers
-  on another port (e.g. `TOPICFLOW_PORT=8001`).
+  on another port (e.g. `CUETUBE_PORT=8001`).
 - The shell is zsh: unquoted `$VAR` is not word-split (use `${=VAR}`); avoid `pkill -f` patterns that match the
   running command itself. `grep` is aliased to ugrep, which rejects some complex regexes (and `|| echo ok` then
   hides the failure): use `command grep` or Python for secret scans.
-- Tests (details in `docs/TESTING.md`): `cd topicflow/backend && .venv/bin/python -m pytest` (unit), `-m integration`
+- Tests (details in `docs/TESTING.md`): `cd cuetube/backend && .venv/bin/python -m pytest` (unit), `-m integration`
   (Ollama / GPU STT / GPU diarization: read the printed cards, valid JSON is not enough), `../scripts/term_golden.py`,
-  `python -m app.voice.term_eval` (real audio end to end), `cd topicflow/frontend && npm test && npx tsc -b &&
+  `python -m app.voice.term_eval` (real audio end to end), `cd cuetube/frontend && npm test && npx tsc -b &&
   npm run lint && npm run build`.
 
 ## End of every task

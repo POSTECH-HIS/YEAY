@@ -1,4 +1,4 @@
-# Repository-wide safety net. Project-specific rules live in topicflow/.gitignore.
+# Repository-wide safety net. Project-specific rules live in cuetube/.gitignore.
 
 # ---- Secrets and credentials: never commit (configuration is documented in .env.example) ----
 .env
