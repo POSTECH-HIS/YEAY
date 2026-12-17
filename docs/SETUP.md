@@ -13,7 +13,7 @@
 ## 2. 설치
 
 ```bash
-cd ~/projects/termproj/topicflow
+cd ~/projects/termproj/cuetube
 
 # 1) 백엔드 (FastAPI, faster-whisper, Silero VAD)
 python3 -m venv backend/.venv
@@ -39,32 +39,32 @@ cp .env.example backend/.env
 
 ## 3. `backend/.env` 핵심 설정
 
-모든 키와 기본값은 `topicflow/.env.example`에 있습니다. 꼭 정할 것:
+모든 키와 기본값은 `cuetube/.env.example`에 있습니다. 꼭 정할 것:
 
 | 키 | 값 | 설명 |
 |---|---|---|
-| `TOPICFLOW_LOGIN_USERNAME`, `TOPICFLOW_LOGIN_PASSWORD_HASH` | `cd backend && .venv/bin/python -m app.login` (아이디·비밀번호를 묻고 해시만 `.env`에 저장) | 설정하면 노트북 화면이 토큰 대신 **아이디·비밀번호 로그인**을 띄웁니다. 로그인은 12시간 유지(`TOPICFLOW_LOGIN_TTL_H`), 상단 "로그아웃"으로 즉시 끝납니다. `TOPICFLOW_ACCESS_TOKEN`도 함께 있어야 합니다 |
-| `TOPICFLOW_ACCESS_TOKEN` | `python3 -c "import secrets; print(secrets.token_urlsafe(32))"` | 실제 YouTube 데이터·프로필 기능은 이 값이 있을 때만 켜집니다. 노트북 브라우저에 한 번 붙여 넣습니다 (휴대폰은 QR 코드로 참여). 없으면 휴대폰 QR 연결도 꺼집니다 |
+| `CUETUBE_LOGIN_USERNAME`, `CUETUBE_LOGIN_PASSWORD_HASH` | `cd backend && .venv/bin/python -m app.login` (아이디·비밀번호를 묻고 해시만 `.env`에 저장) | 설정하면 노트북 화면이 토큰 대신 **아이디·비밀번호 로그인**을 띄웁니다. 로그인은 12시간 유지(`CUETUBE_LOGIN_TTL_H`), 상단 "로그아웃"으로 즉시 끝납니다. `CUETUBE_ACCESS_TOKEN`도 함께 있어야 합니다 |
+| `CUETUBE_ACCESS_TOKEN` | `python3 -c "import secrets; print(secrets.token_urlsafe(32))"` | 실제 YouTube 데이터·프로필 기능은 이 값이 있을 때만 켜집니다. 노트북 브라우저에 한 번 붙여 넣습니다 (휴대폰은 QR 코드로 참여). 없으면 휴대폰 QR 연결도 꺼집니다 |
 | `STT_DEVICE_INDEX` | 빈 GPU 번호 | 이 서버: `1` |
 | `DIAR_DEVICE_INDEX` | 빈 GPU 번호 | 이 서버: `2` |
 | `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` (시스템) 또는 `http://127.0.0.1:11435` (개인 인스턴스) | 아래 4절 |
-| `YOUTUBE_OAUTH_CLIENT_FILE` | 비워 두면 `topicflow/data/client_secret_*.json` 하나를 자동 사용 | 5절 |
+| `YOUTUBE_OAUTH_CLIENT_FILE` | 비워 두면 `cuetube/data/client_secret_*.json` 하나를 자동 사용 | 5절 |
 
 **GPU 배치 (이 서버)**: GPU 0은 다른 작업과 시스템 Ollama가 쓰고 있어 피합니다. GPU 1 = STT, GPU 2 = 화자 분리
 (+ 여유가 있으면 추천용 개인 LLM). 시작 전에 `nvidia-smi`로 여유 메모리를 확인하세요.
 
 ## 3-1. (선택) Claude로 추천·근거 쓰기
 
-`backend/.env`에 `TOPICFLOW_CLAUDE_API_KEY=...`(또는 `claude_api=...`)를 넣고 서버를 재시작하면, 대시보드 **새 세션** 창의
+`backend/.env`에 `CUETUBE_CLAUDE_API_KEY=...`(또는 `claude_api=...`)를 넣고 서버를 재시작하면, 대시보드 **새 세션** 창의
 "추천·근거를 쓸 모델"에서 고를 수 있습니다. 고른 모델은 그 세션 동안 그대로 쓰이고 다음 새 세션의 기본값이 됩니다. 오늘 쓴
 금액과 하루 한도가 같은 창에 보이고, 한도를 다 쓰면 그날 남은 추천은 자동으로 로컬 모델이 답합니다. 기본은 **로컬
 qwen3:8b**이고, Claude를 고르기 전에는 외부로 아무것도 나가지 않습니다.
-키가 있으면 `TOPICFLOW_ACCESS_TOKEN`도 반드시 있어야 합니다. 토큰 없이 키만 있으면 서버가 시작하지 않고 로그에
-`Not starting: A Claude API key is set but TOPICFLOW_ACCESS_TOKEN is not`이 남습니다 (아무나 Claude 예산을 쓰지 못하게).
+키가 있으면 `CUETUBE_ACCESS_TOKEN`도 반드시 있어야 합니다. 토큰 없이 키만 있으면 서버가 시작하지 않고 로그에
+`Not starting: A Claude API key is set but CUETUBE_ACCESS_TOKEN is not`이 남습니다 (아무나 Claude 예산을 쓰지 못하게).
 
 **프로필 분석**도 따로 고를 수 있습니다: **프로필 → 데이터·분석 → 분석 모델**. Claude를 고르면 다음 분석부터 시청 기록의
 영상 제목·채널 이름·계정 기록이 Anthropic으로 전송되므로 두 사람의 동의를 받은 뒤 쓰세요. 비용은 같은 하루 한도
-(`TOPICFLOW_CLAUDE_DAILY_BUDGET_USD`)에서 나가고, 한도에 닿으면 분석이 멈춥니다(완성된 프로필은 그대로).
+(`CUETUBE_CLAUDE_DAILY_BUDGET_USD`)에서 나가고, 한도에 닿으면 분석이 멈춥니다(완성된 프로필은 그대로).
 
 | 선택 | 추천 1회 + 근거 (측정, 짧은 대화) | 비용 (100만 토큰당 입력 / 출력) |
 |---|---|---|
@@ -74,7 +74,7 @@ qwen3:8b**이고, Claude를 고르기 전에는 외부로 아무것도 나가지
 
 - **보내지는 것:** Claude를 고르면 최근 대화 발화와 추천에 쓰인 관심사 이름(근거에는 채널·아티스트 이름)이 Anthropic으로
   전송됩니다. 음성, 화자 구분, 관심사 프로필 분석은 계속 서버 안에서만 합니다.
-- **하루 한도:** `TOPICFLOW_CLAUDE_DAILY_BUDGET_USD`(기본 $1). 오늘 쓴 금액이 한도에 닿으면 다음 날까지 로컬 모델이 답하고,
+- **하루 한도:** `CUETUBE_CLAUDE_DAILY_BUDGET_USD`(기본 $1). 오늘 쓴 금액이 한도에 닿으면 다음 날까지 로컬 모델이 답하고,
   대시보드에 사용 금액과 이유가 보입니다. Claude 호출이 실패해도 그 라운드는 로컬 모델이 답합니다.
 
 ## 4. (선택) 추천용 개인 LLM 인스턴스
@@ -83,7 +83,7 @@ qwen3:8b**이고, Claude를 고르기 전에는 외부로 아무것도 나가지
 개인 인스턴스를 띄울 수 있습니다. 시스템 서비스는 건드리지 않습니다.
 
 ```bash
-cd ~/projects/termproj/topicflow && scripts/run_llm.sh        # GPU 2, 127.0.0.1:11435, 포그라운드 (Ctrl-C로 종료)
+cd ~/projects/termproj/cuetube && scripts/run_llm.sh        # GPU 2, 127.0.0.1:11435, 포그라운드 (Ctrl-C로 종료)
 # backend/.env: OLLAMA_BASE_URL=http://127.0.0.1:11435
 ```
 
@@ -136,7 +136,7 @@ LLM_MODEL=qwen3:8b LLM_GPU=0,1,2 LLM_PORT=11436 scripts/run_llm.sh   # 분석 �
 
 ## 5. Google OAuth (YouTube 계정 연결)
 
-프로젝트 `postech-404-yeay`의 Google Cloud Console에서 합니다. 클라이언트 JSON은 `topicflow/data/`에 두면 서버가 자동으로
+프로젝트 `postech-404-yeay`의 Google Cloud Console에서 합니다. 클라이언트 JSON은 `cuetube/data/`에 두면 서버가 자동으로
 찾습니다 (git 제외, 권한 600). 비밀 값은 서버만 읽고 브라우저로 보내지 않습니다.
 
 1. **API 및 서비스 → 라이브러리 → "YouTube Data API v3" 사용 설정** (안 하면 연결 후 "API가 사용 설정되어 있지 않아요").
@@ -175,13 +175,36 @@ LLM_MODEL=qwen3:8b LLM_GPU=0,1,2 LLM_PORT=11436 scripts/run_llm.sh   # 분석 �
 # (이미 실행 중인지 먼저 확인: 남의 인스턴스는 끄지 않습니다)
 ss -ltnp | grep -E ':8000|:11435'
 
-cd ~/projects/termproj/topicflow/backend && .venv/bin/python -m app
+cd ~/projects/termproj/cuetube/backend && .venv/bin/python -m app
 # 로그에서 "stt ready ... cuda:1", "diarization ready ... cuda:2" 확인
 ```
 
-- 포트가 이미 쓰이면 다른 포트를 씁니다: `TOPICFLOW_PORT=8001 .venv/bin/python -m app` (아래 터널도 8001로).
+- 포트가 이미 쓰이면 다른 포트를 씁니다: `CUETUBE_PORT=8001 .venv/bin/python -m app` (아래 터널도 8001로).
 - 상태 확인: `curl -s localhost:8000/api/health`
 - 개발 서버(선택): `cd frontend && npm run dev` → http://127.0.0.1:5173 (`/api`와 WebSocket은 8000으로 프록시)
+
+### 6-1. 이름 변경 뒤 처음 업데이트할 때 (TopicFlow → CueTube, 2026-12-17)
+
+코드 폴더가 `topicflow/`에서 `cuetube/`로 바뀌었습니다. `git pull`은 git이 관리하는 파일만 옮기므로, `.env`, `.venv`,
+`.venv-diar`, `backend/data/`(세션 DB·프로필), `data/`(OAuth 클라이언트), `node_modules`, `dist`는 스크립트로 옮깁니다.
+파일 이름만 바꾸고(복사 없음) 덮어쓰지 않습니다. 양쪽에 다 있는 항목은 `topicflow/`에 남기고 목록으로 알려 줍니다.
+
+```bash
+pkill -u "$USER" -f "^.venv/bin/python -m app$"                      # 서버부터 끄기
+cd ~/projects/termproj && git pull --ff-only origin feat/term-refactor
+python3 cuetube/scripts/move_from_topicflow.py --dry-run              # 무엇을 옮길지 보기만
+python3 cuetube/scripts/move_from_topicflow.py                        # 옮기기 (다 옮기면 topicflow/는 사라짐)
+cd cuetube/frontend && npm run build
+cd ../backend && nohup .venv/bin/python -m app > server.log 2>&1 &
+```
+
+- `.env`의 예전 이름(`TOPICFLOW_...`)도 그대로 읽습니다. 둘 다 있으면 새 이름(`CUETUBE_...`)이 이깁니다. 바꾸려면
+  `sed -i 's/^TOPICFLOW_/CUETUBE_/' backend/.env`. `python -m app.login`은 예전 이름의 줄을 새 이름으로 고쳐 씁니다.
+- 세션 DB는 `backend/data/cuetube.db`가 없고 `topicflow.db`만 있으면 `topicflow.db`를 그대로 씁니다(옮기지 않음).
+  `.env`에 `SESSION_DB_PATH`를 적어 두었다면 그 경로를 그대로 씁니다.
+- 브라우저 로그인과 휴대폰 연결은 유지됩니다(예전 저장 이름을 새 이름으로 옮김).
+- 옮긴 venv는 `.venv/bin/python -m ...`으로 실행하면 됩니다. `pip`·`pytest` 같은 bin 스크립트에는 예전 경로가 남아
+  있으니 `.venv/bin/python -m pip`처럼 쓰세요.
 
 ## 7. 노트북·휴대폰 연결
 
@@ -194,8 +217,8 @@ cd ~/projects/termproj/topicflow/backend && .venv/bin/python -m app
 ssh -N -L 8000:127.0.0.1:8000 <user>@<gpu-server>
 ```
 
-Chrome에서 **http://localhost:8000** → 로그인 계정을 설정했다면 아이디·비밀번호로 로그인합니다. 설정하지 않았다면 "접근 토큰 필요" 화면에 `TOPICFLOW_ACCESS_TOKEN` 값을 한 번 붙여 넣습니다
-(VS Code 터미널에서 `grep TOPICFLOW_ACCESS_TOKEN ~/projects/termproj/topicflow/backend/.env`로 확인. 채팅·문서에 붙여 넣지 마세요).
+Chrome에서 **http://localhost:8000** → 로그인 계정을 설정했다면 아이디·비밀번호로 로그인합니다. 설정하지 않았다면 "접근 토큰 필요" 화면에 `CUETUBE_ACCESS_TOKEN` 값을 한 번 붙여 넣습니다
+(VS Code 터미널에서 `grep CUETUBE_ACCESS_TOKEN ~/projects/termproj/cuetube/backend/.env`로 확인. 채팅·문서에 붙여 넣지 마세요).
 
 **휴대폰 (참가자 화면)** — 마이크는 `localhost` 주소에서만 켜집니다.
 
@@ -250,7 +273,7 @@ HTTPS 리버스 프록시나 터널을 쓰려면 먼저 보안 검토와 승인�
 
 ## 8. 세션과 기록
 
-- 세션은 서버 DB(`backend/data/topicflow.db`, 권한 0600, git 제외)에 저장됩니다: 확정 전사, 추천과 그 근거, 세션 기록.
+- 세션은 서버 DB(`backend/data/cuetube.db`, 권한 0600, git 제외)에 저장됩니다: 확정 전사, 추천과 그 근거, 세션 기록.
   원본 음성과 목소리 특징은 저장하지 않습니다.
 - 휴대폰과 대시보드는 항상 서버의 **현재 세션**을 보여 줍니다. 새로고침·재접속·서버 재시작으로 세션이 바뀌지 않고,
   **새 세션** 버튼을 눌렀을 때만 바뀝니다(이전 세션은 끝난 기록으로 남음).
@@ -263,8 +286,8 @@ HTTPS 리버스 프록시나 터널을 쓰려면 먼저 보안 검토와 승인�
 | 증상 | 원인과 해결 |
 |---|---|
 | 휴대폰에서 페이지가 안 열리고 서버 로그에 `Invalid HTTP request received` | 브라우저가 `https://`로 접속함. `http://localhost:8000/#phone`을 직접 입력. 안드로이드 Chrome "항상 보안 연결 사용", Safari "HTTPS 우선" 설정을 끔 |
-| 서버가 바로 꺼지고 로그에 `Not starting: A Claude API key is set but TOPICFLOW_ACCESS_TOKEN is not` | `.env`에 Claude 키만 있고 접근 토큰이 없음. `TOPICFLOW_ACCESS_TOKEN`을 넣거나(§3-1) 키를 지움 |
-| 노트북에 "접근 토큰 필요"가 반복됨 | 6자리 코드가 아니라 `.env`의 `TOPICFLOW_ACCESS_TOKEN` 값을 넣어야 함 |
+| 서버가 바로 꺼지고 로그에 `Not starting: A Claude API key is set but CUETUBE_ACCESS_TOKEN is not` | `.env`에 Claude 키만 있고 접근 토큰이 없음. `CUETUBE_ACCESS_TOKEN`을 넣거나(§3-1) 키를 지움 |
+| 노트북에 "접근 토큰 필요"가 반복됨 | 6자리 코드가 아니라 `.env`의 `CUETUBE_ACCESS_TOKEN` 값을 넣어야 함 |
 | QR을 스캔했는데 페이지가 안 열림 | 휴대폰의 `adb reverse tcp:8000 tcp:8000`(또는 SSH 앱 포워딩)이 꺼져 있음. 켠 뒤 다시 스캔 |
 | 선을 뽑았더니 휴대폰 화면이 끊김 | `adb reverse`를 USB 연결 위에서 걸었음. `adb connect <휴대폰 IP>:5555` 후 선을 뺀 상태에서 `adb reverse tcp:8000 tcp:8000`을 다시 |
 | `adb connect`가 `failed to connect` / `unable to connect` | 휴대폰이 재부팅됐거나 다른 Wi-Fi. 같은 Wi-Fi인지 확인하고 USB로 다시 꽂아 `adb tcpip 5555`부터. 학교·공용 Wi-Fi는 기기끼리 통신을 막을 수 있음 → 노트북 핫스팟에 휴대폰을 연결 |

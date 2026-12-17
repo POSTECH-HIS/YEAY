@@ -1,4 +1,6 @@
-# YEAY · TopicFlow
+# YEAY · CueTube
+
+(2026-12-17까지의 이름은 TopicFlow였습니다. 이전 설치를 업데이트할 때는 [`docs/SETUP.md`](docs/SETUP.md) 6-1절.)
 
 **두 사람의 YouTube 관심사 + 실시간 대화 맥락 → 개인화된 대화 주제 추천.**
 CSED404 Mobile & Ubiquitous Computing 텀프로젝트입니다.
@@ -15,12 +17,12 @@ CSED404 Mobile & Ubiquitous Computing 텀프로젝트입니다.
 | 관심사 확인 | 각자 추론된 관심사마다 **맞아요 / 아니에요 / 잘 모르겠어요** (+ **숨기기**) — 저장되고 언제든 바꿀 수 있으며, "아니에요"·숨긴 관심사는 추천에 쓰지 않음. 분석·수정마다 새 프로필 버전(이전 버전 보존), 추천마다 사용한 버전 기록 |
 | 실시간 대화 | 휴대폰 마이크 → 실시간 STT(faster-whisper) → 자동 화자 분리(Streaming Sortformer) → A / B / 확인 불가(U) |
 | 추천 | 대화 맥락 기반 + 두 사람의 관심사 중 지금 대화와 연결되는 것만 사용, 카드마다 근거(대화 발화·관심사·출처) 추적, 실시간 갱신 |
-| 휴대폰 `#phone` | 대시보드의 **QR 코드를 스캔**해 그 세션 하나에만 참여 → **대화**(시작/일시정지, 현재 주제, 추천 카드 최대 3개와 "왜?", 카드마다 "이 얘기 했어요 / 넘길게요") · **기록**(그 세션). 운영자 화면·다른 세션·프로필은 서버가 막음 |
-| 대시보드 `#operator` | **프로필**(데이터·분석: Takeout·YouTube 연결 → 관심사 확인 → **관심사 지도**: 분류별 구역·관심사별 칸·실제 재생 기록 점·확대·검색 → 버전) · **진행**(개요·**📱 휴대폰 연결**(QR)·실시간 전사·주제 흐름·추천) · **기록** · **기기** (주소 `#operator`는 진행 탭을 엽니다) |
+| 휴대폰 `#phone` | 대시보드의 **QR 코드를 스캔**해 그 세션 하나에만 참여 → **대화**(시작/일시정지, 현재 주제, 추천 카드 최대 3개와 한 줄 이유·"왜?", 카드마다 "이 얘기 했어요 / 넘길게요") · **기록**(그 세션). 운영자 화면·다른 세션·프로필은 서버가 막음 |
+| 대시보드 `#operator` | **프로필**(데이터·분석: Takeout·YouTube 연결 → 관심사 확인 → **관심사 지도**: 분류별 구역·관심사별 칸·실제 재생 기록 점·확대·검색 → 버전) · **진행**(**참가자 화면**: 지금 주제와 카드만 / **운영자 화면**: 개요·**📱 휴대폰 연결**(QR)·실시간 전사·주제 흐름·추천) · **기록** · **기기** (주소 `#operator`는 진행 탭을 엽니다) |
 | 세션 | 서버 DB에 영구 저장. 휴대폰과 대시보드가 같은 현재 세션을 실시간 공유하고, 새로고침·재접속·서버 재시작 뒤에도 그대로. 새 세션은 직접 만들 때만 |
 
 모든 음성 인식·화자 분리·언어 모델 추론은 연구실 GPU 서버 안에서만 실행됩니다. 원본 음성과 목소리 특징은 저장하지
-않습니다. 확정된 전사와 추천은 서버의 비공개 DB(`backend/data/topicflow.db`)에만 저장되고 세션별로 삭제할 수 있습니다.
+않습니다. 확정된 전사와 추천은 서버의 비공개 DB(`backend/data/cuetube.db`)에만 저장되고 세션별로 삭제할 수 있습니다.
 
 ## 빠른 실행
 
@@ -28,7 +30,7 @@ CSED404 Mobile & Ubiquitous Computing 텀프로젝트입니다.
 
 ```bash
 # 서버
-cd ~/projects/termproj/topicflow/frontend && npm run build
+cd ~/projects/termproj/cuetube/frontend && npm run build
 cd ../backend && .venv/bin/python -m app            # 127.0.0.1:8000
 
 # 노트북
@@ -53,7 +55,7 @@ adb reverse tcp:8000 tcp:8000                        # → 대시보드 '📱 �
 ## 저장소 구조
 
 ```
-topicflow/
+cuetube/
 ├── backend/app/     FastAPI: chat(공유 세션) · topics(추천·근거) · profiler(관심사 추론) · usermodel·profile(관심사 프로필) · youtube(OAuth) · voice(음성)
 ├── backend/diar/    화자 분리 워커 (backend/.venv-diar)
 ├── backend/tests/   단위 테스트 + 통합 테스트(-m integration: 실제 모델·GPU)

@@ -6,7 +6,7 @@ How to verify the system, what was run, and what is not verified. Labels: **auto
 ## 1. How to run
 
 ```bash
-cd ~/projects/termproj/topicflow/backend
+cd ~/projects/termproj/cuetube/backend
 .venv/bin/python -m pytest                                   # unit tests (mocked LLM / STT / diarization)
 .venv/bin/python -m pytest -m integration -s                 # real Ollama + GPU STT + GPU diarization (read the cards)
 PROFILE_OLLAMA_BASE_URL=http://127.0.0.1:11435 .venv/bin/python -m pytest -m integration -s -k interest_profiler
@@ -14,7 +14,7 @@ PROFILE_OLLAMA_BASE_URL=http://127.0.0.1:11435 .venv/bin/python -m pytest -m int
 .venv/bin/python ../scripts/term_golden.py replay --out DIR  # recommendation path: byte-identical prompts + outputs
 .venv/bin/python -m app.voice.term_eval data/diar_eval/ko_conv_1.wav --base http://127.0.0.1:8001 \
     --bind A=profile:<slot id> --bind B=profile:<slot id>    # real audio end to end on a running server
-TOPICFLOW_TOKEN=... .venv/bin/python ../scripts/bench_live.py --token-env TOPICFLOW_TOKEN \
+CUETUBE_TOKEN=... .venv/bin/python ../scripts/bench_live.py --token-env CUETUBE_TOKEN \
     --url ws://localhost:8001/api/voice/ws data/diar_eval/ko_conv_2.wav   # voice pipeline latency + resources
 .venv/bin/python ../scripts/profile_eval.py build --takeout "<시청 기록.html>" --out DIR/s1.json --cache DIR/cache
 .venv/bin/python ../scripts/profile_eval.py score DIR/*.json   # profile quality, counts only (DIR private, delete after)
@@ -34,7 +34,7 @@ cd ../frontend && npm test && npx tsc -b && npm run lint && npm run build && npm
 * Evaluation audio (`ko_conv_1..4`: Zeroth-Korean read speech, two real speakers per file, arranged as 3-minute
   conversations; public CC BY 4.0) is fetched by `scripts/fetch_diar_eval.py` / `scripts/fetch_voice_fixtures.py` into
   git-ignored folders. Nothing recorded from people in this project.
-* Use a test server on another port (`TOPICFLOW_PORT=8001`) for real-stack checks; a second full stack does not fit
+* Use a test server on another port (`CUETUBE_PORT=8001`) for real-stack checks; a second full stack does not fit
   next to a running one on GPU 1/2 of this server.
 
 ## 2. Test inventory
@@ -128,6 +128,20 @@ pre-existing warning. Screens at 1440 px and 390 px, light and dark, overview + 
 
 Backend and golden replay unchanged by this round (no backend file changed).
 
+## 3r. Results of the 2026-12-17 round (foreign letters, one-line reasons, people's view, rename to CueTube)
+
+Commits `0ad7ab2` (foreign letters), `6a7f0d6` (people's view, one-line reasons), then the rename and these docs.
+
+| Check | Result | Label |
+|---|---|---|
+| Foreign letters (`tests/test_recommendation.py::test_any_script_other_than_hangul_or_latin_is_rejected`): Cyrillic, CJK, Thai, kana, Greek rejected by `clean_topic` and `format_ok`; Hangul + Latin + digits + jamo + accented Latin kept; the card "여행지에서 러ня" is dropped and the next one shown | passed | automated |
+| Golden (`golden7`, recorded 2026-12-14 at `3dab7c5`) replayed after the fix | the one round that showed "여행지에서 러ня" (turn 8) now rejects it (`format`) and shows "오사카 여행 준비" / "사진 찍는 팁"; from there the prompts list other earlier suggestions, so 3 later exchanges are not in the recording (misses → those rounds fail as `llm_unavailable` in the replay). Everything before that round is identical (ids shift by one where the sections are numbered). Explained difference, not re-recorded | real data replay |
+| Golden after the rename, against the replay just before it | identical except wall-clock timestamps in `progress` (ignored by the comparison) | real data replay |
+| One-line reasons (`termModel.test.ts`): conversation (quoted turn, trimmed), both share, two interests meet, word just said + interest, private interest never named, lull | 77 passed (with the rename tests); tsc, lint (1 existing warning), build | automated |
+| Rename compatibility: `TOPICFLOW_*` still configures the server and `CUETUBE_*` wins (`test_login.py`); `app.login` rewrites an old line under the new name; `topicflow.db` used while no `cuetube.db` exists; `scripts/move_from_topicflow.py` moves untracked files (`.env`, a venv with its symlink, data, node_modules), never overwrites, deletes only caches and empty folders, dry run changes nothing (`test_rename_move.py`); a browser token under `topicflow.*` moves to `cuetube.*` (`auth.test.ts`) | backend 475 passed (18 deselected) | automated |
+| Screens: headless Chromium on a `:8001` test server started **with the old names** (`TOPICFLOW_PORT`, `TOPICFLOW_ACCESS_TOKEN`; synthetic personas, stand-in model, `VOICE_ENABLED=false`) and a browser holding only `topicflow.access_token` | server on 8001 with auth (401 without token); the browser stayed signed in and now holds only `cuetube.access_token`; page title "CueTube"; 진행 opens on 참가자 화면 (current topic + 3 cards with reasons, no side panel, transcript or round steps), 운영자 화면 shows everything and is remembered after a reload; phone cards show the reason line; 390 px no overflow; no page errors. Test server, its DB, profiles and token deleted | manual (headless, synthetic) |
+| The move script on the user's `:8000` checkout; real people looking at the people's view | not verified (the user runs the update, SETUP.md §6-1) | not verified |
+
 ## 3q. Results of the 2026-12-14 midterm-feedback round (items 1–4 the user approved)
 
 What changed (ARCHITECTURE §4 steps 4, 5, 8, 9 and §8): the phone's card display chosen with the session (주제 카드 /
@@ -199,7 +213,7 @@ screen gets one fallback card without a model call (`topics/fallback.py`), and e
   the charge or the failure. Tests: a call that could pass the cap does not start (local fallback); 4 parallel calls
   against a cap of 2 worst cases start only 2; a failed call gives its reservation back; the profile build's parallel
   calls reserve too. The 4 new tests fail on the previous commit. **Automatically tested** (fakes); no real Claude call.
-* **Profile-build cap** (`0e42078`, item b): `TOPICFLOW_CLAUDE_PROFILE_MAX_TOKENS` (default 8192, 1024–64000; was a
+* **Profile-build cap** (`0e42078`, item b): `CUETUBE_CLAUDE_PROFILE_MAX_TOKENS` (default 8192, 1024–64000; was a
   fixed 16,000). Sized from the longest measured answer (25-interest whole-track list, ~7.2k characters / ~4.1k qwen
   tokens, §3). An answer cut at the cap (`stop_reason` max_tokens) fails as `OutputCapped`; when even the smallest call
   is cut the job ends `output_capped` and the stored model and its versions are unchanged (tested). **Automatically
@@ -321,7 +335,7 @@ Korean turns), in-process or on scratch copies; no test server was needed, nothi
 | `npm audit` | 0 | automated |
 | Login rate limit under parallel requests (`7ec8139`) | before: 25 parallel wrong logins all reached the password check (the attempt was recorded after it); now an attempt is reserved first: 10 checks, 10 × 401, 15 × 429; a success gives its attempt back | automated (`test_login.py`, fails on the old code) |
 | Claude spend ledger (`6e27d7b`) | `SpendLedger.add` was read-modify-write without a lock: parallel charges could be lost (test: 4 threads × 20 charges); now locked | automated (fails on the old code) |
-| Non-finite settings (`6e27d7b`) | `TOPICFLOW_CLAUDE_DAILY_BUDGET_USD=nan` disabled the budget check (every comparison false); `config._float` now refuses nan / inf | automated |
+| Non-finite settings (`6e27d7b`) | `CUETUBE_CLAUDE_DAILY_BUDGET_USD=nan` disabled the budget check (every comparison false); `config._float` now refuses nan / inf | automated |
 | Logs, mobile-token route walk, scrypt + constant-time compare, erase completeness, frontend auth | no finding | review (read-only) |
 
 **Recommendation quality on real model output:**
@@ -894,7 +908,7 @@ GPU and the rest on the CPU); recommendations unchanged on the system Ollama `qw
 | Frontend | 42 tests; `tsc -b` clean; lint 1 pre-existing warning; build JS 313.7 kB (gzip 97.1 kB) | automated |
 | Real audio end to end (`term_eval --keep`, ko_conv_1, test server `:8001` with its own database) | 20 turns, named 19/19, overlap 1/1 U, CER 0.112, STT final 580 / 806 ms, 10 rounds applied, recommendation median 15.1 s (max 20.0 s) — same as before the refactor | real stack |
 | Recovery after a **real backend restart** (process stopped and started on the same database) | same active session; transcript, cards (incl. one from B's interest), current topic identical; version 11 → 11 (never back); live status `paused` (not "recording"); reconnect with the last version gets nothing stale; paired device token still accepted, also by the voice socket; history: evaluation sessions 20 turns, unique segment ids with start/end ms, recommendations with model versions, events created → participant → recording → ended | real stack, scripted |
-| Database files | dir 0700; `topicflow.db`, `-wal`, `-shm` 0600 | real stack |
+| Database files | dir 0700; `cuetube.db`, `-wal`, `-shm` 0600 | real stack |
 | Test server logs | no transcript text (no Korean in logs); only warnings were the empty-session diarization error, now fixed | real stack |
 
 What is kept and what restarts:
@@ -977,8 +991,8 @@ pre-cleanup code, files 1–4, published in the archived evaluation notes):
 
 **Real Google OAuth + revocation** (dedicated Google test account, never a participant's without their consent):
 1. Google Cloud console → OAuth consent screen: the account is listed under *Test users*; scope list shows only
-   `.../auth/youtube.readonly`; the client file is in `topicflow/data/` (or `YOUTUBE_OAUTH_CLIENT_FILE`).
-2. Test server: `TOPICFLOW_PORT=8000` is the redirect registered by default (`YOUTUBE_OAUTH_REDIRECT_URI`); use a
+   `.../auth/youtube.readonly`; the client file is in `cuetube/data/` (or `YOUTUBE_OAUTH_CLIENT_FILE`).
+2. Test server: `CUETUBE_PORT=8000` is the redirect registered by default (`YOUTUBE_OAUTH_REDIRECT_URI`); use a
    separate `PROFILE_DIR` / `SESSION_DB_PATH`. Laptop: `ssh -L 8000:127.0.0.1:8000 <server>`.
 3. Dashboard → 프로필 → "YouTube 계정 연결" → the consent screen must list only "YouTube 계정 보기" (read-only). Approve.
 4. Back in the app: "YouTube 연결됨", counts of subscriptions / likes / playlist items; `ls -l <slot>/youtube_oauth.json`
@@ -1027,15 +1041,17 @@ forwarding; the server is never exposed):
 * Card answers (talked / skip) are collected, but no two-person study has been run yet.
 * Midterm-feedback round (§3q): the common-interest slot only helps when the model wrote a candidate on the common
   interest; when it writes none, `COMMON_RULES` asks for one but nothing forces it. The fallback card appears only when
-  the screen is empty in a lull (old cards stay otherwise). Topics in the context-only condition can still carry stray
-  foreign letters inside a Hangul topic ("여행지에서 러ня", seen in both golden recordings; `rank.format_ok` checks Hangul
-  presence and length only): not changed in this round.
+  the screen is empty in a lull (old cards stay otherwise). The stray foreign letters in topics ("여행지에서 러ня") are
+  fixed (§3r).
+* Rename (§3r): a venv moved by `scripts/move_from_topicflow.py` keeps the old path in its bin/ scripts (`pip`, `pytest`
+  shebangs) and in `pyvenv.cfg`'s `command` line; `.venv/bin/python -m ...` works. The data format marker
+  `topicflow-youtube-extract` in old extract files (retired import, test fixtures) keeps its old name on purpose.
 * Optional Claude (§3h): the running server picks up the key and the SDK only after a restart; the spend ledger uses the
   server's local date and prices from 2026-11 (update `app/llm_router.CHOICES` if prices change). Every call reserves the
   most it can cost before it starts (§3o), so parallel calls cannot pass the daily cap; the reservation is pessimistic
   (prompt ≤ 2 tokens per character, full `max_tokens` out), so near the cap calls fall back to the local model a little
   early. Answers over the removed list / string limits are cut to them (§3l), not rejected; strings are cut at a word
-  boundary (§3m). Profile-build answers have their own cap, `TOPICFLOW_CLAUDE_PROFILE_MAX_TOKENS` (8192; §3o). Checked
+  boundary (§3m). Profile-build answers have their own cap, `CUETUBE_CLAUDE_PROFILE_MAX_TOKENS` (8192; §3o). Checked
   with real Claude Haiku calls (§3l, §3m); the reservation and the profile cap only with fakes.
   The SDK retries a failed attempt itself (suggestions 1 retry, profile build 2) and only the final answer is charged:
   an attempt that timed out after Anthropic finished it may be billed without reaching the ledger, so the real spend can
@@ -1057,7 +1073,7 @@ forwarding; the server is never exposed):
   character per line, and the conversation flow is a readable list. Headless Chromium at 1440×900, 1100×800 and 390×844 on a
   `:8001` test server with typed synthetic turns; the events stream was answered with that session's state plus an attached
   voice link (no microphone there). Checked: no horizontal overflow, no page errors, no raw reason codes. Screenshots read.
-* A Claude key without `TOPICFLOW_ACCESS_TOKEN` stops `python -m app` before it binds (exit code 2, one log line):
+* A Claude key without `CUETUBE_ACCESS_TOKEN` stops `python -m app` before it binds (exit code 2, one log line):
   review finding L2, user decision 2026-12-13; test `test_a_claude_key_without_authentication_refuses_to_start`
   (fails on the previous commit). CLAUDE.md's security section now says what authentication exists.
 * In-memory copies of interest names (cached meaning pairs, embedded texts) are dropped when a profile or its data is
@@ -1098,6 +1114,6 @@ forwarding; the server is never exposed):
   Pydantic models, but responses built as plain dicts - usermodel state, jobs, devices, universe - are not checked); the retired-pipeline
   confidence formula stays for old models and the test personas; `profile/` · `usermodel/` · `profiler/` have similar
   names for different jobs (slots · profile contract and service · inference engine); this file keeps every round's results, so it is long.
-* An untracked, git-ignored virtualenv `topicflow/frontend/backend/.venv` (17 MB, dated 2026-10-14, origin unknown) is not
+* An untracked, git-ignored virtualenv `cuetube/frontend/backend/.venv` (17 MB, dated 2026-10-14, origin unknown) is not
   used by anything; it can be deleted by hand (not deleted here: deleting needs the user's approval).
 
