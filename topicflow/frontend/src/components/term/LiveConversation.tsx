@@ -1,4 +1,7 @@
-// Dashboard 진행 → live conversation: automatic transcript, topic flow, current suggestions.
+// Dashboard 진행 → live conversation, in two views (midterm feedback 2026-12-17: one screen held the topic, suggestions,
+// flow, transcript, participants, status and model, too much for the two people looking at it):
+//   참가자 화면  what the people need while they talk: the current topic and the cards, each with one short reason
+//   운영자 화면  everything: round steps and times, the detailed reasons, topic flow, transcript, diagnostics
 
 import { useEffect, useRef, useState } from 'react'
 import type { RoundProgress, SharedSession } from '../../api/client'
@@ -36,6 +39,44 @@ function RoundPipeline({ p }: { p: RoundProgress | null }) {
   )
 }
 
+export type LiveView = 'people' | 'operator'
+
+function CurrentTopic({ s }: { s: SharedSession }) {
+  const topic = s.context?.current_topic ?? s.current_topic
+  return (
+    <section className="now" aria-labelledby="now-title">
+      <p id="now-title" className="now__label"><B ko="지금 대화 주제" en="Current topic" /></p>
+      <p className={`now__topic ${topic ? '' : 'is-empty'}`}>{topic ?? <Tx>{bi('아직 정해지지 않았어요', 'Not decided yet')}</Tx>}</p>
+    </section>
+  )
+}
+
+/** The people's view: the current topic and the cards with one short reason each. Nothing to operate. */
+export function LivePeople({ s }: { s: SharedSession }) {
+  const tags = personTags(s.participants)
+  return (
+    <div className="live__main live__main--people">
+      <CurrentTopic s={s} />
+      <section className="recs recs--people" aria-labelledby="recs-title">
+        <h3 id="recs-title"><B ko="이런 이야기는 어때요?" en="How about these?" /> {s.generating && <span className="chip chip--live"><B ko="고르는 중" en="Picking" inline /></span>}</h3>
+        {s.suggestions.length ? (
+          <ol className="recs__list">
+            {s.suggestions.map((x) => {
+              const c = cardView(x, tags)
+              return (
+                <li key={c.id ?? c.topic} className={`rec rec--${c.common ? 'common' : c.owner ?? 'conv'}`}>
+                  <b className="rec__topic">{c.topic}</b>
+                  <p className="rec__brief"><Tx>{c.brief}</Tx></p>
+                </li>
+              )
+            })}
+          </ol>
+        ) : <p className="empty-line"><Tx>{s.recommendation?.message ? serverText(s.recommendation.message) : bi('대화가 조금 이어지면 이야깃거리가 나타나요.', 'Topics appear once you talk a little.')}</Tx></p>}
+      </section>
+    </div>
+  )
+}
+
 export function Live({ s }: { s: SharedSession }) {
   const bottom = useRef<HTMLLIElement | null>(null)
   const count = s.turns.length
@@ -59,6 +100,7 @@ export function Live({ s }: { s: SharedSession }) {
                 <li key={c.id ?? c.topic} className={`rec rec--${c.common ? 'common' : c.owner ?? 'conv'}`}>
                   <div className="rec__top"><b>{c.topic}</b><span className="rec__owner"><Tx inline>{c.ownerLabel}</Tx></span>
                     {c.feedback && <span className="chip"><Tx inline>{c.feedback === 'talked' ? bi('얘기함', 'Talked') : bi('넘김', 'Skipped')}</Tx></span>}</div>
+                  <p className="rec__brief"><Tx>{c.brief}</Tx></p>
                   <p><Tx>{c.explanation}</Tx></p>
                   <Why why={c.why} compact />
                 </li>

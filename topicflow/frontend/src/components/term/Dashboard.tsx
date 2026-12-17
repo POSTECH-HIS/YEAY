@@ -8,7 +8,7 @@
 // It follows the server's active session: a reload never changes the session; only "새 세션" does.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { accessToken, api, errorMessage, logout, type Health, type NewSessionSetup, type SharedOptions } from '../../api/client'
+import { accessToken, api, stored, errorMessage, logout, type Health, type NewSessionSetup, type SharedOptions } from '../../api/client'
 import { useActiveSession } from '../../hooks/useActiveSession'
 import { useSharedSession } from '../../hooks/useSharedSession'
 import { initialPair, oauthResultMessage, termHash, type TermRoute } from '../../term/model'
@@ -19,9 +19,11 @@ import { SessionDetail, SessionList } from './SessionHistory'
 import { B, Tx } from '../Tx'
 import { bi, koOf, parts, plain, serverText } from '../../i18n'
 import { SessionBar, Participants, SystemStatus, Study } from './Overview'
-import { Live } from './LiveConversation'
+import { Live, LivePeople, type LiveView } from './LiveConversation'
 import { Devices } from './DevicesPanel'
 import { NewSessionPair } from './NewSessionPair'
+
+const liveViewPref = stored('cuetube.live_view')
 
 export function Dashboard({ route, go, health }: { route: TermRoute; go: (h: string) => void; health: Health | null }) {
   const active = useActiveSession()
@@ -41,6 +43,9 @@ export function Dashboard({ route, go, health }: { route: TermRoute; go: (h: str
 
   const [dialog, ask] = useConfirm()
   const [qr, setQr] = useState(false)
+  // 진행 opens on the people's view; the operator view (everything) is one click away and remembered in this browser
+  const [view, setView] = useState<LiveView>(() => (liveViewPref.get() === 'operator' ? 'operator' : 'people'))
+  const pickView = (v: LiveView) => { setView(v); liveViewPref.set(v) }
   const closeQr = useCallback(() => setQr(false), [])
   const [note, setNote] = useState<string | null>(null)
   const revoke = async (d: { id: string; label: string }) => {
@@ -123,9 +128,10 @@ export function Dashboard({ route, go, health }: { route: TermRoute; go: (h: str
 
       {tab === 'live' && (!sid ? noSession : !s ? <div className="skeleton" aria-busy="true" /> : (
         <main className="op op--live">
-          <SessionBar s={s} sh={sh} creating={active.creating} onPhone={() => setQr(true)} onNew={() => void newSession()} onEnd={() => void endSession()} />
+          <SessionBar s={s} sh={sh} creating={active.creating} onPhone={() => setQr(true)} onNew={() => void newSession()} onEnd={() => void endSession()}
+            view={view} onView={pickView} />
           {qr && <MobileConnectModal sessionId={s.session_id} phones={s.mobile ?? []} onClose={closeQr} />}
-          <div className="live">
+          {view === 'people' ? <div className="live live--people"><LivePeople s={s} /></div> : <div className="live">
             <Live s={s} />
             <aside className="live__side">
               <Participants s={s} sh={sh} options={options} />
@@ -136,7 +142,7 @@ export function Dashboard({ route, go, health }: { route: TermRoute; go: (h: str
                 <ConnectedPhones phones={s.mobile ?? []} onRevoke={(d) => void revoke(d)} />
               </section>
             </aside>
-          </div>
+          </div>}
         </main>
       ))}
 

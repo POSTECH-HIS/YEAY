@@ -3,7 +3,7 @@
 // (never in the URL).
 
 /** A value kept in this browser's localStorage (null when storage is unavailable). */
-function stored(key: string) {
+export function stored(key: string) {
   return {
     get(): string | null {
       try {

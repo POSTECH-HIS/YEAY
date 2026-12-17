@@ -8,6 +8,7 @@ import { LIVE_STATUS_LABEL, personName, personNames, unassignedVoices } from '..
 import { B, Tx } from '../Tx'
 import { bi, parts, plain, serverText, usd } from '../../i18n'
 import { YouTubeConnect } from '../profile/YouTubeConnect'
+import type { LiveView } from './LiveConversation'
 
 export type Shared = ReturnType<typeof useSharedSession>
 
@@ -31,8 +32,11 @@ function SourcePicker({ speaker, options, value, onPick, disabled }: {
   )
 }
 
-export function SessionBar({ s, sh, onPhone, onNew, onEnd, creating }: {
+const VIEWS: [LiveView, string, string][] = [['people', '참가자 화면', 'People'], ['operator', '운영자 화면', 'Operator']]
+
+export function SessionBar({ s, sh, onPhone, onNew, onEnd, creating, view, onView }: {
   s: SharedSession; sh: Shared; onPhone: () => void; onNew: () => void; onEnd: () => void; creating: boolean
+  view: LiveView; onView: (v: LiveView) => void
 }) {
   return (
     <section className="sbar" aria-label={plain(bi('세션', 'Session'))}>
@@ -47,6 +51,11 @@ export function SessionBar({ s, sh, onPhone, onNew, onEnd, creating }: {
               + (sh.connection !== 'live' ? ` · screen link ${sh.connection === 'reconnecting' ? 'reconnecting' : sh.connection}` : ''),
           )}</Tx>
         </span>
+      </div>
+      <div className="seg sbar__view" role="group" aria-label={plain(bi('화면', 'View'))}>
+        {VIEWS.map(([v, ko, en]) => (
+          <button key={v} type="button" className={view === v ? 'is-on' : ''} aria-pressed={view === v} onClick={() => onView(v)}><B ko={ko} en={en} inline /></button>
+        ))}
       </div>
       <div className="sbar__actions">
         <button type="button" className="btn btn--primary" disabled={s.status !== 'active'} onClick={onPhone}><B ko="휴대폰 연결" en="Connect phone" /></button>

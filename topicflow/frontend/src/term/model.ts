@@ -110,6 +110,7 @@ export interface CardView {
   ownerLabel: string
   sourceKind: DataSourceKind | null
   explanation: string
+  brief: string // one short line under the topic: why this card is here (midterm feedback 2026-12-17)
   turns: { n: number; speaker: Speaker; text: string }[]
   partner: string | null // "B에게도 '여행'" when both people connect
   common: boolean // built on an interest both people share (shown as "공통 관심사"; the phone's notice mode alerts on it)
@@ -149,6 +150,7 @@ export function cardView(s: Suggestion, tags?: Partial<Record<Speaker, string>>)
     topic: s.topic,
     owner,
     ownerLabel,
+    brief: briefReason(s, owner, other), // letters only: a long profile name would fill the line
     sourceKind: it?.data_source ?? null,
     explanation: s.explanation ?? bi('지금 대화에서 이어지는 주제예요.', 'Follows from the current conversation.'),
     turns: p?.verified.conversation ?? [],
@@ -160,6 +162,44 @@ export function cardView(s: Suggestion, tags?: Partial<Record<Speaker, string>>)
     why: s.rationale ?? null,
     feedback: s.feedback ?? null,
   }
+}
+
+const quote = (text: string, max = 16) => {
+  const t = text.replace(/[\s.,!?~…。]+$/u, '').trim()
+  return t.length > max ? `${t.slice(0, max).trimEnd()}…` : t
+}
+
+/** One short line saying why a card is on the screen, built from what code verified (provenance), so it shows at once:
+ *  the detailed reason ("왜?") comes from a second model call later. A private interest is never named. */
+export function briefReason(s: Suggestion, who: Speaker | null, other: Speaker): string {
+  const it = s.provenance?.verified.interest ?? null
+  const pl = it?.partner_link ?? null
+  const name = it?.name ?? null
+  if (s.source === 'fallback') {
+    if (!it || !name) return bi('대화가 잠시 멈춰서, 누구나 이야기하기 편한 주제', 'The talk paused: an easy topic for anyone')
+    return pl?.kind === 'same'
+      ? bi(`대화가 잠시 멈춰서, 두 사람 모두 관심 있는 '${name}'`, `The talk paused: '${name}', which you both like`)
+      : bi(`대화가 잠시 멈춰서, ${who}의 관심사 '${name}'`, `The talk paused: ${who}'s interest '${name}'`)
+  }
+  if (it) {
+    if (it.redacted || !name) return bi(`${who}의 비공개 관심사가 지금 대화와 이어져요`, `${who}'s private interest links to the talk`)
+    if (pl?.kind === 'same') return bi(`두 사람 모두 '${name}'에 관심이 있어요`, `You both like '${name}'`)
+    if (pl?.partner_interest) {
+      return bi(`${who}의 '${name}', ${other}의 '${pl.partner_interest}' 관심사가 이어져요`, `${who}'s '${name}' meets ${other}'s '${pl.partner_interest}'`)
+    }
+    if (pl) return bi(`두 사람의 관심사가 이어지는 '${name}'`, `'${name}' links both people's interests`)
+    const term = it.connection.matched_terms[0]
+    if (term) return bi(`방금 나온 '${term}' · ${who}의 관심사 '${name}'`, `'${term}' just came up · ${who}'s interest '${name}'`)
+    if (it.connection.type === 'none') return bi(`${who}의 관심사 '${name}'에서 골랐어요`, `Picked from ${who}'s interest '${name}'`)
+    return bi(`지금 대화와 이어지는 ${who}의 관심사 '${name}'`, `${who}'s interest '${name}', close to the talk`)
+  }
+  const turns = s.provenance?.verified.conversation ?? []
+  const last = turns.length ? turns.reduce((a, b) => (b.n > a.n ? b : a)) : null
+  if (!last) return bi('지금 대화에서 이어지는 주제', 'Follows from the current talk')
+  const q = quote(last.text)
+  return s.type === 'deepening' ? bi(`방금 나온 "${q}" 이야기를 더 깊게`, `Going deeper into "${q}"`)
+    : s.type === 'transition' ? bi(`"${q}" 이야기에서 자연스럽게 넘어가기`, `A natural next step from "${q}"`)
+      : bi(`방금 나온 "${q}" 이야기에서 이어져요`, `Follows from "${q}"`)
 }
 
 /** Cards in a stable order: cards still recommended keep their place, new ones go to the end (max 3), so a new round

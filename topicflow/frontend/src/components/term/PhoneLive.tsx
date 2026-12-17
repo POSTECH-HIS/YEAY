@@ -1,5 +1,6 @@
 // Phone 대화: the joined session — start / pause listening, voice enrollment, the current topic, at most three
-// suggestion cards with the people's answers, and the "왜?" sheet.
+// suggestion cards (each with a one-line reason, except in the keywords display) with the people's answers, and the
+// "왜?" sheet.
 
 import { useEffect, useState } from 'react'
 import { api, deviceToken, type CardFeedback, type Health, type Speaker } from '../../api/client'
@@ -199,9 +200,12 @@ export function LiveConversation({ sessionId, health, label }: { sessionId: stri
                 <li key={c.id ?? c.topic} className={`ph-card ${c.common ? 'ph-card--common' : c.owner ? `ph-card--${c.owner}` : 'ph-card--conv'} ${fresh.has(c.id ?? c.topic) ? 'is-new' : ''}`}>
                   <span className="ph-card__topic">{c.topic}</span>
                   {display !== 'keywords' && (
-                    <span className="ph-card__meta">
-                      <span className="chip"><Tx inline>{c.ownerLabel}</Tx></span>
-                    </span>
+                    <>
+                      <span className="ph-card__brief"><Tx inline>{c.brief}</Tx></span>
+                      <span className="ph-card__meta">
+                        <span className="chip"><Tx inline>{c.ownerLabel}</Tx></span>
+                      </span>
+                    </>
                   )}
                   <button type="button" className="ph-card__why" onClick={() => setWhy(c)} aria-label={plain(bi(`'${c.topic}'를 추천한 이유`, `Why '${c.topic}'`))}><B ko="왜?" en="Why?" /></button>
                   {c.id && s.status === 'active' && (

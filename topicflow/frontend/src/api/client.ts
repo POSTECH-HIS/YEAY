@@ -4,7 +4,7 @@ import { authHeaders, reportUnauthorized } from './auth'
 import type { GoogleRevocation } from './revocation'
 import { bi, serverText } from '../i18n.ts'
 
-export { accessToken, deviceToken, login, logout, needsTokenGate, onUnauthorized } from './auth'
+export { accessToken, deviceToken, login, logout, needsTokenGate, onUnauthorized, stored } from './auth'
 
 export type Speaker = 'A' | 'B'
 export type TurnSource = 'text' | 'asr' // 'asr': voice turns from the phone (chat/voice_bridge.py)

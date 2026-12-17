@@ -1058,3 +1058,18 @@ code, .tbl td, .pf-stat__v, .tr__meta, .rec__owner, .sbar__meta, .uv__chip b, .p
 .pipe__step.is-waiting, .pipe__step.is-skipped { opacity: 0.6; }
 @keyframes pipe-pulse { 50% { opacity: 0.3; } }
 .pipe__total { margin: 8px 0 0; font-weight: 700; }
+
+/* 진행: people's view / operator view (midterm feedback 2026-12-17) and the one-line reason under each card */
+.sbar__view { display: inline-flex; border: 1.5px solid var(--text); }
+.sbar__view button { padding: 6px 12px; border: 0; background: var(--surface); color: var(--text); font: inherit; font-size: var(--t-sm); font-weight: 700; cursor: pointer; }
+.sbar__view button + button { border-left: 1.5px solid var(--text); }
+.sbar__view button.is-on { background: var(--text); color: var(--bg); }
+.rec p.rec__brief { color: var(--text); font-weight: 600; }
+.live--people { grid-template-columns: minmax(0, 52rem); justify-content: center; }
+.live__main--people .now__topic { font-size: clamp(2.4rem, 5vw, 4rem); }
+.recs--people .recs__list { gap: var(--s4); }
+.recs--people .rec { padding: var(--s4) var(--s5); }
+.recs--people .rec__topic { display: block; font-size: clamp(1.5rem, 2.6vw, 2.1rem); font-weight: 850; letter-spacing: -0.02em; line-height: 1.2; }
+.recs--people .rec p.rec__brief { margin-top: var(--s2); font-size: var(--t-md); font-weight: 500; color: var(--muted); }
+/* the phone card: the reason line sits under the topic */
+.ph-card__brief { grid-column: 1; margin: 0; color: var(--muted); font-size: 0.88rem; line-height: 1.4; }

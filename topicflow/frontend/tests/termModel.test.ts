@@ -261,3 +261,19 @@ test('round pipeline: running timers, measured times, held turns and the lull fa
   assert.equal(dropped.steps[2].state, 'skipped')
   assert.match(dropped.steps[2].detail, /대화가 바뀌어/)
 })
+
+test('every card gets one short reason line, from verified data only (midterm feedback 2026-12-17)', () => {
+  const conv = cardView({ ...card('러닝 코스', null), type: 'deepening' })
+  assert.equal(conv.brief, bi('방금 나온 "러닝해요" 이야기를 더 깊게', 'Going deeper into "러닝해요"'))
+  const long = cardView({ ...card('x', null), provenance: { ...card('x', null).provenance!, verified: { conversation: [{ n: 2, speaker: 'B', text: '주말마다 사진 동아리에서 출사를 나가요.' }], interest: null } } })
+  assert.match(parts(long.brief).ko, /"주말마다 사진 동아리에서 출사…" 이야기에서 이어져요/)
+  const same = cardView(card('여행 사진', interest('A', '여행', { partner_link: { kind: 'same', bridge: null, partner_interest: '여행' } })))
+  assert.equal(same.brief, bi("두 사람 모두 '여행'에 관심이 있어요", "You both like '여행'"))
+  const bridge = cardView(card('캠핑 준비물', interest('A', '캠핑', { partner_link: { kind: 'related', bridge: null, partner_interest: '등산' } })))
+  assert.match(parts(bridge.brief).ko, /A의 '캠핑', B의 '등산'/)
+  const own = cardView(card('여행지 러닝', interest('A', '러닝', { connection: { type: 'exact', matched_terms: ['러닝'], matched_turns: [5], mentioned_by: ['A'], bridge: null } })))
+  assert.equal(own.brief, bi("방금 나온 '러닝' · A의 관심사 '러닝'", "'러닝' just came up · A's interest '러닝'"))
+  const priv = cardView(card('사진 명소', interest('B', null, { redacted: true })))
+  assert.ok(!/사진/.test(priv.brief) && /비공개/.test(priv.brief)) // a private interest is never named
+  assert.match(parts(cardView({ ...card('어릴 때 꿈', null), source: 'fallback' }).brief).ko, /대화가 잠시 멈춰서/)
+})
