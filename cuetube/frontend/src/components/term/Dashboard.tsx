@@ -110,7 +110,7 @@ export function Dashboard({ route, go, health }: { route: TermRoute; go: (h: str
     <div className="dash">
       {dialog}
       <header className="topbar">
-        <span className="topbar__brand">YEAY<span><B ko="대화 주제 추천" en="Topic suggestions" /></span></span>
+        <span className="topbar__brand">CueTube<span><B ko="대화 주제 추천" en="Topic suggestions" /></span></span>
         <nav className="topbar__tabs" aria-label={plain(bi('대시보드', 'Dashboard'))}>
           {([['profile', '프로필', 'Profile'], ['live', '진행', 'Live'], ['history', '기록', 'History'], ['devices', '기기', 'Devices']] as const).map(([t, ko, en]) => (
             <button key={t} type="button" className={tab === t ? 'is-on' : ''} aria-current={tab === t ? 'page' : undefined} onClick={() => nav({ tab: t, id: null })}><B ko={ko} en={en} /></button>
