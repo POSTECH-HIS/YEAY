@@ -1,0 +1,8 @@
+# Screens, frames and settings of real participants, and everything rendered from them — never commit
+cap90/
+ill90/
+frames90*/
+data/
+*.png
+*.jpg
+*.mp4

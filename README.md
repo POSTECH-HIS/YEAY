@@ -60,7 +60,7 @@ cuetube/
 ├── backend/diar/    화자 분리 워커 (backend/.venv-diar)
 ├── backend/tests/   단위 테스트 + 통합 테스트(-m integration: 실제 모델·GPU)
 ├── frontend/src/    React 19 + Vite + TypeScript (#phone, #operator, #profile)
-└── scripts/         개인 LLM 실행, 평가 음성 내려받기, 음성 벤치마크, 추천 골든 회귀 테스트
+└── scripts/         개인 LLM 실행, 평가 음성 내려받기, 음성 벤치마크, 추천 골든 회귀 테스트, 시연 영상 제작(demo_video/)
 ```
 
 예전 연구용 기능(대화 단서 엔진, Cue/Evolution Explorer, Live Voice Lab 등)과 그 보존용 `archive/*` 태그는 2026-11-20에

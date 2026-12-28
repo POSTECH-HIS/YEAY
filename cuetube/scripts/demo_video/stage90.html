@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>CueTube demo (illustrated, frame-exact)</title>
+<!--
+  1920x1080 stage for compose90.py. Nothing here runs on its own clock: render(t) sets every element from the time t,
+  and compose90.py screenshots one frame per 1/30 s, so every move is smooth.
+  Illustrations: ill90/*.png (the two people). Screens: cap90/*.png, stills of the real app taken by capture90.py;
+  no card or screen is drawn here.
+-->
+<style>
+  :root { --bg: #ebe8e0; --surface: #f6f4ee; --ink: #111; --muted: #5b5850; --signal: #ff4a1c;
+          --sans: 'Noto Sans CJK KR', 'Noto Sans KR', system-ui, sans-serif; --mono: 'Inconsolata', 'Noto Sans Mono CJK KR', monospace; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: #fff; color: var(--ink); font-family: var(--sans); }
+  .abs { position: absolute; }
+  .layer { position: absolute; inset: 0; opacity: 0; overflow: hidden; }
+  .ill { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: #fff; overflow: hidden; }
+  .ill img { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; object-fit: contain; transform-origin: 0 0; }
+  .zw { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: 0 0; }
+  .ill img.quad { width: 1920px; height: 1140px; object-fit: fill; transform-origin: 0 0; }
+  .cap { position: absolute; left: 0; right: 0; bottom: 64px; text-align: center; font-size: 50px; font-weight: 900; letter-spacing: -.01em; }
+  .cap span { display: inline-block; padding: 14px 34px; background: rgba(255,255,255,.92); border-radius: 14px; }
+  .cap b { color: var(--signal); }
+
+  .app { background: var(--bg); background-image: radial-gradient(circle, #d6d2c7 1px, transparent 1.2px); background-size: 22px 22px; }
+  .kicker { position: absolute; top: 40px; left: 64px; display: flex; align-items: center; gap: 18px; }
+  .kicker .step { padding: 8px 16px; background: var(--ink); color: #fff; font: 700 22px var(--mono); }
+  .kicker .step b { color: var(--signal); }
+  .kicker h2 { margin: 0; font-size: 44px; font-weight: 900; letter-spacing: -.02em; }
+  .laptop { position: absolute; left: 64px; top: 128px; width: 1300px; height: 780px; background: #111; padding: 10px; border-radius: 14px;
+            box-shadow: 0 24px 60px rgba(0,0,0,.18); }
+  .screen { position: relative; width: 1280px; height: 760px; overflow: hidden; background: var(--bg); border-radius: 4px; }
+  .screen img { position: absolute; left: 0; top: 0; width: 1280px; height: 760px; transform-origin: 0 0; }
+  .side { position: absolute; left: 1420px; top: 150px; width: 440px; }
+  .side .it { margin-bottom: 30px; }
+  .side h3 { margin: 0 0 6px; font-size: 30px; font-weight: 900; }
+  .side p { margin: 0; font-size: 23px; color: var(--muted); line-height: 1.5; }
+  .side p b { color: var(--ink); }
+  .file { position: absolute; width: 270px; padding: 20px; background: #fff; border: 3px solid var(--ink); border-radius: 10px; box-shadow: 0 12px 30px rgba(0,0,0,.18); }
+  .file .ic { width: 54px; height: 66px; background: #fde7a3; border: 3px solid var(--ink); border-radius: 4px; position: relative; margin-bottom: 10px; }
+  .file .ic::after { content: 'ZIP'; position: absolute; bottom: 6px; left: 0; right: 0; text-align: center; font: 800 14px var(--mono); }
+  .file b { display: block; font-size: 22px; } .file small { font-size: 16px; color: var(--muted); }
+  .cursor { position: absolute; width: 34px; height: 34px; }
+  .ripple { position: absolute; width: 90px; height: 90px; margin: -45px 0 0 -45px; border-radius: 50%; border: 5px solid var(--signal); }
+  .phone { position: absolute; left: 1430px; top: 112px; width: 430px; height: 856px; border-radius: 54px; background: #0c0c0d; padding: 16px; box-shadow: 0 24px 60px rgba(0,0,0,.22); }
+  .phone .screen { width: 398px; height: 824px; border-radius: 40px; }
+  .phone .screen img { width: 398px; height: 812px; }
+  .talk { position: absolute; left: 64px; top: 930px; width: 1300px; height: 130px; }
+  .line { position: absolute; left: 0; display: flex; align-items: center; gap: 14px; font-size: 32px; font-weight: 700; white-space: nowrap; }
+  .line .who { width: 52px; height: 52px; border-radius: 50%; color: #fff; display: grid; place-items: center; font-weight: 900; font-size: 26px; }
+  .line.A .who { background: #2337ff; } .line.B .who { background: #00865c; }
+  .line .bubble { padding: 8px 20px; background: #fff; border: 2px solid var(--ink); border-radius: 12px; }
+  .pop { position: absolute; left: 1430px; top: 986px; width: 430px; padding: 12px 18px; background: var(--signal); color: #fff; font-weight: 800; font-size: 23px; border-radius: 10px; }
+  .pop small { display: block; font: 600 17px var(--mono); opacity: .92; margin-top: 2px; }
+  .truth { position: absolute; right: 64px; top: 52px; font: 600 17px var(--mono); color: var(--muted); }
+  .chips { position: absolute; left: 64px; right: 64px; top: 150px; display: grid; grid-template-columns: 1fr 1fr; gap: 50px; }
+  .person { background: var(--surface); border: 2px solid var(--ink); border-radius: 16px; padding: 30px 36px; }
+  .person h3 { margin: 0 0 6px; font-size: 42px; font-weight: 900; } .person p { margin: 0 0 20px; font-size: 22px; color: var(--muted); }
+  .chip { display: inline-block; margin: 0 10px 12px 0; padding: 9px 16px; border: 1.5px solid var(--ink); border-radius: 30px; font-size: 27px; font-weight: 700; background: #fff; }
+  .chip.hot { background: var(--ink); color: #fff; }
+  .end { background: #0c0c0d; color: #ece9e1; display: grid; place-content: center; text-align: center; }
+  .logo { display: inline-flex; align-items: center; gap: 26px; font-size: 130px; font-weight: 900; letter-spacing: -.02em; }
+  .logo i { width: 56px; height: 56px; background: var(--signal); display: inline-block; }
+  .tag { margin-top: 22px; font-size: 42px; font-weight: 800; } .tag b { color: var(--signal); }
+  .facts { margin-top: 44px; display: flex; gap: 18px; justify-content: center; }
+  .facts div { padding: 12px 20px; border: 1.5px solid #4a4843; border-radius: 10px; font-size: 22px; font-weight: 700; } .facts b { color: var(--signal); }
+</style>
+</head>
+<body>
+
+<!-- illustrated scenes -->
+<section class="layer" id="L_meet"><div class="ill"><img id="I_meet"></div><div class="cap" id="C_meet"><span>처음 만난 두 사람, <b>무슨 얘기를 하지?</b></span></div></section>
+<section class="layer" id="L_laptop"><div class="ill"><div class="zw" id="I_laptop"><img id="I_laptop_img"></div><img id="Q_laptop" class="quad"><div class="zw" id="I_cup"><img id="U_laptop"></div></div><div class="cap" id="C_laptop"><span>먼저 각자의 <b>YouTube 시청 기록</b>으로</span></div></section>
+<section class="layer" id="L_scan"><div class="ill"><img id="I_scan"></div><div class="cap" id="C_scan"><span>휴대폰으로 <b>QR</b>을 찍으면 연결</span></div></section>
+<section class="layer" id="L_happy"><div class="ill"><img id="I_happy"></div><div class="cap" id="C_happy"><span>대화가 <b>이어집니다</b></span></div></section>
+
+<!-- the laptop dashboard (upload, map, QR) -->
+<section class="layer app" id="L_dash">
+  <div class="kicker"><span class="step">STEP <b id="K_n">1</b></span><h2 id="K_t"></h2></div>
+  <div class="laptop" id="lap"><div class="screen" id="lapScreen"></div></div>
+  <div class="side" id="side"></div>
+  <div class="file" id="file"><div class="ic"></div><b>takeout.zip</b><small>시연용 가상 시청 기록</small></div>
+  <svg class="cursor" id="cursor" viewBox="0 0 24 24"><path d="M3 2 L3 20 L8 15 L11 22 L14 21 L11 14 L18 14 Z" fill="#111" stroke="#fff" stroke-width="1.5"/></svg>
+  <div class="ripple" id="ripple"></div>
+</section>
+
+<!-- the two profiles -->
+<section class="layer app" id="L_people">
+  <div class="kicker"><span class="step">STEP <b>2</b></span><h2>두 사람의 관심사 프로필</h2></div>
+  <div class="truth">실제 참가자 A·B의 프로필 (동의 받음)</div>
+  <div class="chips" id="chips"></div>
+</section>
+
+<!-- the conversation: laptop + phone -->
+<section class="layer app" id="L_main">
+  <div class="kicker"><span class="step">STEP <b>4</b></span><h2>휴대폰을 가운데 두고 대화</h2></div>
+  <div class="truth" id="truth"></div>
+  <div class="laptop"><div class="screen" id="mainScreen"></div></div>
+  <div class="phone"><div class="screen" id="phoneScreen"></div></div>
+  <div class="talk" id="talk"></div>
+  <div class="pop" id="pop"></div>
+</section>
+
+<section class="layer end" id="L_end">
+  <div><div class="logo"><i></i><span>CueTube</span></div>
+  <div class="tag">처음 만난 사이에도, <b>이야기가 끊기지 않게</b></div>
+  <div class="facts" id="facts"></div></div>
+</section>
+
+<script>
+const $ = (id) => document.getElementById(id)
+const clamp = (x) => Math.max(0, Math.min(1, x))
+const ease = (x) => { x = clamp(x); return x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2 }
+const seg = (t, a, b) => ease((t - a) / (b - a))
+const lin = (t, a, b) => clamp((t - a) / (b - a))
+const mix = (a, b, k) => a + (b - a) * k
+let CFG = null
+
+// stacks of screen images inside a container; set(opacities) crossfades them
+function stack(container, srcs) {
+  const box = $(container); const imgs = {}
+  for (const [k, src] of Object.entries(srcs)) { const im = document.createElement('img'); im.src = src; im.style.opacity = 0; box.appendChild(im); imgs[k] = im }
+  return imgs
+}
+function show(imgs, weights) { for (const [k, im] of Object.entries(imgs)) im.style.opacity = weights[k] ?? 0 }
+// zoom an image (or anything with transform-origin 0 0) so that the box (x,y,w,h, in its own px) fills a view of vw x vh
+function zoomTo(el, k, box, vw, vh) {
+  const s1 = 1, s2 = Math.min(vw / box[2], vh / box[3])
+  const s = mix(s1, s2, k)
+  const cx = mix(vw / 2, box[0] + box[2] / 2, k), cy = mix(vh / 2, box[1] + box[3] / 2, k)
+  el.style.transform = `translate(${vw / 2 - cx * s}px, ${vh / 2 - cy * s}px) scale(${s})`
+  return [s, vw / 2 - cx * s, vh / 2 - cy * s]
+}
+// CSS matrix3d mapping the rectangle (0,0)-(w,h) of an element onto quad (4 points)
+function quadMatrix(w, h, quad) {
+  const src = [[0, 0], [w, 0], [w, h], [0, h]], M = []
+  src.forEach(([x, y], i) => { const [u, v] = quad[i]
+    M.push([x, y, 1, 0, 0, 0, -u * x, -u * y, u]); M.push([0, 0, 0, x, y, 1, -v * x, -v * y, v]) })
+  for (let c = 0; c < 8; c++) {
+    let p = c; for (let r = c + 1; r < 8; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r
+    ;[M[c], M[p]] = [M[p], M[c]]
+    for (let r = 0; r < 8; r++) if (r !== c) { const f = M[r][c] / M[c][c]; for (let k = c; k < 9; k++) M[r][k] -= f * M[c][k] }
+  }
+  const h8 = M.map((row, i) => row[8] / row[i])
+  const m = [h8[0], h8[3], 0, h8[6], h8[1], h8[4], 0, h8[7], 0, 0, 1, 0, h8[2], h8[5], 0, 1]
+  return `matrix3d(${m.map((v) => v.toFixed(10)).join(',')})`
+}
+function op(id, v) { $(id).style.opacity = v }
+
+let LAP, MAIN, PHONE
+window.setup = (cfg) => {
+  CFG = cfg
+  const T_ = cfg.tx
+  for (const k of ['person', 'personSub', 'pop', 'popSmall']) T_[k] = new Function('a', 'b', 'return `' + T_[k] + '`')
+  for (const k of ['meet', 'scan', 'happy']) $('I_' + k).src = cfg.ill[k].src
+  $('I_laptop_img').src = cfg.ill.laptop.src; $('U_laptop').src = cfg.ill.laptop.cup
+  $('Q_laptop').src = cfg.cap + 'up_before.png'
+  LAP = stack('lapScreen', { up: cfg.cap + 'up_before.png', map: cfg.cap + 'map_full.png', pick: cfg.cap + 'map_pick.png',
+                            idle: cfg.cap + 'dash_idle.png', qr: cfg.cap + 'dash_qr.png', joined: cfg.cap + 'dash_joined.png' })
+  const m = {}, ph = {}
+  for (let i = 0; i <= cfg.rounds.length; i++) { m['r' + i] = cfg.cap + `dash_r${i}.png`; ph['r' + i] = cfg.cap + `phone_r${i}.png` }
+  ph.why = cfg.cap + 'phone_why.png'
+  MAIN = stack('mainScreen', m); PHONE = stack('phoneScreen', ph)
+  $('chips').innerHTML = ['A', 'B'].map((sp) => `<div class="person" id="P_${sp}"><h3>${cfg.tx.person(sp)}</h3><p>${cfg.tx.personSub(cfg.people[sp].total)}</p>`
+    + cfg.people[sp].names.map((n) => `<span class="chip ${cfg.hot.includes(n) ? 'hot' : ''}">${n}</span>`).join('') + '</div>').join('')
+  $('truth').textContent = cfg.truth
+  // all overlay text comes from cfg.tx (Korean or English); the app screens themselves are untouched
+  const X = cfg.tx
+  for (const k of ['meet', 'laptop', 'scan', 'happy']) $('C_' + k).querySelector('span').innerHTML = X['cap_' + k]
+  $('file').querySelector('small').textContent = X.file
+  document.querySelector('#L_people .kicker h2').textContent = X.people
+  document.querySelector('#L_people .truth').textContent = X.peopleTruth
+  document.querySelector('#L_main .kicker h2').textContent = X.main
+  document.querySelector('#L_end .tag').innerHTML = X.tag
+  $('facts').innerHTML = cfg.facts
+  // chat lines (built once, positioned by render)
+  $('talk').innerHTML = cfg.rounds.map((r, i) => `<div class="line ${r.speaker}" id="line${i}"><span class="who">${r.speaker}</span><span class="bubble"></span></div>`).join('')
+  cfg.rounds.forEach((r, i) => { $('line' + i).querySelector('.bubble').textContent = r.text })
+  return Promise.all([...document.images].map((im) => im.complete ? 1 : new Promise((ok) => { im.onload = im.onerror = ok })))
+}
+
+/* ---------------- the timeline (seconds) ---------------- */
+const T = {
+  meet: [0, 8.5], laptop: [8.5, 14], upload: [14, 22], map: [22, 35], people: [35, 40.5], qr: [40.5, 46.5], scan: [46.5, 53], main: [53, 0], happy: [0, 0], end: [0, 0],
+}
+window.timeline = () => {
+  const R = CFG.rounds.length, RD = 5.6
+  T.main = [53, 53 + 1.5 + R * RD + 3.5]
+  T.happy = [T.main[1], T.main[1] + 6]
+  T.end = [T.happy[1], T.happy[1] + 5]
+  return T.end[1]
+}
+
+function illScene(id, t, [a, b], k0, k1, box) {
+  // fade in over 0.8 s (the previous layer stays under it), slow zoom from k0 to k1 toward box
+  const L = $('L_' + id)
+  L.style.opacity = seg(t, a, a + 0.8) * (t < b + 0.8 ? 1 : 0)
+  L.style.zIndex = 1
+  zoomTo($('I_' + id), mix(k0, k1, lin(t, a, b)), box, 1920, 1080)
+}
+
+window.render = (t) => {
+  document.querySelectorAll('.layer').forEach((l) => { l.style.opacity = 0; l.style.zIndex = 0 })
+  const ill = CFG.ill
+  // a layer fades in over the one under it; with out=true it also fades out at its end (when the layer under it stays)
+  const act = (id, [a, b], fade = 0.8, out = false) => {
+    const L = $('L_' + id); const v = seg(t, a, a + fade) * (out ? 1 - seg(t, b, b + fade) : 1)
+    if (t >= a && t < b + fade) { L.style.opacity = v; L.style.zIndex = Math.round(a * 10) } return t >= a && t < b + fade }
+
+  // 1. meet: awkward silence
+  if (act('meet', T.meet)) {
+    zoomTo($('I_meet'), 0.10 * lin(t, 0, T.meet[1]), ill.meet.focus, 1920, 1080)
+    op('C_meet', seg(t, 1.5, 2.3))
+  }
+  // 2. laptop: one explains the laptop, the camera moves into its screen
+  if (act('laptop', T.laptop)) {
+    // the camera moves toward the laptop; then the real screen lifts off it and flattens into the dashboard's laptop
+    const k = 0.5 * seg(t, T.laptop[0] + 1.6, T.laptop[1] - 0.6)
+    const [s, tx, ty] = zoomTo($('I_laptop'), k, ill.laptop.screen, 1920, 1080)
+    zoomTo($('I_cup'), k, ill.laptop.screen, 1920, 1080)
+    const f = seg(t, T.laptop[1] - 1.5, T.laptop[1])
+    const drawn = ill.laptop.quad.map(([x, y]) => [tx + (240 + x * 0.72) * s, ty + (y * 0.72) * s])
+    const flat = [[74, 138], [74 + 1000, 138], [74 + 1000, 898], [74, 898]]   // the crop (1500 of 1920 px) inside the dashboard screen
+    const q = drawn.map((p, i) => [mix(p[0], flat[i][0], f), mix(p[1], flat[i][1], f)])
+    const Q = $('Q_laptop'); Q.style.transform = quadMatrix(1500, 1140, q); Q.style.clipPath = `inset(0 ${420 * (1 - f)}px 0 0)`
+    $('I_cup').style.opacity = 1 - seg(t, T.laptop[1] - 1.5, T.laptop[1] - 1.0)
+    $('I_laptop').style.opacity = 1 - 0.85 * f
+    op('C_laptop', seg(t, T.laptop[0] + 0.6, T.laptop[0] + 1.2) * (1 - seg(t, T.laptop[0] + 2.6, T.laptop[0] + 3.2)))
+  }
+  // 3. upload (real profile page)
+  if (act('dash', [T.upload[0], T.qr[1]], 0.6)) {
+    const a = T.upload[0]
+    // the dashboard opens from the zoomed-in laptop: starts scaled up, settles
+    const lap = $('lap'); lap.style.transform = 'none'
+    const ui = seg(t, a + 0.7, a + 1.4)
+    for (const id of ['side']) op(id, ui); document.querySelector('#L_dash .kicker').style.opacity = ui
+    const inMap = t >= T.map[0] - 0.6, inQr = t >= T.qr[0] - 0.6
+    $('K_n').textContent = inQr ? '3' : inMap ? '2' : '1'
+    $('K_t').textContent = inQr ? CFG.tx.k_qr : inMap ? CFG.tx.k_map : CFG.tx.k_upload
+    // side text per step, faded between steps
+    const sideFor = inQr ? CFG.side.qr : inMap ? CFG.side.map : CFG.side.upload
+    if ($('side').dataset.k !== sideFor) { $('side').innerHTML = sideFor; $('side').dataset.k = sideFor }
+    const stepFade = Math.min(seg(t, T.map[0] - 0.6, T.map[0]) < 1 && t > T.map[0] - 0.9 ? 1 - Math.abs(t - (T.map[0] - 0.45)) / 0.45 : 1,
+                              t > T.qr[0] - 0.9 && t < T.qr[0] ? 1 - Math.abs(t - (T.qr[0] - 0.45)) / 0.45 : 1)
+    // side items reveal one by one
+    $('side').querySelectorAll('.it').forEach((el, i) => {
+      const base = inQr ? T.qr[0] : inMap ? T.map[0] + (i ? 2.2 + i * 2.0 : 0.3) : a + 1.2 + i * 0.6
+      el.style.opacity = seg(t, base, base + 0.5) * Math.max(0.15, stepFade)
+    })
+    // file flies into the upload button, cursor clicks
+    const f = $('file'), fy = seg(t, a + 2.2, a + 3.6)
+    f.style.left = mix(1480, CFG.btn.up[0] * 1300 / 1280 + 74 - 135, fy) + 'px'
+    f.style.top = mix(600, CFG.btn.up[1] * 780 / 760 + 138 - 60, fy) + 'px'
+    f.style.transform = `scale(${mix(1, 0.4, fy)})`; f.style.opacity = seg(t, a + 1.4, a + 1.9) * (1 - seg(t, a + 3.4, a + 3.8))
+    const cur = $('cursor'), rp = $('ripple')
+    const cx = CFG.btn.up[0] * 1300 / 1280 + 74, cy = CFG.btn.up[1] * 780 / 760 + 138
+    const qx = CFG.btn.qr[0] * 1300 / 1280 + 74, qy = CFG.btn.qr[1] * 780 / 760 + 138
+    let curOn = 0, px = cx + 40, py = cy + 50, click = -1
+    if (t > a + 3.6 && t < a + 5.2) { curOn = 1; px = mix(cx + 160, cx, seg(t, a + 3.6, a + 4.3)); py = mix(cy + 120, cy, seg(t, a + 3.6, a + 4.3)); click = a + 4.4 }
+    if (t > T.qr[0] + 0.6 && t < T.qr[0] + 2.6) { curOn = 1; px = mix(qx - 200, qx, seg(t, T.qr[0] + 0.6, T.qr[0] + 1.4)); py = mix(qy + 160, qy, seg(t, T.qr[0] + 0.6, T.qr[0] + 1.4)); click = T.qr[0] + 1.5 }
+    cur.style.left = px + 'px'; cur.style.top = py + 'px'; cur.style.opacity = curOn
+    const rk = click > 0 ? lin(t, click, click + 0.5) : 0
+    rp.style.left = px + 'px'; rp.style.top = py + 'px'; rp.style.opacity = rk > 0 && rk < 1 ? 1 - rk : 0; rp.style.transform = `scale(${0.4 + rk})`
+    // the screen: upload page -> (analysis skipped) map -> map zoom -> picked interest -> dashboard -> QR
+    const w = { up: 1 - seg(t, T.map[0] - 0.6, T.map[0]) }
+    w.map = seg(t, T.map[0] - 0.6, T.map[0]) * (1 - seg(t, T.map[0] + 6.2, T.map[0] + 7.0))
+    w.pick = seg(t, T.map[0] + 6.2, T.map[0] + 7.0) * (1 - seg(t, T.qr[0] - 0.6, T.qr[0]))
+    w.idle = seg(t, T.qr[0] - 0.6, T.qr[0]) * (1 - seg(t, T.qr[0] + 1.6, T.qr[0] + 2.0))
+    w.qr = seg(t, T.qr[0] + 1.6, T.qr[0] + 2.0)
+    show(LAP, w)
+    // a slow push into the map before the click, then into the detail panel
+    zoomTo(LAP.map, 0.5 * seg(t, T.map[0] + 0.5, T.map[0] + 6.6), CFG.mapFocus, 1280, 760)
+    zoomTo(LAP.pick, 0.18 * seg(t, T.map[0] + 7.4, T.map[1]), CFG.pickFocus, 1280, 760)
+    zoomTo(LAP.up, 0, [0, 0, 1280, 760], 1280, 760)
+    // into the laptop at the end (hand-off to the QR scan illustration)
+    if (t > T.qr[1] - 1.2) {
+      const z = seg(t, T.qr[1] - 1.2, T.qr[1] + 0.8)
+      lap.style.transform = `scale(${mix(1, 1.35, z)})`
+      for (const id of ['side']) op(id, 1 - z); document.querySelector('#L_dash .kicker').style.opacity = 1 - z
+    }
+  }
+  // 4. the two profiles
+  if (act('people', T.people, 0.7, true)) {
+    const a = T.people[0]
+    $('chips').querySelectorAll('.chip').forEach((c, i) => { const k = seg(t, a + 0.6 + i * 0.07, a + 0.9 + i * 0.07); c.style.opacity = k; c.style.transform = `scale(${mix(.8, 1, k)})` })
+    ;['P_A', 'P_B'].forEach((id, i) => { const k = seg(t, a + 0.1 + i * 0.2, a + 0.8 + i * 0.2); $(id).style.opacity = k; $(id).style.transform = `translateY(${mix(30, 0, k)}px)` })
+  }
+  // 5. QR scan illustration
+  if (act('scan', T.scan)) {
+    zoomTo($('I_scan'), mix(0, 0.55, seg(t, T.scan[0] + 0.5, T.scan[1] + 0.5)), ill.scan.phone, 1920, 1080)
+    op('C_scan', seg(t, T.scan[0] + 0.7, T.scan[0] + 1.3) * (1 - seg(t, T.scan[1] - 1.6, T.scan[1] - 1.0)))
+  }
+  // 6. the conversation
+  if (act('main', T.main, 0.9)) {
+    const a = T.main[0] + 1.5, RD = 5.6, R = CFG.rounds.length
+    const w = { r0: 1 }, pw = { r0: 1 }
+    let popK = 0, popText = '', popSmall = ''
+    CFG.rounds.forEach((r, i) => {
+      const t0 = a + i * RD, show_at = t0 + 0.8 + (r.generation_ms ? r.generation_ms / 1000 : 1.0)
+      const k = seg(t, show_at, show_at + 0.45)
+      for (const key in w) w[key] *= 1 - k
+      w['r' + (i + 1)] = k
+      for (const key in pw) pw[key] *= 1 - k
+      pw['r' + (i + 1)] = k
+      // chat line: slides in, older lines move up and fade
+      const L = $('line' + i), age = (t - t0)
+      const lk = seg(t, t0, t0 + 0.4)
+      const up = CFG.rounds.slice(i + 1).reduce((acc, _, j) => acc + seg(t, a + (i + 1 + j) * RD, a + (i + 1 + j) * RD + 0.4), 0)
+      L.style.top = (70 - up * 58) + 'px'; L.style.opacity = lk * (up >= 2 ? 0 : up >= 1 ? mix(1, 0.4, Math.min(1, up)) : 1) * (1 - clamp(up - 1))
+      L.style.transform = `translateY(${mix(16, 0, lk)}px) scale(${up >= 1 ? 0.8 : mix(1, 0.8, up)})`; L.style.transformOrigin = '0 50%'
+      if (r.new_cards && t >= show_at && t < show_at + 2.6) {
+        popK = seg(t, show_at, show_at + 0.35) * (1 - seg(t, show_at + 2.2, show_at + 2.6))
+        popText = CFG.tx.pop(r.cards, r.interest_cards)
+        popSmall = CFG.tx.popSmall((r.generation_ms / 1000).toFixed(1), CFG.llm)
+      }
+    })
+    const wy = seg(t, a + R * RD + 0.2, a + R * RD + 0.7)
+    for (const key in pw) pw[key] *= 1 - wy
+    pw.why = wy
+    show(MAIN, w); show(PHONE, pw)
+    const p = $('pop'); p.style.opacity = popK; p.style.transform = `translateY(${mix(16, 0, popK)}px)`
+    if (popText && p.dataset.k !== popText + popSmall) { p.innerHTML = ''; p.append(popText); const sm = document.createElement('small'); sm.textContent = popSmall; p.append(sm); p.dataset.k = popText + popSmall }
+  }
+  // 7. both talking happily
+  if (act('happy', T.happy)) {
+    zoomTo($('I_happy'), 0.08 * lin(t, T.happy[0], T.happy[1]), ill.happy.focus, 1920, 1080)
+    op('C_happy', seg(t, T.happy[0] + 0.8, T.happy[0] + 1.4))
+  }
+  // 8. end card
+  act('end', T.end, 0.9)
+}
+</script>
+</body>
+</html>
